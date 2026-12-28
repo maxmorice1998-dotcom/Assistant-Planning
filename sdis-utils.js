@@ -3,7 +3,7 @@ const path = require('path');
 async function listAllEvents(api, params) {
  const items=[]; let pageToken; const seen=new Set();
  do { const res=await api.events.list({...params,pageToken});
- items.push(...(res.data.items || [])); pageToken=res.data.nextPageToken;
+ if(!res||!res.data||!Array.isArray(res.data.items))throw new Error("Lecture Google invalide : liste des evenements non confirmee.");items.push(...res.data.items); pageToken=res.data.nextPageToken;
  if(pageToken && seen.has(pageToken)) throw new Error('Pagination Google repetee');
  if(pageToken) seen.add(pageToken);
  } while(pageToken);
@@ -25,7 +25,7 @@ function readExecutionSnapshot() {
  if(!file || !fs.existsSync(file)) return null;
  try {
   const value=JSON.parse(fs.readFileSync(file,'utf8'));
-  if(value.runId && process.env.SDIS_RUN_ID && value.runId!==process.env.SDIS_RUN_ID) return null;
+  if(!process.env.SDIS_RUN_ID||value.runId!==process.env.SDIS_RUN_ID) return null;
   return value;
  } catch { return null; }
 }
@@ -36,6 +36,6 @@ function writeExecutionSnapshot(patch) {
  if(value.dendreoWrites || patch.dendreoWrites) patch={...patch,dendreoWrites:true,dendreo:null};
  value={...value,...patch,runId:value.runId||String(process.env.SDIS_RUN_ID||'')};
  fs.mkdirSync(path.dirname(file),{recursive:true});
- fs.writeFileSync(file,JSON.stringify(value),'utf8');
+ const tmp=file+"."+process.pid+".tmp";fs.writeFileSync(tmp,JSON.stringify(value),'utf8');fs.renameSync(tmp,file);
 }
 module.exports={listAllEvents,readFreshSnapshot,readExecutionSnapshot,writeExecutionSnapshot};

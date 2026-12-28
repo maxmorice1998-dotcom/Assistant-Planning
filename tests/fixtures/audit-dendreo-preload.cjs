@@ -1,0 +1,19 @@
+"use strict";
+const fs=require("fs"),path=require("path"),Module=require("module");
+const root=path.resolve(__dirname,"../.."),rt=require(path.join(root,"runtime-config"));
+if(!process.env.SDIS_COLLEAGUES_TEST_DIR||!path.resolve(process.env.SDIS_COLLEAGUES_TEST_DIR).startsWith(root+path.sep))throw new Error("Isolation required");
+rt.initialize();rt.config=()=>({agentId:"p1",syncMode:"dendreo-only",profileConfigured:true,dendreoUrl:"https://formation.pompiers-14.org/formateurs/42/agenda",reposCompensatoire:false});rt.prepare=()=>{};
+const file=rt.dataPath("fake-dendreo.json"),read=()=>JSON.parse(fs.readFileSync(file,"utf8")),write=v=>fs.writeFileSync(file,JSON.stringify(v)),call=k=>fs.appendFileSync(rt.dataPath("dendreo-actions"),k+"\n");
+const page={url:()=>rt.config().dendreoUrl,waitForFunction:async()=>{},evaluate:async(fn,args)=>{
+ if(args.from){return read();}
+ if(args.reason){
+  call("create "+args.start);if(process.env.FAKE_DENDREO_FAULT==="create")throw new Error("offline");
+  if(process.env.FAKE_DENDREO_FAULT==="conflict")throw new Error("HTTP 403 creneau existant");
+  const rows=read();rows.push({id:"100000000777",start:args.start+"T"+args.startTime+":00",end:args.end+"T"+args.endTime+":00",title:args.reason,isIndispo:true});write(rows);if(process.env.FAKE_DENDREO_FAULT==="crash-after-create"){fs.writeFileSync(rt.dataPath("accepted-before-crash"),String(process.pid));process.kill(process.pid,"SIGKILL");}return;
+ }
+ if(args.item){call("verify "+args.item.id);return rt.config().dendreoUrl.replace("/agenda","/events/")+args.item.indispoId;}
+ if(args.url){const id="100000000"+args.url.split("/").at(-1);call("delete "+id);write(read().filter(e=>e.id!==id));if(process.env.FAKE_DENDREO_FAULT==="crash-after-delete"){fs.writeFileSync(rt.dataPath("accepted-delete-before-crash"),String(process.pid));process.kill(process.pid,"SIGKILL");}return;}
+ throw new Error("Unexpected browser action");
+}};
+const load=Module._load;
+Module._load=function(name,parent,isMain){if(name==="googleapis")return {};if(name==="./browser-client")return {connect:async()=>({pages:async()=>[page],disconnect:async()=>{}})};return load.call(this,name,parent,isMain);};

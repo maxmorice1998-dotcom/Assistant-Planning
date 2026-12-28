@@ -48,14 +48,27 @@ function CloseProgramProcesses([string]$root){
   }while((Get-Date)-lt $end)
   throw 'Des processus Assistant Planning bloquent encore la mise a jour.'
 }
-function StartChecked([string]$path){$p=Start-Process -FilePath $path -ArgumentList '--skip-update' -WorkingDirectory (Split-Path $path -Parent) -WindowStyle Normal -PassThru;Start-Sleep -Seconds 2;if($p.HasExited -and $p.ExitCode -ne 0){throw ('Demarrage echoue (code '+$p.ExitCode+').')}}
+function StartChecked([string]$path){$p=Start-Process -FilePath $path -ArgumentList '--skip-update' -WorkingDirectory (Split-Path $path -Parent) -WindowStyle Normal -PassThru;Start-Sleep -Seconds 2;if($p.HasExited -and ($p.ExitCode -ne 0 -or -not(Running $path))){throw ('Demarrage echoue (code '+$p.ExitCode+').')}}
 $install=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\');$backup=$install+'.backup-'+[guid]::NewGuid().ToString('N');$new=Join-Path $TempRoot 'Assistant Planning';$sw=[Diagnostics.Stopwatch]::StartNew()
-$movedOld=$false;$installedNew=$false
+$movedOld=$false;$installedNew=$false;$recoveryPrepared=$false
 $resolvedTemp=[IO.Path]::GetFullPath($TempRoot).TrimEnd('\')
+$journal=Join-Path $logRoot 'update-recovery.json'
+$recoveryScript=Join-Path $logRoot 'recover-update.ps1'
+function RecoveryStage([string]$stage){
+ $script:recoveryState.stage=$stage
+ $tmp=$journal+'.tmp-'+$PID
+ [IO.File]::WriteAllText($tmp,($script:recoveryState|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false))
+ if(Test-Path -LiteralPath $journal){[IO.File]::Replace($tmp,$journal,($journal+'.previous'))}else{[IO.File]::Move($tmp,$journal)}
+}
+function PauseForIsolatedCrash([string]$stage){
+ if($env:SDIS_AUDIT_UPDATE_CRASH_STAGE -eq $stage -and $env:SDIS_COLLEAGUES_TEST_DIR -and $install.StartsWith([IO.Path]::GetFullPath($env:SDIS_COLLEAGUES_TEST_DIR).TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){
+   [IO.File]::WriteAllText((Join-Path $logRoot ('audit-update-'+$stage+'.ready')),([string]$PID));Start-Sleep -Seconds 30
+ }
+}
 $progressDone=$UpdateLock+'.finished'
 $progressFile=Join-Path $TempRoot 'update-install-progress.json'
 $progressScript=Join-Path $TempRoot 'update-progress-window.ps1'
-if($install -eq [IO.Path]::GetPathRoot($install).TrimEnd('\') -or $resolvedTemp -eq [IO.Path]::GetPathRoot($resolvedTemp).TrimEnd('\') -or $install.Equals($resolvedTemp,[StringComparison]::OrdinalIgnoreCase) -or $install.StartsWith($resolvedTemp+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Dossiers de mise a jour incorrects.'}
+if($install -eq [IO.Path]::GetPathRoot($install).TrimEnd('\') -or $resolvedTemp -eq [IO.Path]::GetPathRoot($resolvedTemp).TrimEnd('\') -or $install.Equals($resolvedTemp,[StringComparison]::OrdinalIgnoreCase) -or $install.StartsWith($resolvedTemp+'\',[StringComparison]::OrdinalIgnoreCase) -or $resolvedTemp.StartsWith($install+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Dossiers de mise a jour incorrects.'}
 try{
   Set-Location -LiteralPath $TempRoot
   [Environment]::CurrentDirectory=[IO.Path]::GetFullPath($TempRoot)
@@ -65,14 +78,27 @@ try{
   New-Item -ItemType Directory -Force -Path $new|Out-Null
   Log 'OK' ('extraction package '+$ExpectedVersion)
   ExpandPackage $Package $new
-  if(-not(Test-Path (Join-Path $new 'SDIS-Collegues.exe'))){throw 'Package complet incomplet.'}
+    foreach($required in @('SDIS-Collegues.exe','app-version.json','configure-background-task.ps1')){if(-not(Test-Path -LiteralPath (Join-Path $new $required) -PathType Leaf)){throw ('Package complet incomplet : '+$required)}}
+  $candidateVersion=Get-Content -LiteralPath (Join-Path $new 'app-version.json') -Raw|ConvertFrom-Json
+  if([string]$candidateVersion.version -ne $ExpectedVersion){throw ('Version du package inattendue : '+$candidateVersion.version)}
   Log 'OK' 'package extrait et verifie'
   WaitClosed $Exe
   CloseProgramProcesses $install
   WriteProgress 96 'Remplacement de l application'
   Log 'OK' 'application et processus embarques fermes'
-  if(Test-Path -LiteralPath $install){Move-Item -LiteralPath $install -Destination $backup;$movedOld=$true}
-  Move-Item -LiteralPath $new -Destination $install;$installedNew=$true
+  if(Test-Path -LiteralPath $install){
+    if(Test-Path -LiteralPath $journal){$prior=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json;if($prior.stage -in @('prepared','old-moved','new-installed')){throw 'Mise a jour interrompue : restaurez d abord la sauvegarde.'}}
+    $sourceRecovery=Join-Path $PSScriptRoot 'recover-update.ps1'
+    if(!(Test-Path -LiteralPath $sourceRecovery -PathType Leaf)){throw 'Script de recuperation absent.'}
+    New-Item -ItemType Directory -Force -Path $logRoot|Out-Null
+    Copy-Item -LiteralPath $sourceRecovery -Destination $recoveryScript -Force
+    $oldHash=(Get-FileHash -LiteralPath (Join-Path $install 'SDIS-Collegues.exe') -Algorithm SHA256).Hash
+    $script:recoveryState=@{install=$install;backup=$backup;oldHash=$oldHash;pid=$PID;stage='prepared';expectedVersion=$ExpectedVersion}
+    RecoveryStage 'prepared';$recoveryPrepared=$true;PauseForIsolatedCrash 'prepared'
+    Move-Item -LiteralPath $install -Destination $backup;$movedOld=$true
+    RecoveryStage 'old-moved'; PauseForIsolatedCrash 'old-moved'
+  }
+  Move-Item -LiteralPath $new -Destination $install;$installedNew=$true; if($recoveryPrepared){RecoveryStage 'new-installed';PauseForIsolatedCrash 'new-installed'}
   WriteProgress 98 'Configuration de la nouvelle version'
   $v=Get-Content (Join-Path $install 'app-version.json') -Raw|ConvertFrom-Json
   if([string]$v.version -ne $ExpectedVersion){throw ('Version installee inattendue : '+$v.version)}
@@ -81,7 +107,7 @@ try{
   try{& $taskScript -InstallRoot $install}catch{Log 'AVERTISSEMENT' ('demarrage automatique non reconfigure : '+$_.Exception.Message)}
   WriteProgress 99 'Redemarrage d Assistant Planning'
   StartChecked (Join-Path $install 'SDIS-Collegues.exe')
-  WriteProgress 100 'Mise a jour terminee'
+  if($recoveryPrepared){RecoveryStage 'completed'}; WriteProgress 100 'Mise a jour terminee'
   Log 'OK' ('installation '+$ExpectedVersion+' et redemarrage reussis en '+[math]::Round($sw.Elapsed.TotalSeconds,1)+' s')
   try{Remove-Item $backup -Recurse -Force -ErrorAction SilentlyContinue}catch{Log 'OK' 'backup conserve temporairement'}
 }catch{
@@ -93,8 +119,8 @@ try{
       Remove-Item -LiteralPath $install -Recurse -Force
     }
     if($movedOld){Move-Item -LiteralPath $backup -Destination $install}
-    if(($movedOld -or $installedNew) -and (Test-Path -LiteralPath (Join-Path $install 'SDIS-Collegues.exe'))){StartChecked (Join-Path $install 'SDIS-Collegues.exe')}
-    Log 'OK' 'ancienne installation conservee ou restauree'
+    if((Test-Path -LiteralPath (Join-Path $install 'SDIS-Collegues.exe')) -and -not(Running (Join-Path $install 'SDIS-Collegues.exe'))){StartChecked (Join-Path $install 'SDIS-Collegues.exe')}
+    if($recoveryPrepared){RecoveryStage 'recovered'}; Log 'OK' 'ancienne installation conservee ou restauree'; WriteProgress 100 'Mise a jour interrompue : version precedente conservee'
   }catch{Log 'ERREUR' ('rollback impossible : '+$_.Exception.Message)}
 }finally{
   try{[IO.File]::WriteAllText($progressDone,'done')}catch{}

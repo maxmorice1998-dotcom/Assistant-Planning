@@ -2,7 +2,7 @@
 const fs=require("fs"),path=require("path"),runtime=require("./runtime-config"),{google}=require("googleapis"),oauth=require("./google-oauth-v2");
 runtime.prepare();
 const payloadPath=String(process.env.SDIS_RUN_MAIL||"").trim();
-function writeStatus(status,message){try{runtime.writeJson("mail-status.json",{status,message,updatedAt:new Date().toISOString()});}catch{}}
+function writeStatus(status,message,extra={}){try{runtime.writeJson("mail-status.json",{status,message,runId:String(process.env.SDIS_RUN_ID||""),...extra,updatedAt:new Date().toISOString()});}catch{}}
 function readPayload(){try{if(!payloadPath)return null;return runtime.parseJson(fs.readFileSync(payloadPath,"utf8"));}catch{return null;}}
 function cleanup(){try{if(payloadPath)fs.unlinkSync(payloadPath);}catch{}try{fs.unlinkSync(path.join(runtime.dataDir,".combined-mail-queue.jsonl"));}catch{}}
 function dateFr(value){const m=String(value||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:"";}
@@ -37,9 +37,23 @@ function calendarMail(calendar){
  const css='@media only screen and (max-width:600px){.day{padding:3px!important}.date{font-size:9px!important}.event{padding:3px 1px!important;border-left-width:2px!important}.event-full{display:none!important}.event-short{display:block!important;max-height:none!important;font-size:9px!important;line-height:13px!important;overflow:hidden!important;text-overflow:ellipsis;white-space:nowrap}.conflict{font-size:8px!important;overflow:hidden}.free{font-size:9px!important}.heading{font-size:18px!important}}';
  return {subject:"Assistant Planning - calendrier Dendreo",body:`Synchronisation terminée.\n\n${heading}\nIndisponibilités en rouge, événements prévus en bleu.\n\n${text.join("\n\n")}`,html:`<!doctype html><html lang="fr"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body style="margin:0;padding:8px;font-family:Arial,sans-serif;color:#202124"><div style="max-width:980px;margin:auto"><p>Synchronisation terminée.</p><h2 class="heading">${escapeHtml(heading)}</h2><p>Indisponibilités en rouge, événements prévus en bleu. Les détails complets figurent sous la grille, y compris pour les indisponibilités sur plusieurs jours.</p><table cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;font-size:12px;border-collapse:collapse;overflow-wrap:anywhere">${rows.join("")}</table><h3>Détails du calendrier</h3>${details.join("")||"Aucun événement prévu."}</div></body></html>`};
 }
+function incompleteMail(payload,changes){
+ const services=payload?.services||{},lines=["Synchronisation incompl\u00e8te. Les changements confirmes ci-dessous sont conserves."];
+ for(const [key,value] of Object.entries(services)){
+  if(key==="mail"||value.status==="disabled"||value.status==="pending")continue;
+  const name={agatt:"AGATT",google:"Google Agenda",dendreo:"Dendreo",local:"Enregistrement local"}[key]||key;
+  lines.push(name+" : "+({ok:"OK",partial:"PARTIEL",error:"ERREUR",blocked:"NON EXECUTE"}[value.status]||value.status)+(value.message?" - "+value.message:"")+(value.action?"\n"+value.action:""));
+ }
+ if(payload?.errorStage&&!Object.keys(services).length)lines.push(payload.errorStage+" : "+String(payload.errorMessage||""));
+ const confirmed=changes.filter(c=>["added","updated","removed"].includes(c.operation));
+ lines.push(confirmed.length?"CHANGEMENTS CONFIRMES\n"+confirmed.map(c=>c.service+" - "+dateFr(c.date)+" : "+label(c.operation)).join("\n"):"Aucun changement confirme dans ce rapport.");
+ const review=changes.filter(c=>c.operation==="review"||c.operation==="conflict");
+ if(review.length)lines.push("POINTS A VERIFIER\n"+review.map(c=>c.service+" - "+dateFr(c.date)+" : "+label(c.operation)).join("\n"));
+ return {subject:"Assistant Planning - synchronisation incompl\u00e8te",body:lines.join("\n\n")};
+}
 function compose(payload){
  const changes=Array.isArray(payload&&payload.changes)?payload.changes.filter(x=>x&&x.date&&label(x.operation)):[];
- if(!payload||payload.ok===false)return {subject:"Assistant Planning - synchronisation incomplète",body:"Synchronisation incomplète. Vérifiez l'application."};
+ if(!payload||payload.ok===false)return incompleteMail(payload,changes);
  const guards=changes.filter(x=>x.service==="Google Agenda"&&["added","updated","removed"].includes(x.operation));
  const unavailable=changes.filter(x=>x.service==="Dendreo");
  const order=(a,b)=>a.date.localeCompare(b.date)||a.operation.localeCompare(b.operation);
@@ -74,7 +88,7 @@ function rawMail(mail,email){
  return Buffer.from(headers.join("\r\n")+"\r\n\r\n"+mail.body,"utf8").toString("base64").replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
 }
 async function send(mail,beforeSend=()=>{}){if(!require("./deployment-profile").sendsMail(require("./deployment-profile").assertReady(runtime.config())))return false;
- const {auth}=await oauth.authorizedClient();
+ const {auth}=await oauth.authorizedClient();if(typeof oauth.requireGmailSendScope==="function")await oauth.requireGmailSendScope(auth);
  const profile=await google.oauth2({version:"v2",auth}).userinfo.get();
  const email=String(profile.data&&profile.data.email||runtime.config().googleEmail||"").trim();
  if(!/^\S+@\S+\.\S+$/.test(email))return false;
@@ -83,12 +97,13 @@ async function send(mail,beforeSend=()=>{}){if(!require("./deployment-profile").
  return true;
 }
 async function main(){
- const payload=readPayload();
+ const payload=readPayload();if(payload?.runId!==String(process.env.SDIS_RUN_ID||"")){writeStatus("error","Rapport non conforme a cette execution.");return;}
  if(!payload){writeStatus("skipped","Mail ignoré : aucun résultat.");cleanup();return;}
  if(process.argv.includes("--dry-run")){writeStatus("skipped","Mail ignoré en mode test.");cleanup();return;}
  try{
   const result=payload.ok===false?await require("./sync-error-mail").once(payload,beforeSend=>send(compose(payload),beforeSend)):{sent:await send(compose(payload))};
-  writeStatus(result.sent?"sent":"skipped",result.sent?"Mail envoyé via Google.":result.duplicate?"Alerte identique déjà traitée : mail ignoré.":"Mail ignoré : autorisation Google absente.");
+  writeStatus(result.sent?"sent":"skipped",result.sent?"Mail envoye via Google.":result.duplicate?"Alerte identique deja traitee : mail ignore.":"Mail ignore : autorisation Google absente.",{duplicate:result.duplicate===true});
+
  }
  catch(error){writeStatus("error","Mail ignoré : "+String(error&&error.message||"erreur d'envoi").slice(0,300));}
  finally{cleanup();}

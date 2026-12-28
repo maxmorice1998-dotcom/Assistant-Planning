@@ -13,7 +13,7 @@ const DRY_RUN = !process.argv.includes("--real") || process.argv.includes("--dry
 const DIR = runtime.dataDir;
 const STATE = path.join(DIR, "dendreo-alert-state.json");
 const BEFORE = path.join(DIR, "dendreo-before-sync.json");
-const ALERT = runtime.alert();
+let ALERT={};try{ALERT=runtime.alert();}catch{}
 
 
 

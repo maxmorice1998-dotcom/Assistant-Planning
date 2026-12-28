@@ -16,7 +16,7 @@ for(const mode of ["google-only","dendreo-only","google-dendreo"])test("actual a
   const report=JSON.parse(fs.readFileSync(path.join(dir,"simulation-status.json"),"utf8"));
   assert.equal(report.syncMode,mode);
   const scripts=report.results.map(x=>x.script);
-  assert.equal(scripts.filter(x=>x==="sync.js").length,1); 
+  assert.equal(scripts.filter(x=>x==="sync.js").length,mode==="dendreo-only"?1:2);assert.equal(report.results.filter(x=>x.args?.includes("--read-agatt")).length,1);
   assert.equal(scripts.includes("sync-dendreo.js"),mode!=="google-only");
   assert.equal(scripts.includes("check-agatt-alerts.js"),mode!=="dendreo-only");
   assert.equal(scripts.includes("send-combined-alerts.js"),mode==="google-dendreo");

@@ -54,3 +54,23 @@ google-first-run-result.json
 # Staging et outils temporaires
 .update-release-staging/
 tools/npm/
+
+# Artefacts isolés de recette et de publication
+DEV_ONLY
+.audit-*/
+.quality-test-*/
+.agatt-engine-audit-*/
+.google-engine-audit-*/
+.dendreo-engine-audit-*/
+.mail-integration-*/
+.suite-test-data/
+.keeper-tests/
+.ui-only/
+.assistant-planning-run-*.json
+.assistant-planning-mail-*.json
+last-real-sync.json
+update-recovery.json*
+*.tmp
+AssistantPlanning-app*.zip
+.installer-binaries-*/
+.app-stage-*/

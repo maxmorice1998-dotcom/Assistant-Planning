@@ -24,7 +24,7 @@ async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null
  return {ok:false,message:kind.toUpperCase()+" : délai dépassé. Terminez la connexion dans le navigateur puis réessayez.",status:last||{connected:false,reconnect:true}};
  }finally{if(finishCapture&&!captureFinished)await finishCapture(false);}
 }
-function safeDiagnostic(value){return String(value||"Erreur inconnue.").replace(/(?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|cookie|bearer|authorization code|code_verifier|eyJ[a-z0-9_-]{10,})[^\s]*/ig,"[donnée masquée]").slice(0,500);}
+function safeDiagnostic(value){return require("./diagnostic-report").safeMessage(value).slice(0,500);}
 function formatDiagnostic(results){
  const google=results.find(r=>r.name==="Simulation Google"),agatt=results.find(r=>r.name==="Connexion AGATT"),dendreo=results.find(r=>r.name==="Connexion Dendreo");
  const duration=r=>r&&Number.isFinite(r.durationMs)?` (${(r.durationMs/1000).toFixed(1)} s)`:"";
@@ -42,7 +42,20 @@ function applyAutomaticSchedule(cfg){
  const result=require("child_process").spawnSync(powershell,args,{encoding:"utf8",windowsHide:true,timeout:30000,maxBuffer:1024*1024});
  if(result.error||result.status!==0)throw new Error("Impossible de configurer la synchronisation automatique Windows. Les anciens parametres sont conserves.");
 }
+function localRead(name,fallback){try{return rt.readJson(name,fallback);}catch{return fallback;}}
+async function safeConnection(fn){try{return await fn();}catch(e){return {connected:false,temporary:true,reconnect:false,reason:"temporary_error",message:safeDiagnostic(e?.message)};}}
+async function withSettingsLock(req){
+ const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");
+ let guard;try{guard=operation.create(lock,"settings");}catch{return {ok:false,message:"Synchronisation en cours. Reessayez apres sa fin."};}
+ try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");return await dispatch(req);}
+ finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock);}
+}
+const exclusiveSettings=new Set(["save-mail","save-google-secret","set-repos","open-agatt","save-dendreo-login","open-dendreo","inspect","google"]);
 async function handle(req){
+ if(req&&exclusiveSettings.has(req.action))return withSettingsLock(req);
+ return dispatch(req);
+}
+async function dispatch(req){
  rt.initialize(); const stored=rt.config(),profile=deployment.profile(stored); const useGoogle=deployment.usesGoogle(profile),useDendreo=deployment.usesDendreo(profile);
  switch(req.action){
  case "get-profile":return {ok:true,profile,setupRequired:!stored.profileConfigured&&!stored.agentId&&!stored.googleEmail};
@@ -51,21 +64,19 @@ async function handle(req){
   const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(fd);}catch{}operation.release(lock);}
  }
  case "status":{
- const cfg=stored,alerts=rt.alert(); const setupRequired=!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail; if(setupRequired)return {ok:true,profile,setupRequired:true,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false},reposCompensatoire:false};
+ const cfg=stored,alerts=localRead("alert.json",{}); const setupRequired=!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail; if(setupRequired)return {ok:true,profile,setupRequired:true,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false},reposCompensatoire:false};
   let browserReady=true;try{rt.browserExe();}catch{browserReady=false;}
   const browserManager=require("./browser-manager");
-  let agattStatus=profile.compatible?await browserManager.status("agatt"):{connected:false,reason:"profile_pending"};
-  // Une session authentifiée suffit pour découvrir/actualiser l'identifiant
-  // AGATT depuis les cellules du planning, sans saisie manuelle.
-  if(agattStatus.connected===true&&agattStatus.available!==false){try{await browserManager.inspect("agatt");}catch{} }
-  const dendreoStatus=profile.compatible&&useDendreo?await browserManager.status("dendreo"):{connected:false,disabled:!useDendreo,reason:"profile_pending"};
-  const googleStatus=profile.compatible&&useGoogle?await require("./google-oauth-v2").status():{configured:false,connected:false,disabled:!useGoogle};
-  const updateStatus=null; const last=rt.readJson("simulation-status.json",{}); const history=rt.readJson("sync-history.json",[]); const dashboard=rt.readJson("planning-dashboard.json",{});
+  // A dashboard refresh must not change agent identity or interrupt a running sync.
+  const agattStatus=profile.compatible?await safeConnection(()=>browserManager.status("agatt")):{connected:false,reason:"profile_pending"};
+  const dendreoStatus=profile.compatible&&useDendreo?await safeConnection(()=>browserManager.status("dendreo")):{connected:false,disabled:!useDendreo,reason:"profile_pending"};
+  const googleStatus=profile.compatible&&useGoogle?await safeConnection(()=>require("./google-oauth-v2").status()):{configured:false,connected:false,disabled:!useGoogle};
+  const updateStatus=localRead("update-result.json",null),last=localRead("last-real-sync.json",localRead("simulation-status.json",{})),history=localRead("sync-history.json",[]),dashboard=localRead("planning-dashboard.json",{});
   return {ok:true,message:"Mode simulation : aucune modification des agendas et aucun mail envoyé.",
    googleEmail:cfg.googleEmail||alerts.smtpUser||"",smtpUser:alerts.smtpUser||"",to:alerts.to||"",smtpSaved:rt.hasSecret("smtp"),
-   agatt:agattStatus.connected===true,agattStatus,dendreo:dendreoStatus.connected===true,dendreoStatus,google:useGoogle&&rt.hasSecret("google-token"),
+   agatt:agattStatus.connected===true,agattStatus,dendreo:dendreoStatus.connected===true,dendreoStatus,google:useGoogle&&googleStatus.connected===true,
    reposCompensatoire:cfg.reposCompensatoire===true,profile,setupRequired:!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail,
-   browserReady,googleAvailable:googleStatus.configured,googleStatus,updateStatus,dryRun:true,lastRun:last.dryRun===false?{time:last.time,ok:last.ok,durationMs:last.durationMs,summary:last.summary,error:last.error?.stage||null}:null,history:Array.isArray(history)?history:[],dashboard};
+   browserReady,googleAvailable:googleStatus.configured,googleStatus,updateStatus,dryRun:true,lastRun:last.dryRun===false?{time:last.time,ok:last.ok,durationMs:last.durationMs,summary:last.summary,error:last.error?.stage||null,status:last.status,services:last.services||{},message:last.message}:null,history:Array.isArray(history)?history:[],dashboard};
  }
  case "startup":{
   try{
@@ -76,7 +87,7 @@ async function handle(req){
    const result=await updater.install(info);
    return {ok:true,updated:!!result.started,warning:false,message:"Mise à jour d'Assistant Planning…"};
   }catch(error){
-   if(String(error&&error.message||"").includes("déjà en cours"))return {ok:true,updated:true,existingUpdate:true,warning:false,message:"Mise à jour déjà en cours. Assistant Planning va se fermer et redémarrera automatiquement."};
+   if(/^Mise . jour/i.test(String(error&&error.message||""))&&/en cours/i.test(String(error&&error.message||"")))return {ok:true,updated:true,existingUpdate:true,warning:false,message:"Mise à jour déjà en cours. Assistant Planning va se fermer et redémarrera automatiquement."};
    return {ok:true,updated:false,warning:true,message:"⚠ Mise à jour impossible — version actuelle conservée"};
   }
  }
@@ -120,7 +131,7 @@ async function handle(req){
  case "google":{ deployment.assertReady(stored);if(!useGoogle)return {ok:false,message:"Google desactive."};
   try {
    const current=await require("./google-oauth-v2").status();
-   if(current.connected)return {ok:true,message:"Google deja connecte",alreadyConnected:true};
+   if(current.connected&&(!deployment.sendsMail(stored)||current.gmailScope===true))return {ok:true,message:"Google deja connecte",alreadyConnected:true};
    const result=await require("./google-oauth-v2").connectGoogle({windowBounds:req.windowBounds});
    const message="✅ Google connecté";
    return {ok:true,message};
@@ -134,7 +145,7 @@ async function handle(req){
   try {
    const result=await require("./colleague-runner").run({dryRun:true});
    const failed=result.results.find(r=>!r.ok);
-   return {ok:result.ok,message:formatDiagnostic(result.results),results:result.results};
+   return {ok:result.ok,message:result.message||formatDiagnostic(result.results),status:result.status,services:result.services||{},results:result.results};
   } catch(error) {
    return {ok:false,message:"Test global : ❌ échec — "+safeDiagnostic(error&&error.message),results:[]};
   }
@@ -142,7 +153,7 @@ async function handle(req){
  case "synchronize":{
   try {
    const result=await require("./colleague-runner").run({dryRun:false});
-    const mailMessage=result.mailStatus&&result.mailStatus.message?"\n"+result.mailStatus.message:"";return {ok:result.ok,message:result.ok?"Synchronisation terminee."+mailMessage:"Synchronisation interrompue.",results:result.results,durationMs:result.durationMs,summary:result.summary,calendar:result.calendar||null,syncMode:result.syncMode||profile.syncMode,mailStatus:result.mailStatus||null};
+   return {ok:result.ok,status:result.status|| (result.ok?"success":"error"),message:result.message||(result.ok?"Synchronisation terminee.":"Synchronisation interrompue."),services:result.services||{},results:result.results,durationMs:result.durationMs,summary:result.summary,calendar:result.calendar||null,syncMode:result.syncMode||profile.syncMode,mailStatus:result.mailStatus||null};
   } catch(error) {
    return {ok:false,message:"Synchronisation impossible : "+safeDiagnostic(error&&error.message),results:[]};
   }

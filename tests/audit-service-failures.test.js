@@ -1,0 +1,39 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("fs"),path=require("path"),cp=require("child_process");
+const root=path.resolve(__dirname,".."),fixture=path.join(__dirname,"fixtures","sync-mail-preload.cjs");
+function run(faults={},mode="google-dendreo",dir=null,action="synchronize"){
+ dir=dir||fs.mkdtempSync(path.join(root,".quality-test-"));
+ const p=cp.spawnSync(process.execPath,["--require",fixture,path.join(root,"ui-backend.js")],{encoding:"utf8",input:JSON.stringify({action}),timeout:60000,env:{...process.env,SDIS_COLLEAGUES_TEST_DIR:dir,SDIS_FIXTURE_MODE:"success",SDIS_FIXTURE_PROFILE:mode,SDIS_AUDIT_FAULTS:JSON.stringify(faults),SDIS_AUDIT_WRITES:"1",SDIS_DIAGNOSTIC_NO_WORKER:"1"}});
+ assert.equal(p.status,0,p.stderr);assert.ok(p.stdout,p.stderr);
+ const json=JSON.parse(p.stdout),report=action==="synchronize"?JSON.parse(fs.readFileSync(path.join(dir,"simulation-status.json"))):json;
+ const calls=fs.readFileSync(path.join(dir,"audit-calls.jsonl"),"utf8").trim().split(/\r?\n/).map(x=>JSON.parse(x));
+ return {dir,json,report,calls};
+}
+const count=(c,k)=>c.filter(x=>x===k).length;
+const noWrites=(c)=>assert.ok(!c.some(x=>/^(google|dendreo)\.(write|cleanup)$/.test(x)));
+test("three-service success, single source and a single mail",()=>{const {report:r,calls:c}=run();assert.equal(r.status,"success");assert.equal(count(c,"agatt.read"),1);assert.equal(count(c,"mail.send"),1);assert.equal(r.services.google.status,"ok");assert.equal(r.services.dendreo.status,"ok");});
+for(const fault of ["agatt.preflight","agatt.read","agatt.stale","agatt.incomplete","agatt.agent","agatt.wrong"]){
+ test(fault+" blocks every destination safely",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"error");assert.equal(r.services.google.status,"blocked");assert.equal(r.services.dendreo.status,"blocked");noWrites(c);assert.equal(count(c,"mail.send"),1);});
+}
+for(const fault of ["google.token","google.preflight","google.before","google.write","google.after"]){
+ test(fault+" leaves Dendreo operational",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"partial");assert.notEqual(r.services.google.status,"ok");assert.equal(r.services.dendreo.status,"ok");assert.equal(count(c,"dendreo.cleanup"),1);assert.equal(count(c,"agatt.read"),1);});
+}
+for(const fault of ["dendreo.preflight","dendreo.wrong","dendreo.ensure","dendreo.before","dendreo.write","dendreo.cleanup","dendreo.after","dendreo.conflict"]){
+ test(fault+" leaves Google operational",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"partial");assert.notEqual(r.services.dendreo.status,"ok");assert.equal(r.services.google.status,"ok");assert.equal(count(c,"google.write"),1);if(!["dendreo.cleanup","dendreo.after"].includes(fault))assert.equal(count(c,"dendreo.cleanup"),0);});
+}
+for(const fault of ["mail.auth","mail.scope","mail.send"]){
+ test(fault+" leaves both calendars operational and preserves report",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"partial");assert.equal(r.services.google.status,"ok");assert.equal(r.services.dendreo.status,"ok");assert.equal(r.services.mail.status,"error");assert.ok(r.runId);assert.ok(count(c,"mail.send")<=1);});
+}
+test("both destinations unavailable",()=>{const {report:r,calls:c}=run({"google.preflight":"offline","dendreo.preflight":"offline"});assert.equal(r.status,"error");noWrites(c);assert.equal(r.services.agatt.status,"ok");});
+test("all services unavailable",()=>{const {report:r,calls:c}=run({"agatt.preflight":"offline","google.preflight":"offline","dendreo.preflight":"offline","mail.auth":"offline"});assert.equal(r.status,"error");noWrites(c);assert.equal(count(c,"mail.send"),0);});
+test("calendar+mail fail, Dendreo unaffected",()=>{const {report:r,calls:c}=run({"google.preflight":"offline","mail.auth":"offline"});assert.equal(r.status,"partial");assert.equal(r.services.dendreo.status,"ok");assert.equal(r.services.mail.status,"error");assert.equal(count(c,"mail.send"),0);});
+for(const mode of ["google-only","dendreo-only"]){
+ test(mode+" no call to disabled services",()=>{const {report:r,calls:c}=run({},mode);assert.equal(r.status,"success");assert.equal(count(c,"agatt.read"),1);assert.ok(!c.some(x=>x.startsWith(mode==="google-only"?"dendreo.":"google.")||x.startsWith("mail.")));});
+}
+test("recovery after failure retains historical result",()=>{const a=run({"dendreo.write":"offline"}),b=run({},"google-dendreo",a.dir);assert.equal(a.report.status,"partial");assert.equal(b.report.status,"success");assert.notEqual(a.report.runId,b.report.runId);assert.equal(b.report.services.dendreo.status,"ok");});
+test("a simulation cannot erase the last real run result",()=>{
+ const a=run({},"google-only"),previous=JSON.parse(fs.readFileSync(path.join(a.dir,"last-real-sync.json")));
+ run({},"google-only",a.dir,"simulate");
+ assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.dir,"last-real-sync.json"))),previous);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(a.dir,"simulation-status.json"))).dryRun,true);
+});

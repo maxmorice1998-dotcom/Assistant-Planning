@@ -46,8 +46,15 @@ function verifiedSnapshot(snapshot,runId,now=Date.now()) {
      !Number.isFinite(stamp)||stamp>now+30000||now-stamp>30*60*1000||!Array.isArray(snapshot?.planning?.guards))throw new Error("Source AGATT de cette execution non verifiee : aucune modification Dendreo.");
   return snapshot;
 }
-function completeYearView({selected,year,monthCount,agentCells}) {
-  return String(selected)===String(year)&&Number(monthCount)===12&&Number(agentCells)>0;
+function completeYearView({selected,year,monthCount,agentCells,agentDates}) {
+ if(String(selected)!==String(year)||Number(monthCount)!==12||!Array.isArray(agentDates)||Number(agentCells)!==agentDates.length)return false;
+ const y=Number(year);
+ if(!Number.isInteger(y)||y<1900||y>2200)return false;
+ const from=Date.UTC(y,0,1),to=Date.UTC(y+1,0,1),expected=(to-from)/86400000;
+ const found=new Set(agentDates.map(isoDate));
+ if(found.size!==expected||found.has(null)||agentDates.length!==expected)return false;
+ for(let time=from;time<to;time+=86400000)if(!found.has(new Date(time).toISOString().slice(0,10)))return false;
+ return true;
 }
 function retryablePreflight(error) {
   const message=String(error?.message||"");

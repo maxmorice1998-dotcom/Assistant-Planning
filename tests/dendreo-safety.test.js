@@ -44,3 +44,14 @@ test("reject non-trainer agendas even on same Dendreo domain",()=>{
  assert.equal(deployment.isDendreoUrl("https://formation.pompiers-14.org/entreprises/42/agenda",true),false);
  assert.equal(deployment.isDendreoUrl("https://formation.pompiers-14.org/agenda",true),false);
 });
+test("an exact Dendreo keeper must still exist, not merely another event",async()=>{
+ const rt=require("../runtime-config"),cfg=rt.config;rt.config=()=>({dendreoUrl:"https://formation.pompiers-14.org/formateurs/42/agenda"});
+ const rows=[event,{...event,id:"100000000456"},{...event,id:"100000000789",start:"2027-01-30T09:00:00"}];
+ const [target,keeper]=state.normalizeEvents(rows,"2027-01-01","2027-02-28");
+ for(const altered of [[rows[0],rows[2]],[rows[0],{...rows[1],start:"2027-01-30T10:00:00"}]]){
+  let reads=0;
+  const page={url:()=>rt.config().dendreoUrl,waitForFunction:async()=>{},evaluate:async()=>{if(++reads!==1)assert.fail("edit or delete never allowed");return altered;}};
+  try{await assert.rejects(state.deleteBot(page,target,keeper),/conserver absent ou modifie/);}finally{}
+ }
+ rt.config=cfg;
+});

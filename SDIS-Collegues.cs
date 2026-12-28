@@ -359,7 +359,12 @@ internal sealed class MainForm:Form {
      var current=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","status"}}));
      if(Flag(current,"ok"))ApplyStatus(current);
     }
-    if(action=="synchronize")RefreshStatusInBackground();
+    if(action=="synchronize"){
+     string detail=FormatSyncResult(response);
+     status.Text=detail;status.ForeColor=response.ContainsKey("status")&&Convert.ToString(response["status"])=="partial"?Color.DarkOrange:Color.Firebrick;
+     MessageBox.Show(this,detail,"Assistant Planning",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+     RefreshStatusInBackground();return;
+    }
     ShowError(Convert.ToString(response["message"]));
     return;
    }
@@ -463,9 +468,11 @@ void RefreshStatusInBackground(){
    switch(type){case "Garde":return Color.MistyRose;case "Repos compensatoire":return Color.Moccasin;case "PSC":return Color.LightBlue;case "MAC":return Color.LemonChiffon;case "SST":return Color.Honeydew;case "Réunion":return Color.Lavender;case "Formation":return Color.LavenderBlush;case "Indisponibilité":return Color.Moccasin;default:return Color.WhiteSmoke;}
  }
  static string Metric(Dictionary<string,object> summary,string key){return summary!=null&&summary.ContainsKey(key)?Convert.ToString(summary[key]):"0";}
+ string ServiceName(string key){switch(key){case "agatt":return "AGATT";case "google":return "Google Agenda";case "dendreo":return "Dendreo";case "mail":return "Courriel";case "local":return "Enregistrement local";default:return key;}}
+ string ServiceState(string key){switch(key){case "ok":return "OK";case "partial":return "Partiel";case "error":return "Erreur";case "blocked":return "Non ex\u00e9cut\u00e9";case "skipped":return "Ignor\u00e9";default:return key;}}
  string FormatSyncResult(Dictionary<string,object> response){
   string text=Convert.ToString(response.ContainsKey("message")?response["message"]:"");
-  if(!Flag(response,"ok"))return text;
+  // A partial result still has confirmed counts and must display them.
   var m=response.ContainsKey("summary")?response["summary"] as Dictionary<string,object>:null;
   if(m==null)return text;
   var lines=new List<string>();lines.Add(Metric(m,"guardsAnalyzed")+" gardes analysées");
@@ -555,7 +562,7 @@ void RefreshStatusInBackground(){
  bool Badge(Label label,string name,Dictionary<string,object> state){
   bool connected=Flag(state,"connected")&&!Flag(state,"temporary");
   label.Text=connected?"\u2705 "+name+" connect\u00E9":(Flag(state,"temporary")?name+" : connexion a verifier":(Flag(state,"reconnect")?name+" : reconnexion necessaire":name+" : a connecter"));
-  if(state!=null&&state.ContainsKey("reason")&&Convert.ToString(state["reason"])=="gmail_scope_required")label.Text="Google : autorisation Gmail requise"; label.ForeColor=SystemInformation.HighContrast?SystemColors.WindowText:(connected?Color.ForestGreen:UiMuted);label.AccessibleDescription=label.Text;UpdateConnectionAction(label,connected);return connected;
+  bool gmailMissing=state!=null&&state.ContainsKey("reason")&&Convert.ToString(state["reason"])=="gmail_scope_required";if(gmailMissing)label.Text="Google Agenda OK - Gmail a reconnecter";label.ForeColor=SystemInformation.HighContrast?SystemColors.WindowText:(gmailMissing?Color.DarkOrange:(connected?Color.ForestGreen:UiMuted));label.AccessibleDescription=label.Text;UpdateConnectionAction(label,connected);return connected;
  }
  void ApplyStatus(Dictionary<string,object> response){
   if(response.ContainsKey("profile"))ApplyDeployment(response["profile"] as Dictionary<string,object>); bool google=syncMode=="dendreo-only"||Badge(googleBadge,"Google",response["googleStatus"] as Dictionary<string,object>);
@@ -565,11 +572,20 @@ void RefreshStatusInBackground(){
   lastCheck.Text="V\u00e9rification : "+DateTime.Now.ToString("dd/MM HH:mm")+"  |  Auto : "+ScheduleSummary();
   status.Text="";
   var last=response.ContainsKey("lastRun")?response["lastRun"] as Dictionary<string,object>:null;
-  if(last!=null){DateTimeOffset dt;string when=DateTimeOffset.TryParse(Convert.ToString(last["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"inconnue";lastRun.Text="Dernière synchronisation : "+(Flag(last,"ok")?"réussie":"interrompue")+" • "+when;lastRun.ForeColor=Flag(last,"ok")?Color.ForestGreen:Color.Firebrick;if(!Flag(last,"ok")&&last.ContainsKey("error"))status.Text="Blocage : "+Convert.ToString(last["error"]);else if(last.ContainsKey("summary")){var m=last["summary"] as Dictionary<string,object>;if(m!=null&&m.ContainsKey("guardsAnalyzed"))status.Text=Convert.ToString(m["guardsAnalyzed"])+" gardes analysées • Durée : "+(Convert.ToDouble(last["durationMs"])/1000).ToString("0")+" s";}}
+  if(last!=null){
+   DateTimeOffset dt;string when=DateTimeOffset.TryParse(Convert.ToString(last["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"inconnue";
+   bool partial=last.ContainsKey("status")&&Convert.ToString(last["status"])=="partial";
+   lastRun.Text="Derni\u00e8re synchronisation : "+(Flag(last,"ok")?"r\u00e9ussie":partial?"partielle":"interrompue")+" \u2022 "+when;
+   lastRun.ForeColor=Flag(last,"ok")?Color.ForestGreen:partial?Color.DarkOrange:Color.Firebrick;
+   if(last.ContainsKey("message")&&!String.IsNullOrWhiteSpace(Convert.ToString(last["message"])))status.Text=Convert.ToString(last["message"]);
+   else if(!Flag(last,"ok")&&last.ContainsKey("error"))status.Text="Blocage : "+Convert.ToString(last["error"]);
+   else if(last.ContainsKey("summary")){var m=last["summary"] as Dictionary<string,object>;if(m!=null&&m.ContainsKey("guardsAnalyzed"))status.Text=Convert.ToString(m["guardsAnalyzed"])+" gardes analys\u00e9es";}
+   status.ForeColor=lastRun.ForeColor;
+  }
   var dashboard=response.ContainsKey("dashboard")?response["dashboard"] as Dictionary<string,object>:null;
   if(dashboard!=null&&dashboard.ContainsKey("upcoming")){var rows=dashboard["upcoming"] as IEnumerable; var lines=new List<string>(); if(rows!=null)foreach(var row in rows){var d=row as Dictionary<string,object>;if(d==null)continue;DateTime day;if(!DateTime.TryParse(Convert.ToString(d["date"]),out day)||day.Date<DateTime.Today)continue;lines.Add(day.ToString("dd/MM")+" "+Convert.ToString(d["code"])+" "+Convert.ToString(d["start"]));if(lines.Count==3)break;}upcoming.Text=lines.Count>0?"Prochaines occupations : "+String.Join("  •  ",lines.ToArray()):"Aucune prochaine occupation dans le dernier rapport.";}
   historyList.Items.Clear(); if(dashboard!=null&&dashboard.ContainsKey("monthly")){var rows=dashboard["monthly"] as IEnumerable; if(rows!=null){historyList.Items.Add("BILAN DES GARDES PLANIFIÉES (période synchronisée)");foreach(var m in rows){var d=m as Dictionary<string,object>;if(d!=null)historyList.Items.Add("   "+Convert.ToString(d["month"])+" : "+Convert.ToString(d["guards"])+" gardes • "+(Convert.ToDouble(d["plannedMinutes"])/60).ToString("0.#")+" h prévues");}}} if(dashboard!=null&&dashboard.ContainsKey("uncertainDates")){var uncertain=dashboard["uncertainDates"] as IEnumerable;if(uncertain!=null){int count=0;foreach(var x in uncertain){if(count==0)historyList.Items.Add("OCCUPATIONS NON IMPORTÉES (codes ou horaires non confirmés)");historyList.Items.Add("   "+Convert.ToString(x));count++;}}} historyList.Items.Add("HISTORIQUE");var records=response.ContainsKey("history")?response["history"] as IEnumerable:null;
-  if(records!=null)foreach(var row in records){var h=row as Dictionary<string,object>;if(h==null)continue;DateTimeOffset dt;var when=DateTimeOffset.TryParse(Convert.ToString(h["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"Date inconnue";historyList.Items.Add(when+" • "+(Flag(h,"ok")?"Réussie":"Interrompue"));var changes=h.ContainsKey("changes")?h["changes"] as IEnumerable:null;if(changes!=null)foreach(var change in changes){var c=change as Dictionary<string,object>;if(c!=null)historyList.Items.Add("   "+Convert.ToString(c["service"])+" : "+OperationLabel(Convert.ToString(c["operation"]))+" • "+Convert.ToString(c["date"]));}}
+  if(records!=null)foreach(var row in records){var h=row as Dictionary<string,object>;if(h==null)continue;DateTimeOffset dt;var when=DateTimeOffset.TryParse(Convert.ToString(h["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"Date inconnue";historyList.Items.Add(when+" \u2022 "+(Flag(h,"ok")?"R\u00e9ussie":h.ContainsKey("status")&&Convert.ToString(h["status"])=="partial"?"Partielle":"Interrompue"));var serviceRows=h.ContainsKey("services")?h["services"] as Dictionary<string,object>:null;if(serviceRows!=null)foreach(var pair in serviceRows){var val=pair.Value as Dictionary<string,object>;if(val!=null&&val.ContainsKey("status")&&Convert.ToString(val["status"])!="disabled"){historyList.Items.Add("   "+ServiceName(pair.Key)+" : "+ServiceState(Convert.ToString(val["status"]))+(val.ContainsKey("message")?" - "+Convert.ToString(val["message"]):""));if(val.ContainsKey("action"))historyList.Items.Add("       "+Convert.ToString(val["action"]));}}var changes=h.ContainsKey("changes")?h["changes"] as IEnumerable:null;if(changes!=null)foreach(var change in changes){var c=change as Dictionary<string,object>;if(c!=null)historyList.Items.Add("   "+Convert.ToString(c["service"])+" : "+OperationLabel(Convert.ToString(c["operation"]))+" • "+Convert.ToString(c["date"]));}}
   updatingRepos=true;reposCheck.Checked=Flag(response,"reposCompensatoire");updatingRepos=false; if(Flag(response,"setupRequired")&&!setupPrompted)setupPending=true; MaybeShowSetup();
  }
 }

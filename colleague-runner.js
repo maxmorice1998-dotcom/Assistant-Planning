@@ -32,7 +32,7 @@ function summarize(results){
  const text=results.map(r=>String(r.stdout||"")).join("\n");
  const m=text.match(/\((\d+)\s+dans la[^)]*active\)/i);
  const totals=results.reduce((acc,r)=>{
-  const metric=r.ok===false?{created:0,removed:0,unchanged:0}:(r.metrics||extractStepMetrics(r.stdout));
+  const metric=r.metrics||extractStepMetrics(r.stdout);
   const script=String(r.script||"");
   const dendreoStep=!script || /(?:sync-dendreo|cleanup-dendreo-stale)\.js$/i.test(script);
   const unchangedStep=!script || /sync-dendreo\.js$/i.test(script);
@@ -41,7 +41,7 @@ function summarize(results){
   if(unchangedStep)acc.alreadyUpToDate+=Number(metric.unchanged)||0;
   return acc;
  },{added:0,removed:0,alreadyUpToDate:0});
- const g=results.find(r=>/(?:^|[\\/])sync\.js$/i.test(String(r.script||"")))?.metrics||{}; const googleChanges=results.flatMap(r=>r.changes||[]).filter(c=>c.service==="Google Agenda");return {guardsAnalyzed:Number.isFinite(g.guardsAnalyzed)?g.guardsAnalyzed:(m?Number(m[1]):0),occupationsAnalyzed:Number.isFinite(g.occupationsAnalyzed)?g.occupationsAnalyzed:0,googleAdded:googleChanges.filter(c=>c.operation==="added").length,googleUpdated:googleChanges.filter(c=>c.operation==="updated").length,googleRemoved:googleChanges.filter(c=>c.operation==="removed").length,googleUnchanged:Number(g.unchanged)||0,...totals};
+ const src=results.find(r=>r.args?.includes("--read-agatt"))?.metrics||{};const gg=results.find(r=>r.args?.includes("--google-from-snapshot"))?.metrics||{};const g={...src,unchanged:gg.googleUnchanged||0}; const googleChanges=results.flatMap(r=>r.changes||[]).filter(c=>c.service==="Google Agenda");return {guardsAnalyzed:Number.isFinite(g.guardsAnalyzed)?g.guardsAnalyzed:(m?Number(m[1]):0),occupationsAnalyzed:Number.isFinite(g.occupationsAnalyzed)?g.occupationsAnalyzed:0,googleAdded:googleChanges.filter(c=>c.operation==="added").length,googleUpdated:googleChanges.filter(c=>c.operation==="updated").length,googleRemoved:googleChanges.filter(c=>c.operation==="removed").length,googleUnchanged:Number(g.unchanged)||0,...totals};
 }
 // Success counters come only from server confirmations.
 // Normalize accents before safeTail(), which keeps only displayed tail lines.
@@ -50,7 +50,7 @@ function extractStepMetrics(value){
  return {
   guardsAnalyzed:(text.match(/AGATT_GUARDS_ANALYZED=(\d+)/)||[])[1]===undefined?null:Number((text.match(/AGATT_GUARDS_ANALYZED=(\d+)/)||[])[1]), occupationsAnalyzed:(text.match(/AGATT_OCCUPATIONS=(\d+)/)||[])[1]===undefined?null:Number((text.match(/AGATT_OCCUPATIONS=(\d+)/)||[])[1]), created:(text.match(/\bVERIFIE\s+CREATE\b/g)||[]).length,
   removed:(text.match(/\bVERIFIE\s+DELETE\b/g)||[]).length,
-  unchanged:(text.match(/\bNOTHING\b/g)||[]).length
+  unchanged:(text.match(/\bNOTHING\b/g)||[]).length,googleUnchanged:(text.match(/^DEJA OK\s*:/gm)||[]).length
  };
 }
 function extractConfirmedChanges(value,script,dryRun=false){
@@ -60,7 +60,7 @@ function extractConfirmedChanges(value,script,dryRun=false){
 for(const raw of lines){const line=norm(raw);let m;
    if(/(?:^|[\\/])sync\-dendreo\.js$/i.test(name)){m=line.match(/\bVERIFIE\s+(CREATE|DELETE)\b.*?DATE=(\d{4})-(\d{2})-(\d{2})/);if(m)changes.push({service:"Dendreo",operation:m[1]==='CREATE'?"added":"removed",date:m[2]+"-"+m[3]+"-"+m[4]});m=line.match(/\bCONFLIT\s+DENDREO\b.*?DATE=(\d{4})-(\d{2})-(\d{2})/);if(m)changes.push({service:"Dendreo",operation:"conflict",date:m[1]+"-"+m[2]+"-"+m[3]});}
   else if(/(?:^|[\\/])cleanup\-dendreo\-stale\.js$/i.test(name)){m=line.match(/\bVERIFIE\s+DELETE\b.*?DATE=(\d{4})-(\d{2})-(\d{2})/);if(m)changes.push({service:"Dendreo",operation:"removed",date:m[1]+"-"+m[2]+"-"+m[3]});}
-  else if(/(?:^|[\\/])sync\.js$/i.test(name)){m=line.match(/^CREE\s*:\s*(\S+)(?:\s+(.*))?$/);if(m)changes.push({service:"Google Agenda",operation:"added",id:m[1],date:dateFromAgattId(m[1]),label:String(m[2]||"").trim()});m=line.match(/^MIS\s+A\s+JOUR\s*:\s*(\S+)(?:\s+(.*))?$/);if(m)changes.push({service:"Google Agenda",operation:"updated",id:m[1],date:dateFromAgattId(m[1]),label:String(m[2]||"").trim()});m=line.match(/^SUPPRIME\s*:\s*(\S+)(?:\s+(.*))?$/);if(m)changes.push({service:"Google Agenda",operation:"removed",id:m[1],date:dateFromAgattId(m[1]),label:String(m[2]||"").trim()});m=line.match(/(?:AGATT OCCUPATION NON VERIFIEE|GOOGLE EVENEMENT CONSERVE)\s+DATE=(\d{4})(\d{2})(\d{2})/);if(m)changes.push({service:line.startsWith("AGATT")?"AGATT":"Google Agenda",operation:"review",date:m[1]+"-"+m[2]+"-"+m[3]});}
+  else if(/(?:^|[\\/])sync\.js$/i.test(name)){m=line.match(/^CREE\s*:\s*(\S+)(?:\s+(.*))?$/);if(m)changes.push({service:"Google Agenda",operation:"added",id:m[1],date:dateFromAgattId(m[1]),label:String(m[2]||"").trim()});m=line.match(/^MIS\s+A\s+JOUR\s*:\s*(\S+)(?:\s+(.*))?$/);if(m)changes.push({service:"Google Agenda",operation:"updated",id:m[1],date:dateFromAgattId(m[1]),label:String(m[2]||"").trim()});m=line.match(/^(?:DOUBLON )?SUPPRIME\s*:\s*(\S+)(?:\s+(.*))?$/);if(m)changes.push({service:"Google Agenda",operation:"removed",id:m[1],date:dateFromAgattId(m[1]),label:String(m[2]||"").trim()});m=line.match(/(?:AGATT OCCUPATION NON VERIFIEE|GOOGLE EVENEMENT CONSERVE)\s+DATE=(\d{4})(\d{2})(\d{2})/);if(m)changes.push({service:line.startsWith("AGATT")?"AGATT":"Google Agenda",operation:"review",date:m[1]+"-"+m[2]+"-"+m[3]});}
  }
  return changes.filter(x=>x.date);
 }
@@ -70,9 +70,7 @@ function diagnosticHeader(){return ["Assistant Planning — diagnostic sécuris�
 function safeMessage(value){
  const raw=String(value||"Erreur inconnue.");
  if(raw.includes("DENDREO_LOGIN_REQUIRED"))return "Connexion Dendreo requise.";
- return raw
-  .replace(/(?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|password|cookie|bearer|authorization code|code_verifier|eyJ[a-z0-9_-]{10,})[^\s]*/ig,"[donnée masquée]")
-  .slice(0,500);
+ return require("./diagnostic-report").safeMessage(raw).slice(0,500);
 }
 function acquireSimulationLock(lock){
  const created=operationLock.create(lock,"sync");
@@ -85,23 +83,46 @@ function releaseSimulationLock(lock,fd){
 function safeTail(value){
  return String(value||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-12).map(safeMessage).join(" | ").slice(-2000);
 }
-async function preflightReal(profile){
- if(deployment.usesGoogle(profile)){const googleStatus=await require("./google-oauth-v2").status();
- if(!googleStatus.connected)throw new Error(googleStatus.temporary?"Connexion Google : service temporairement inaccessible.":"Connexion Google : reconnexion nécessaire.");
- } const manager=require("./browser-manager");
- let agattStatus=await manager.status("agatt"); if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche, rouvrir votre planning personnel.");
- if(!agattStatus.connected||agattStatus.available===false){try{if(automaticRun&&agattStatus.available===false)automaticBrowsers.add("agatt");await manager.open("agatt",{background:true});}catch(error){throw new Error("AGATT : reconnexion nécessaire.");}}
- agattStatus=await manager.status("agatt"); if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche.");
- if(!agattStatus.connected&&agattStatus.reason==="temporary_error")throw new Error("AGATT : service temporairement indisponible."); if(!agattStatus.connected){await manager.reconnectAgatt();agattStatus=await manager.status("agatt");} if(!agattStatus.connected&&agattStatus.reason==="temporary_error")throw new Error("AGATT : service temporairement indisponible.");
- if(!agattStatus.connected)throw new Error("Connexion AGATT : planning non connecté.");
- try{await manager.inspect("agatt");}catch(error){throw new Error("AGATT : reconnexion nécessaire.");}
- if(!deployment.usesDendreo(profile))return; let dendreoStatus=await manager.status("dendreo"); if(dendreoStatus.reason==="wrong_agenda")throw new Error("Dendreo : agenda different, ouvrir votre compte personnel.");
- if(!dendreoStatus.connected||dendreoStatus.available===false){try{if(automaticRun&&dendreoStatus.available===false)automaticBrowsers.add("dendreo");await manager.open("dendreo",{background:true});}catch(error){throw new Error("Dendreo : reconnexion nécessaire.");}}
- dendreoStatus=await manager.status("dendreo");
- if(!dendreoStatus.connected&&["api_unavailable","temporary_error"].includes(dendreoStatus.reason))throw new Error("Dendreo : service temporairement indisponible."); if(!dendreoStatus.connected&&dendreoStatus.reconnect&&!dendreoStatus.temporary&&rt.hasSecret("dendreo-login")){
-  if(await manager.reconnectDendreo(dendreoStatus.reason))dendreoStatus=await manager.status("dendreo");
+async function preflightAgatt(){
+ const manager=require("./browser-manager");
+ let agattStatus=await manager.status("agatt");
+ if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche. Ouvrez votre planning personnel.");
+ if(!agattStatus.connected||agattStatus.available===false){
+  try{if(agattStatus.available===false)automaticBrowsers.add("agatt");await manager.open("agatt",{background:true});}
+  catch(error){throw new Error("AGATT : "+safeMessage(error?.message||"reconnexion necessaire."));}
  }
- if(dendreoStatus.reason==="wrong_agenda")throw new Error("Dendreo : agenda different."); if(!dendreoStatus.connected)throw new Error("Connexion Dendreo : extranet non authentifié."); await manager.inspect("dendreo");
+ agattStatus=await manager.status("agatt");
+ if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche.");
+ if(!agattStatus.connected&&agattStatus.reason==="temporary_error")throw new Error("AGATT : service temporairement indisponible.");
+ if(!agattStatus.connected){await manager.reconnectAgatt();agattStatus=await manager.status("agatt");}
+ if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche.");
+ if(!agattStatus.connected&&agattStatus.reason==="temporary_error")throw new Error("AGATT : service temporairement indisponible.");
+ if(!agattStatus.connected)throw new Error("AGATT : planning non connecte. Reconnectez AGATT.");
+ await manager.inspect("agatt");
+}
+async function preflightGoogle(){
+ if(!rt.oauthConfigured()||!rt.hasSecret("google-token"))throw new Error("Google : connexion a preparer.");
+ const status=await require("./google-oauth-v2").status();
+ if(!status.connected)throw new Error(status.temporary?"Google : service temporairement inaccessible.":"Google : reconnexion necessaire.");
+}
+async function preflightDendreo(){
+ const manager=require("./browser-manager");
+ let status=await manager.status("dendreo");
+ if(status.reason==="wrong_agenda")throw new Error("Dendreo : agenda different, ouvrir votre compte personnel.");
+ if(!status.connected||status.available===false){
+  try{if(status.available===false)automaticBrowsers.add("dendreo");await manager.open("dendreo",{background:true});}
+  catch(error){throw new Error("Dendreo : "+safeMessage(error?.message||"reconnexion necessaire."));}
+ }
+ status=await manager.status("dendreo");
+ if(status.reason==="wrong_agenda")throw new Error("Dendreo : agenda different.");
+ if(!status.connected&&["api_unavailable","temporary_error"].includes(status.reason))throw new Error("Dendreo : service temporairement indisponible.");
+ if(!status.connected&&status.reconnect&&!status.temporary&&rt.hasSecret("dendreo-login")){
+  if(await manager.reconnectDendreo(status.reason))status=await manager.status("dendreo");
+ }
+ if(status.reason==="wrong_agenda")throw new Error("Dendreo : agenda different.");
+ if(!status.connected&&["api_unavailable","temporary_error"].includes(status.reason))throw new Error("Dendreo : service temporairement indisponible.");
+ if(!status.connected)throw new Error("Dendreo : extranet non authentifie. Reconnectez Dendreo.");
+ await manager.inspect("dendreo");
 }
 async function step(script,args=[],dryRun=true,onChunk=null){
  return new Promise(resolve=>{
@@ -112,17 +133,17 @@ async function step(script,args=[],dryRun=true,onChunk=null){
     cwd:rt.dataDir,windowsHide:true,stdio:["ignore","pipe","pipe"],
     env:{...process.env,SDIS_COMBINED_MAIL:"1",SDIS_RUN_ID:process.env.SDIS_RUN_ID||"",SDIS_RUN_CACHE:executionCachePath,SDIS_RUN_MAIL:mailResultPath}});
   // Ne pas écrire les sorties des API (potentiellement sensibles) dans les journaux.
-  let stdout="",stderr="",metricBuffer="",changeBuffer="",metrics={created:0,removed:0,unchanged:0},changes=[];child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");
-  child.stdout.on("data",chunk=>{const value=String(chunk);metricBuffer+=value;const lines=metricBuffer.split(/\r?\n/);metricBuffer=lines.pop()||"";const part=extractStepMetrics(lines.join("\n"));if(part.guardsAnalyzed!==null)metrics.guardsAnalyzed=part.guardsAnalyzed;if(part.occupationsAnalyzed!==null)metrics.occupationsAnalyzed=part.occupationsAnalyzed;metrics.created+=part.created;metrics.removed+=part.removed;metrics.unchanged+=part.unchanged;changeBuffer+=value;const changeLines=changeBuffer.split(/\r?\n/);changeBuffer=changeLines.pop()||"";changes.push(...extractConfirmedChanges(changeLines.join("\n"),script,dryRun));stdout=(stdout+value).slice(-16000);if(onChunk)try{onChunk(value);}catch{}});
+  let stdout="",stderr="",metricBuffer="",changeBuffer="",metrics={created:0,removed:0,unchanged:0,googleUnchanged:0},changes=[];child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");
+  child.stdout.on("data",chunk=>{const value=String(chunk);metricBuffer+=value;const lines=metricBuffer.split(/\r?\n/);metricBuffer=lines.pop()||"";const part=extractStepMetrics(lines.join("\n"));if(part.guardsAnalyzed!==null)metrics.guardsAnalyzed=part.guardsAnalyzed;if(part.occupationsAnalyzed!==null)metrics.occupationsAnalyzed=part.occupationsAnalyzed;metrics.created+=part.created;metrics.removed+=part.removed;metrics.unchanged+=part.unchanged;metrics.googleUnchanged+=part.googleUnchanged;changeBuffer+=value;const changeLines=changeBuffer.split(/\r?\n/);changeBuffer=changeLines.pop()||"";changes.push(...extractConfirmedChanges(changeLines.join("\n"),script,dryRun));stdout=(stdout+value).slice(-16000);if(onChunk)try{onChunk(value);}catch{}});
   child.stderr.on("data",chunk=>{stderr=(stderr+chunk).slice(-16000);});
   let timedOut=false;const timer=setTimeout(()=>{timedOut=true;child.kill();},240000);
   child.on("error",error=>{clearTimeout(timer);resolve({ok:false,message:safeMessage(error.message),code:null,durationMs:Date.now()-startedAt,script,args});});
-  child.on("close",code=>{clearTimeout(timer);const tailMetrics=extractStepMetrics(metricBuffer);if(tailMetrics.guardsAnalyzed!==null)metrics.guardsAnalyzed=tailMetrics.guardsAnalyzed;if(tailMetrics.occupationsAnalyzed!==null)metrics.occupationsAnalyzed=tailMetrics.occupationsAnalyzed;metrics.created+=tailMetrics.created;metrics.removed+=tailMetrics.removed;metrics.unchanged+=tailMetrics.unchanged;changes.push(...extractConfirmedChanges(changeBuffer,script,dryRun));const err=safeTail(stderr),out=safeTail(stdout);resolve({ok:code===0&&!timedOut,message:timedOut?"D\u00E9lai d\u00E9pass\u00E9.":(code===0?"OK":(err||out||"Le moteur a \u00E9chou\u00E9.")),code,stderr:err,stdout:out,metrics,changes,durationMs:Date.now()-startedAt,script,args});});
+  child.on("close",code=>{clearTimeout(timer);const tailMetrics=extractStepMetrics(metricBuffer);if(tailMetrics.guardsAnalyzed!==null)metrics.guardsAnalyzed=tailMetrics.guardsAnalyzed;if(tailMetrics.occupationsAnalyzed!==null)metrics.occupationsAnalyzed=tailMetrics.occupationsAnalyzed;metrics.created+=tailMetrics.created;metrics.removed+=tailMetrics.removed;metrics.unchanged+=tailMetrics.unchanged;metrics.googleUnchanged+=tailMetrics.googleUnchanged;changes.push(...extractConfirmedChanges(changeBuffer,script,dryRun));const err=safeTail(stderr),out=safeTail(stdout);resolve({ok:code===0&&!timedOut,message:timedOut?"D\u00E9lai d\u00E9pass\u00E9.":(code===0?"OK":(err||out||"Le moteur a \u00E9chou\u00E9.")),code,stderr:err,stdout:out,metrics,changes,durationMs:Date.now()-startedAt,script,args});});
  });
 }
 function saveHistory(report){
- try{const prior=rt.readJson("sync-history.json",[]); const record={time:report.time,ok:report.ok===true,durationMs:report.durationMs,summary:report.summary||{},changes:(report.results||[]).flatMap(r=>r.changes||[]).map(c=>({service:c.service,operation:c.operation,date:c.date})).slice(0,150),error:report.error?.stage||null};
- rt.writeJson("sync-history.json",[record,...(Array.isArray(prior)?prior:[])].slice(0,30));}catch{}
+ const prior=rt.readJson("sync-history.json",[]);if(!Array.isArray(prior))throw new Error("Historique local illisible, fichier conserve.");const record={time:report.time,ok:report.ok===true,durationMs:report.durationMs,summary:report.summary||{},changes:(report.results||[]).flatMap(r=>r.changes||[]).map(c=>({service:c.service,operation:c.operation,date:c.date})).slice(0,150),error:report.error?.stage||null,status:report.status,services:report.services||{}};
+ rt.writeJson("sync-history.json",[record,...prior].slice(0,30));
 }
 function calendarFromSnapshot(snapshot, today=new Date()){
  const date=new Date(today.getFullYear(),today.getMonth(),today.getDate());
@@ -133,77 +154,158 @@ function calendarFromSnapshot(snapshot, today=new Date()){
  const events=source.events.map(e=>({...e,dates:Array.isArray(e.dates)?e.dates.filter(d=>d>=from&&d<=to):[]})).filter(e=>e.dates.length);
  return {ok:true,from,to,events:events.map(e=>({id:e.id,dates:e.dates,text:e.text,startTime:e.startTime,endTime:e.endTime,indispo:e.indispo,botOwned:e.botOwned}))};
 }
+function serviceLabel(key){return {agatt:"AGATT",google:"Google Agenda",dendreo:"Dendreo",mail:"Courriel",local:"Enregistrement local"}[key]||key;}
+function correctiveAction(key,message){
+ const text=String(message||"");
+ if(key==="agatt"&&/agent|planning personnel/i.test(text))return "Ouvrez votre planning AGATT personnel puis relancez.";
+ if(key==="dendreo"&&/agenda different|autre agenda/i.test(text))return "Ouvrez votre agenda Dendreo personnel puis relancez.";
+ if(/reconnexion|connecte|authentifi|token|connexion a preparer|scope|autorisation/i.test(text))return "Reconnectez "+serviceLabel(key)+" depuis Assistant Planning puis relancez.";
+ if(/temporaire|reseau|network|ECONN|ETIMEDOUT|502|503|504|delai/i.test(text))return "Verifiez Internet et reessayez lorsque le service est disponible.";
+ if(key==="local")return "Verifiez l'espace disque et les droits du compte Windows.";
+ if(/conflit|ambigu|non confirm/i.test(text))return "Verifiez les occupations signalees ; les evenements non confirmes ont ete conserves.";
+ return "Consultez le detail de l'erreur et relancez ce service apres verification.";
+}
+function serviceText(services){
+ return Object.entries(services||{}).filter(([,v])=>v.status!=="disabled").map(([key,v])=>{
+  const label={ok:"OK",partial:"PARTIEL",error:"ERREUR",blocked:"NON EXECUTE",skipped:"IGNORE",pending:"EN ATTENTE"}[v.status]||v.status;
+  return serviceLabel(key)+" : "+label+(v.message?" - "+v.message:"")+(v.action?"\n"+v.action:"");
+ }).join("\n");
+}
+function readLocalReport(name,fallback){try{return rt.readJson(name,fallback);}catch{return fallback;}}
 async function run(options={}){
- const runStarted=Date.now(); const dryRun=options.dryRun!==false; let profile,useGoogle=false,useDendreo=false,mailEnabled=false;
- activeMode=dryRun?"TEST":"SYNCHRONISATION RÉELLE";
- progressMode=dryRun?"test":"sync";
- const lock=rt.dataPath("sync.lock");let fd;
- const results=[];
-  fd=acquireSimulationLock(lock);
- automaticRun=options.background===true;
- try{ const cfg=rt.config();if(!dryRun&&automaticRun&&deployment.automaticSchedule(cfg).autoSyncMode==="manual")return {ok:true,skipped:"manual",background:true};profile=deployment.assertReady(cfg);useGoogle=deployment.usesGoogle(profile);useDendreo=deployment.usesDendreo(profile);mailEnabled=deployment.sendsMail(profile);
-  // Une mise à jour remplace les fichiers programme : aucune synchronisation
-  // ne doit démarrer pendant cette courte fenêtre.
-   const updateLock=rt.dataPath("update.lock");
-   try{operationLock.ensureAvailable(updateLock,"update",{logFile:rt.dataPath("assistant-planning.log")});}catch(e){throw new Error("Mise à jour en cours.");}
-  if(!dryRun&&automaticRun){const skipped=deployment.automaticSkipReason(profile,rt.readJson("simulation-status.json",{}));if(skipped)return {ok:true,skipped,background:true};} const runId=`${Date.now()}-${Math.random().toString(16).slice(2)}`;
-  executionCachePath=rt.dataPath(`.assistant-planning-run-${runId}.json`);
-  mailResultPath=rt.dataPath(`.assistant-planning-mail-${runId}.json`);
-  progressPath=rt.dataPath("sync-progress.json");
-  emitProgress("preparation",5,"Préparation de la synchronisation","Vérification des connexions…");
-  process.env.SDIS_RUN_ID=runId;
-  process.env.SDIS_RUN_CACHE=executionCachePath;
-  try{fs.unlinkSync(executionCachePath);}catch{}
-  if(dryRun){rt.verifyBrowser("agatt");if(useDendreo)rt.verifyBrowser("dendreo");if(!/^p\d+$/.test(rt.config().agentId||""))throw new Error("Identifiant AGATT non confirmé.");}
-  if(useGoogle&&(!rt.oauthConfigured()||!rt.hasSecret("google-token")))throw new Error("Connexion Google à préparer.");
-  if(!dryRun){for(let attempt=0;;attempt++){try{await preflightReal(profile);break;}catch(error){if(attempt>=1||!safety.retryablePreflight(error))throw error;emitProgress("preparation",5,"Connexion temporairement indisponible","Nouvel essai dans 15 secondes."); await new Promise(resolve=>setTimeout(resolve,15000));}}}
-  function writeDiagnostic(){
-   try{for(const r of results){const module=String(r.name||"SYNC").replace(/[^A-Za-z0-9À-ÿ _-]/g,"").slice(0,40);const result=r.ok?"OK":"ERREUR";const message=safeMessage(r.ok?(r.message||"étape terminée"):(r.message||"étape échouée"));fs.appendFileSync(rt.dataPath("assistant-planning.log"),`[${new Date().toLocaleTimeString("fr-FR")}] [${module.toUpperCase()}] ${result} - ${message}\n`,"utf8");}}
-   catch{}
+ const runStarted=Date.now(),dryRun=options.dryRun!==false;
+ let profile,useGoogle=false,useDendreo=false,mailEnabled=false,fd,runId="",source=null,finalReport=null;
+ activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";
+ const lock=rt.dataPath("sync.lock"),results=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
+ fd=acquireSimulationLock(lock); automaticRun=options.background===true;
+ let calendar=null,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
+ const changesFor=key=>results.flatMap(r=>r.changes||[]).filter(c=>c.service===serviceLabel(key)&&["added","updated","removed"].includes(c.operation));
+ const fail=(key,error)=>{
+  const message=safeMessage(error?.message||error);
+  services[key]={status:changesFor(key).length||error?.stage==="Conflits Dendreo"?"partial":"error",message,action:correctiveAction(key,message),stage:error?.stage||serviceLabel(key)};
+  // A failed remote write can have reached the server without an acknowledgement.
+  if(error?.writeUncertain)services[key].message+=" Des actions peuvent avoir ete acceptees sans confirmation ; ne relancez pas d'ecriture manuelle, la prochaine synchronisation relira le serveur.";
+ };
+ function logResult(r){
+  try{const module=String(r.name||"SYNC").replace(/[^A-Za-z0-9 _-]/g,"").slice(0,40);fs.appendFileSync(rt.dataPath("assistant-planning.log"),"["+new Date().toLocaleTimeString("fr-FR")+"] ["+module.toUpperCase()+"] "+(r.ok?"OK":"ERREUR")+" - "+safeMessage(r.message||"Etape terminee")+"\n","utf8");}catch{}
+ }
+ const label=(testName,realName)=>dryRun?testName:realName;
+ const progressByName={"Lecture AGATT":22,"Lecture avant Google":30,"Simulation Google":40,"Synchronisation Google":40,"Controle Google":46,"Connexion Dendreo":52,"Lecture avant Dendreo":60,"Simulation Dendreo":78,"Synchronisation Dendreo":78,"Simulation nettoyage":88,"Nettoyage Dendreo":88,"Controle Dendreo":95,"Simulation recapitulatif":99,"Recapitulatif":99};
+ async function add(name,script,args=[],isWrite=false){
+  const start=progressByName[name]??5;
+  emitProgress("sync",start,name);
+  const result=await step(script,args,dryRun,chunk=>{if(/BOUCLE DENDREO date AGATT=/.test(chunk))emitProgress("dendreo",Math.min(94,start+3),name,"Traitement du planning.");});
+  const entry={name,...result};results.push(entry);logResult(entry);
+  if(!result.ok){let error=new Error(result.message||"Le moteur a echoue.");error.stage=name;error.writeUncertain=isWrite;throw error;}
+  emitProgress("sync",start,name,"Etape terminee");return entry;
+ }
+ async function connect(key,fn){
+  const name="Connexion "+serviceLabel(key);
+  emitProgress("preparation",key==="agatt"?5:key==="google"?29:50,name);
+  for(let attempt=0;;attempt++){
+   try{await fn();return;}
+   catch(error){
+    if(dryRun||attempt>=1||!safety.retryablePreflight(error)){error.stage=name;throw error;}
+    emitProgress("preparation",key==="agatt"?5:key==="google"?29:50,name+" temporairement indisponible","Nouvel essai dans 15 secondes.");
+    await new Promise(resolve=>setTimeout(resolve,15000));
+   }
   }
-  const label=(testName,realName)=>dryRun?testName:realName;
-   const progressByName={"Connexion AGATT":5,"Lecture avant AGATT":22,"Simulation Google":40,"Synchronisation Google":40,"Contrôle AGATT":46,"Connexion Dendreo":52,"Lecture avant Dendreo":60,"Simulation nettoyage":68,"Nettoyage Dendreo":68,"Simulation Dendreo":88,"Synchronisation Dendreo":88,"Contrôle Dendreo":95,"Simulation récapitulatif":99,"Récapitulatif":99};let dendreoGuards=0;
-   async function add(name,script,args=[]){const start=progressByName[name]??0;emitProgress(name.toLowerCase().includes("google")?"google":name.toLowerCase().includes("dendreo")?"dendreo":"agatt",start,name);const result=await step(script,args,dryRun,chunk=>{for(const line of String(chunk).split(/\r?\n/)){if(/BOUCLE DENDREO date AGATT=/.test(line)){dendreoGuards++;emitProgress("dendreo",Math.min(92,68+dendreoGuards*2),"Dendreo — traitement des gardes",line.trim(),{dendreoGuards});}}});const entry={name,...result};results.push(entry);writeDiagnostic();if(!result.ok){emitProgress("error",start,name,"Erreur : "+safeMessage(result.message));throw new Error(`${name} : erreur code ${result.code===null?"inconnu":result.code} — ${result.message}`);}emitProgress(name.toLowerCase().includes("dendreo")?"dendreo":name.toLowerCase().includes("google")?"google":"agatt",start,name,"Etape terminee");return true;}
-  if(useGoogle)await add("Lecture avant AGATT","check-agatt-alerts.js",["before"]);
-  const agatt=await add(useGoogle?label("Simulation Google","Synchronisation Google"):"Lecture AGATT","sync.js");
-  if(agatt&&useGoogle)await add("Contrôle AGATT","check-agatt-alerts.js",["after"]);
-  const dendreo=useDendreo?await add("Connexion Dendreo","ensure-dendreo-browser.js"):true;
-  if(agatt&&dendreo&&useDendreo){
-   await add("Lecture avant Dendreo","check-dendreo-alerts.js",["before"]);
-   await add(label("Simulation nettoyage","Nettoyage Dendreo"),"cleanup-dendreo-stale.js");
-   await add(label("Simulation Dendreo","Synchronisation Dendreo"),"sync-dendreo.js");
-   await add("Contrôle Dendreo","check-dendreo-alerts.js",["after"]);
+ }
+ const block=(key,message)=>{if(services[key].status==="pending")services[key]={status:"blocked",message,action:"Corrigez la lecture du planning AGATT puis relancez."};};
+ function overall(){
+  const affected=[services.agatt,...(useGoogle?[services.google]:[]),...(useDendreo?[services.dendreo]:[]),...(mailEnabled?[services.mail]:[]),...(services.local?[services.local]:[])];
+  if(affected.every(v=>["ok","skipped","disabled"].includes(v.status)))return "success";
+  const completedDest=(useGoogle&&["ok","partial"].includes(services.google.status))||(useDendreo&&["ok","partial"].includes(services.dendreo.status));
+  return completedDest?"partial":"error";
+ }
+ function reportData(){
+  const outcome=overall(),summary=summarize(results),failed=Object.entries(services).find(([,s])=>["error","partial","blocked"].includes(s.status));
+  const error=failed?{stage:failed[1].stage||serviceLabel(failed[0]),message:failed[1].message||"",date:new Date().toISOString()}:null;
+  const message=outcome==="success"?"Synchronisation terminee.":outcome==="partial"?"Synchronisation partielle.":"Synchronisation interrompue.";
+  return {syncMode:profile?.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,runId,results,services,mailStatus,status:outcome,ok:outcome==="success",error,message:message+"\n"+serviceText(services),slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",durationMs:Date.now()-runStarted,summary,calendar};
+ }
+ try{
+  const cfg=rt.config();
+  if(!dryRun&&automaticRun&&deployment.automaticSchedule(cfg).autoSyncMode==="manual")return {ok:true,skipped:"manual",background:true};
+  profile=deployment.assertReady(cfg);useGoogle=deployment.usesGoogle(profile);useDendreo=deployment.usesDendreo(profile);mailEnabled=deployment.sendsMail(profile);
+  services.google={status:useGoogle?"pending":"disabled"};services.dendreo={status:useDendreo?"pending":"disabled"};services.mail={status:mailEnabled?"pending":"disabled"};
+  try{operationLock.ensureAvailable(rt.dataPath("update.lock"),"update");}catch(e){if(automaticRun)return {ok:true,skipped:"update",background:true};throw new Error("Mise a jour en cours. Reessayez apres son installation.");}
+  if(!dryRun&&automaticRun){const skipped=deployment.automaticSkipReason(profile,readLocalReport("last-real-sync.json",readLocalReport("simulation-status.json",{})));if(skipped)return {ok:true,skipped,background:true};}
+  runId=Date.now()+"-"+Math.random().toString(16).slice(2);
+  executionCachePath=rt.dataPath(".assistant-planning-run-"+runId+".json");mailResultPath=rt.dataPath(".assistant-planning-mail-"+runId+".json");progressPath=rt.dataPath("sync-progress.json");
+  process.env.SDIS_RUN_ID=runId;process.env.SDIS_RUN_CACHE=executionCachePath;
+  try{
+   await connect("agatt",dryRun?async()=>{rt.verifyBrowser("agatt");if(!/^p\d+$/.test(rt.config().agentId||""))throw new Error("Identifiant AGATT non confirme.");}:preflightAgatt);
+   await add("Lecture AGATT","sync.js",["--read-agatt"]);
+   source=safety.verifiedSnapshot(require("./sdis-utils").readExecutionSnapshot(),runId);
+   if(!Array.isArray(source.observedDates)||!source.observedDates.length||!Array.isArray(source.planning.entries)||source.agentId!==rt.config().agentId)throw new Error("AGATT : snapshot incomplet ou agent different. Aucune destination modifiee.");
+   const uncertain=(source.uncertainDates||[]).length;
+   services.agatt=uncertain?{status:"partial",message:uncertain+" occupation(s) non confirmees. Les dates incertaines sont conservees.",action:"Verifiez les occupations signalees dans Historique."}:{status:"ok",message:"Planning verifie."};
+  }catch(error){fail("agatt",error);source=null;block("google","Lecture AGATT non verifiee : aucun changement.");block("dendreo","Lecture AGATT non verifiee : aucun changement.");}
+  if(source&&useGoogle){
+   try{
+    await connect("google",dryRun?async()=>{if(!rt.oauthConfigured()||!rt.hasSecret("google-token"))throw new Error("Google : connexion a preparer.");}:preflightGoogle);
+    await add("Lecture avant Google","check-agatt-alerts.js",["before"]);
+    await add(label("Simulation Google","Synchronisation Google"),"sync.js",["--google-from-snapshot"],true);
+    await add("Controle Google","check-agatt-alerts.js",["after"]);
+    services.google={status:"ok",message:"Agenda verifie."};
+   }catch(error){fail("google",error);}
   }
-  const calendar=dryRun||!useDendreo?null:calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());
-  const mailPayload={ok:true,calendar,durationMs:Date.now()-runStarted,changes:results.flatMap(r=>r.changes||[]),summary:summarize(results)};if(mailEnabled)try{fs.writeFileSync(mailResultPath,JSON.stringify(mailPayload),"utf8");}catch{}
-   if(mailEnabled)await add(label("Simulation r\u00E9capitulatif","R\u00E9capitulatif"),"send-combined-alerts.js",["--sync-mail"]);
-   let mailStatus=mailEnabled?{status:"unknown",message:"Mail non envoye."}:{status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};if(mailEnabled)try{mailStatus=rt.readJson("mail-status.json",mailStatus);}catch{}
-   const mailResult=results[results.length-1];if(mailResult&&mailResult.name===label("Simulation r\u00E9capitulatif","R\u00E9capitulatif")){mailResult.mailStatus=mailStatus.status;mailResult.message=mailStatus.message||mailResult.message;}
-   writeDiagnostic();
-   const report={syncMode:profile.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,results,mailStatus,slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",ok:agatt&&dendreo&&results.every(r=>r.ok),durationMs:Date.now()-runStarted,summary:summarize(results)};
-   emitProgress("complete",100,"Synchronisation terminée",`${(report.durationMs/1000).toFixed(1)} s`,{steps:results.length});
-   rt.writeJson("simulation-status.json",report); if(!dryRun){saveHistory(report); const source=require("./sdis-utils").readExecutionSnapshot(); const upcoming=(source?.planning?.entries||[]).slice(0,12).map(e=>({date:e.date,code:e.code,start:e.shift?.start,end:e.shift?.end})); rt.writeJson("planning-dashboard.json",{time:report.time,upcoming,monthly:source?.monthlyTotals||[],window:source?.guardWindow||null,uncertainDates:source?.uncertainDates||[]});} writeDiagnostic();
-   if(!dryRun&&report.ok&&mailEnabled)require("./sync-error-mail").reset();
-   return {...report,calendar};
+  if(source&&useDendreo){
+   try{
+    await connect("dendreo",dryRun?async()=>rt.verifyBrowser("dendreo"):preflightDendreo);
+    await add("Connexion Dendreo","ensure-dendreo-browser.js");
+    await add("Lecture avant Dendreo","check-dendreo-alerts.js",["before"]);
+    // Create/verify all required slots before suppressing obsolete blocks.
+    const ds=await add(label("Simulation Dendreo","Synchronisation Dendreo"),"sync-dendreo.js",[],true);
+    if((ds.changes||[]).some(c=>c.operation==="conflict")){
+     const conflictError=new Error("Conflits Dendreo : blocs existants conserves, nettoyage reporte.");conflictError.stage="Conflits Dendreo";throw conflictError;
+    }
+    await add(label("Simulation nettoyage","Nettoyage Dendreo"),"cleanup-dendreo-stale.js",[],true);
+    await add("Controle Dendreo","check-dendreo-alerts.js",["after"]);
+    calendar=dryRun?null:calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());
+    services.dendreo={status:"ok",message:"Agenda verifie."};
+   }catch(error){fail("dendreo",error);}
+  }
+  if(mailEnabled){
+   try{
+    // Use a fresh status, tied to this execution, never the previous mail result.
+    rt.writeJson("mail-status.json",{status:"pending",runId,updatedAt:new Date().toISOString()});
+    const failed=Object.entries(services).filter(([key,v])=>key!=="mail"&&["error","partial","blocked"].includes(v.status));
+    const partial=failed.length>0;
+    const payload={ok:!partial,calendar,durationMs:Date.now()-runStarted,services:{...services},runId,changes:results.flatMap(r=>r.changes||[]),summary:summarize(results),
+      errorStage:failed.map(([key,v])=>v.stage||serviceLabel(key)).join(" / "),errorMessage:failed.map(([key,v])=>serviceLabel(key)+": "+v.message).join(" / ")};
+    fs.writeFileSync(mailResultPath,JSON.stringify(payload),"utf8");
+    await add(label("Simulation recapitulatif","Recapitulatif"),"send-combined-alerts.js",["--sync-mail",...(partial?["--error"]:[])]);
+    mailStatus=rt.readJson("mail-status.json",{status:"unknown",runId});
+    if(mailStatus.runId!==runId)throw new Error("Rapport courriel non confirme pour cette execution.");
+    if(mailStatus.status==="sent")services.mail={status:"ok",message:mailStatus.message};
+    else if(mailStatus.status==="skipped"&&(dryRun||mailStatus.duplicate===true))services.mail={status:"skipped",message:mailStatus.message};
+    else throw new Error(mailStatus.message||"Envoi du courriel non confirme.");
+    if(!dryRun&&!partial&&mailStatus.status==="sent")require("./sync-error-mail").reset();
+   }catch(error){fail("mail",error);mailStatus={status:"error",message:services.mail.message,runId,updatedAt:new Date().toISOString()};try{rt.writeJson("mail-status.json",mailStatus);}catch{}}
+  }
  }catch(error){
-  // Cet échec est déjà pris en charge par send-combined-alerts : aucun diagnostic mail supplémentaire.
-  results.push({name:"Préparation",ok:false,message:safeMessage(error.message),code:error.code||null});
-  const failed=results.find(r=>r.ok===false)||results[results.length-1]||{};
-  let lastProgress=null;try{lastProgress=progressPath?rt.readJson("sync-progress.json",null):null;}catch{}
-  const percent=lastProgress&&Number.isFinite(Number(lastProgress.percent))?Number(lastProgress.percent):0;
-  try{emitProgress("error",percent,"Synchronisation interrompue",safeMessage(failed.message||error.message),{error:true});}catch{}
-  try{rt.writeJson("simulation-status.json",{dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,ok:false,status:"error",error:{stage:String(failed.name||"Préparation"),message:safeMessage(failed.message||error.message),code:failed.code??null,date:new Date().toISOString(),percent},results,mailStatus:null,durationMs:Date.now()-runStarted});}catch{}
-  if(!dryRun)try{saveHistory(rt.readJson("simulation-status.json",{}));}catch{}; if(mailResultPath&&!dryRun&&mailEnabled){try{fs.writeFileSync(mailResultPath,JSON.stringify({ok:false,errorStage:String(failed.name||"Preparation"),errorMessage:safeMessage(failed.message||error.message),changes:[],durationMs:Date.now()-runStarted}),"utf8");await step("send-combined-alerts.js",["--sync-mail","--error"],false);}catch{}}
-  try{fs.appendFileSync(rt.dataPath("assistant-planning.log"),[...diagnosticHeader(),...results.map(r=>`${r.name} : ${r.ok?"OK":"ERREUR"}${r.code===null?"":" (code "+r.code+")"}${r.durationMs==null?"":" | durée="+r.durationMs+" ms"}${r.ok?"":" — "+r.message+" | script="+r.script+" | args="+JSON.stringify(r.args||[])+" | stderr="+(r.stderr||"")+" | stdout="+(r.stdout||"")}`)].join("\n")+"\n","utf8");}catch{}
-  throw error;
+  if(services.agatt.status==="pending"){fail("agatt",error);block("google","Aucune lecture AGATT valide.");block("dendreo","Aucune lecture AGATT valide.");}
+  else fail("local",error);
+  if(services.mail.status==="pending")services.mail={status:"blocked",message:"Rapport non prepare."};
  }finally{
   for(const kind of automaticBrowsers){try{await require("./browser-manager").closeDedicated(kind);}catch{}}
-  automaticBrowsers.clear();automaticRun=false;
-   releaseSimulationLock(lock,fd);
-  if(executionCachePath){try{fs.unlinkSync(executionCachePath);}catch{} }
-  executionCachePath="";mailResultPath="";progressPath="";
-   progressMode="test";
+  automaticBrowsers.clear();
+  // Keep the lock until both destinations, mail and local report have finished.
+  if(runId){
+   let report=reportData();
+   try{
+    if(!dryRun&&source){const upcoming=source.planning.entries.slice(0,12).map(e=>({date:e.date,code:e.code,start:e.shift?.start,end:e.shift?.end}));rt.writeJson("planning-dashboard.json",{time:report.time,upcoming,monthly:source.monthlyTotals||[],window:source.guardWindow||null,uncertainDates:source.uncertainDates||[]});}
+    if(dryRun){const previous=readLocalReport("simulation-status.json",{});if(previous.dryRun===false&&!fs.existsSync(rt.dataPath("last-real-sync.json")))rt.writeJson("last-real-sync.json",previous);}rt.writeJson("simulation-status.json",report);if(!dryRun){rt.writeJson("last-real-sync.json",report);saveHistory(report);}
+   }catch(error){fail("local",error);report=reportData();try{rt.writeJson("simulation-status.json",report);if(!dryRun)rt.writeJson("last-real-sync.json",report);}catch{}}
+   finalReport=report;emitProgress(report.status==="success"?"complete":report.status,100,report.message.split("\n")[0],serviceText(services),{steps:results.length});
+  }
+  releaseSimulationLock(lock,fd);
+  for(const file of [executionCachePath,mailResultPath])if(file)try{fs.unlinkSync(file);}catch{}
+  executionCachePath="";mailResultPath="";progressPath="";progressMode="test";automaticRun=false;
  }
+ return finalReport||reportData();
 }
 module.exports={run,calendarFromSnapshot,summarize,extractStepMetrics,extractConfirmedChanges,acquireSimulationLock,releaseSimulationLock};
 if(require.main===module){const dryRun=!process.argv.includes("--real");run({dryRun}).then(r=>{process.stdout.write(JSON.stringify(r));if(!r.ok)process.exitCode=1;}).catch(error=>{console.error(dryRun?"Simulation impossible. Vérifiez les connexions dans l'application.":"Synchronisation impossible : "+safeMessage(error&&error.message));process.exitCode=1;});}

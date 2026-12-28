@@ -5,7 +5,7 @@ const WINDOW_MS=30*60*1000;
 const stateName="sync-error-mail.json";
 function signature(payload){
  const message=String(payload.errorMessage||"").split(/\r?\n|\s+\|\s+at\s/)[0].replace(/^Error:\s*/i,"").normalize("NFC").replace(/\s+/g," ").trim();
- return crypto.createHash("sha256").update(JSON.stringify([String(payload.errorStage||""),message])).digest("hex");
+ const statuses=Object.entries(payload.services||{}).filter(([key,v])=>key!=="mail"&&["error","partial","blocked"].includes(v.status)).map(([key,v])=>[key,v.status,String(v.message||"").split(/\r?\n|\s+\|\s+at\s/)[0]]); const changes=(payload.changes||[]).filter(c=>["added","updated","removed"].includes(c.operation)).map(c=>[c.service,c.operation,c.date,c.id||""]);return crypto.createHash("sha256").update(JSON.stringify([String(payload.errorStage||""),message,statuses,changes])).digest("hex");
 }
 async function once(payload,send){
  const file=rt.dataPath("sync-error-mail.lock");let guard;

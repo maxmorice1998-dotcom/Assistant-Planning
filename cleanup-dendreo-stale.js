@@ -38,8 +38,8 @@ async function main(){ const profile=require("./deployment-profile").assertReady
    const day=state.dayState(await state.readEvents(page,root,root),root);
    state.logDay(root,day,decision+(expected?' attendu='+JSON.stringify(expected):''));
    for(const item of actions){
-    if(dryRun){await state.verifyBotDeletion(page,item,!!exact);console.log('VERIFIE en lecture seule : id='+item.id+' marqueur/date/non-recurrent');}
-    else await state.deleteBot(page,item,!!exact);
+    if(dryRun){await state.verifyBotDeletion(page,item,exact);console.log('VERIFIE en lecture seule : id='+item.id+' marqueur/date/non-recurrent');}
+    else await state.deleteBot(page,item,exact);
    }
   }
   console.log(dryRun?'DRY RUN : 0 suppression reelle.':'Nettoyage verifie sur le serveur.');

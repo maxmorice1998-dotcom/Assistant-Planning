@@ -45,71 +45,16 @@ function dutyDate(ev) {
 }
 
 async function getGuardDates(config) {
-  const shared = readExecutionSnapshot(); if(config.dryRun===false||!deployment.usesGoogle(runtime.config())) safety.verifiedSnapshot(shared,process.env.SDIS_RUN_ID);
-  if (shared && shared.planning && Array.isArray(shared.planning.dendreo)) {
-    const repos = runtime.config().reposCompensatoire === true;
-    const sourceGuards = Array.isArray(shared.planning.guards) ? shared.planning.guards : shared.planning.dendreo;
-    const expected = planningModel.expectedDendreoSlots(sourceGuards, repos);
-    const guards = expected.map(({guard}) => ({
-      googleId: null,
-      agattId: guard.id || null,
-      date: guard.date,
-      shift: guard.shift?.kind || guard.shift || "24h",
-      startTime: guard.shift?.start || guard.startTime || "",
-      endTime: guard.shift?.end || guard.endTime || "",
-      summary: "Garde SDIS",
-    }));
-    console.log(`Source planning AGATT unique : ${guards.length} garde(s), repos compensatoire=${repos ? "oui" : "non"}`);
-    return state.normalizeGuards(guards);
-  }
-  if (shared && Array.isArray(shared.guards)) {
-    const guards = shared.guards
-      .map(x => ({
-        googleId: null,
-        agattId: x.id || null,
-        date: x.date,
-        shift: x.shift || "24h",
-        startTime: x.startTime || "",
-        endTime: x.endTime || "",
-        summary: "Garde SDIS",
-      }));
-    console.log('Source gardes : snapshot AGATT de cette execution');
-    return state.normalizeGuards(guards);
-  }
-  const calendar = await getGoogleCalendar();
-  console.log('Source gardes : Google Calendar (lecture)');
-  const calendarId = await runtime.resolveCalendarId(calendar);
-
-  const now = new Date();
-  const max = addMonths(now, config.monthsAhead || 6);
-
-  const res = await listAllEvents(calendar, {
-    calendarId,
-    timeMin: now.toISOString(),
-    timeMax: max.toISOString(),
-    singleEvents: true,
-    maxResults: 2500,
-    orderBy: "startTime",
-    privateExtendedProperty: "source=AGATT-SDIS",
-  });
-
-  const events = res.data.items || [];
-
-  const allGuards = events
-    .filter(ev => ev.extendedProperties?.private?.agattCode === "G")
-    .map(ev => ({
-      googleId: ev.id,
-      agattId: ev.extendedProperties?.private?.agattId || null,
-      date: dutyDate(ev),
-      shift: ev.extendedProperties?.private?.agattShift || "24h",
-      startTime: ev.extendedProperties?.private?.agattStart || (ev.start?.dateTime ? ev.start.dateTime.slice(11, 16) : ""),
-      endTime: ev.extendedProperties?.private?.agattEnd || (ev.end?.dateTime ? ev.end.dateTime.slice(11, 16) : ""),
-      summary: ev.summary || "Garde SDIS",
-    }));
-
-  return state.normalizeGuards(allGuards);
+ const shared=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID),user=runtime.config();
+ if(shared.agentId!==user.agentId||!Array.isArray(shared.observedIds)||!Array.isArray(shared.planning.guards))throw new Error("Source AGATT de cette execution non verifiee pour Dendreo.");
+ if(shared.planning.guards.some(g=>!String(g.id||"").startsWith(user.agentId+"_")||!shared.observedIds.includes(g.id)||!safety.insideWindow([g.date],shared.guardWindow,false)||!g.shift||!["24h","12h_jour","12h_nuit"].includes(g.shift.kind)))throw new Error("Gardes AGATT incoherentes pour Dendreo.");
+ const repos=user.reposCompensatoire===true;
+ if(shared.planning.reposCompensatoire!==repos)throw new Error("Parametres de repos modifies pendant la lecture. Relancez la synchronisation.");
+ const expected=planningModel.expectedDendreoSlots(shared.planning.guards,repos);
+ const guards=expected.map(({guard})=>({googleId:null,agattId:guard.id,date:guard.date,shift:guard.shift.kind,startTime:guard.shift.start,endTime:guard.shift.end,summary:"Garde SDIS"}));
+ console.log("Source planning AGATT unique : "+guards.length+" garde(s), repos compensatoire="+(repos?"oui":"non"));
+ return state.normalizeGuards(guards);
 }
-
 async function findDendreoPage(browser) {
  const expected=runtime.config().dendreoUrl;
  if(!deployment.isDendreoUrl(expected,true))throw new Error("Agenda Dendreo personnel non configure.");
@@ -221,7 +166,7 @@ async function syncBlock(page, guard, config, repos, conflits) {
   }
   else if(decision==='DELETE DUPLICATE'){
     const exact=rooted.find(e=>state.sameSlot(e,slot)); if(!exact){ console.log("CONFLIT DENDREO DATE="+root+" doublons non identiques conserves."); conflits.push(root); return; } const ordered=[exact,...rooted.filter(e=>e!==exact)];
-    const snapshot=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID); for(const item of ordered.slice(1)){if(!safety.insideWindow(item.dates,snapshot.guardWindow)){conflits.push(root);console.log("CONFLIT DENDREO DATE="+root+" doublon hors periode conserve");return;}await state.deleteBot(page,item,true);}
+    const snapshot=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID); for(const item of ordered.slice(1)){if(!safety.insideWindow(item.dates,snapshot.guardWindow)){conflits.push(root);console.log("CONFLIT DENDREO DATE="+root+" doublon hors periode conserve");return;}await state.deleteBot(page,item,exact);}
   }
   if(decision==='CREATE'||decision==='DELETE DUPLICATE'){
     const finalEvents=await state.readEvents(page,root,last);

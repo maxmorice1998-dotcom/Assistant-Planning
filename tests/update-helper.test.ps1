@@ -10,7 +10,7 @@ $exe=Join-Path $testRoot 'app.exe'
 & $compiler /nologo /target:winexe /platform:x64 /out:$exe $source
 if($LASTEXITCODE -ne 0){throw 'Compilation du test impossible.'}
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-function RunCase([string]$name,[bool]$failTask){
+function RunCase([string]$name,[bool]$failTask,[bool]$badVersion=$false){
  $caseRoot=Join-Path $testRoot $name
  $install=Join-Path $caseRoot 'installed'
  $payload=Join-Path $caseRoot 'payload'
@@ -19,7 +19,7 @@ function RunCase([string]$name,[bool]$failTask){
  Copy-Item -LiteralPath $exe -Destination (Join-Path $install 'SDIS-Collegues.exe')
  Copy-Item -LiteralPath $exe -Destination (Join-Path $payload 'SDIS-Collegues.exe')
  [IO.File]::WriteAllText((Join-Path $install 'old.txt'),'original preserved')
- [IO.File]::WriteAllText((Join-Path $payload 'app-version.json'),'{"version":"1.0.43"}')
+ [IO.File]::WriteAllText((Join-Path $payload 'app-version.json'),$(if($badVersion){'{"version":"1.0.42"}'}else{'{"version":"1.0.43"}'}))
  $taskCode=if($failTask){"throw 'simulated task failure'"}else{'param($InstallRoot)'}
  [IO.File]::WriteAllText((Join-Path $payload 'configure-background-task.ps1'),$taskCode)
  $zip=Join-Path $caseRoot 'package.zip'
@@ -33,6 +33,7 @@ function RunCase([string]$name,[bool]$failTask){
  if(-not $process.WaitForExit(20000)){throw 'Timeout du test de mise a jour.'}
  $process.Dispose()
  if(Test-Path -LiteralPath $lock){throw 'Verrou non libere.'}
+  if($badVersion){if(-not(Test-Path -LiteralPath (Join-Path $install 'old.txt'))){throw 'Version precedente perdue.'};if(Test-Path -LiteralPath (Join-Path $install 'app-version.json')){throw 'Version invalide installee.'};if((Get-Content (Join-Path $testRoot 'assistant-planning.log') -Raw) -notmatch 'Version du package inattendue'){throw 'Erreur version non signalee.'};Write-Output ('PASS: '+$name);return}
  if((Get-Content (Join-Path $install 'app-version.json') -Raw|ConvertFrom-Json).version -ne '1.0.43'){throw 'Version non remplacee.'}
  if($failTask){
   if(Test-Path (Join-Path $install 'old.txt')){throw 'Rollback incorrect apres un echec non bloquant de la tache planifiee.'}
@@ -43,3 +44,5 @@ function RunCase([string]$name,[bool]$failTask){
 }
 RunCase 'replace-from-locked-working-directory' $false
 RunCase 'keep-update-after-task-failure' $true
+
+RunCase 'reject-wrong-version-before-replacement' $false $true

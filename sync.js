@@ -1,7 +1,7 @@
 const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
 runtime.prepare();
 const fs = require("fs");
-const { writeExecutionSnapshot } = require("./sdis-utils");
+const { writeExecutionSnapshot,readExecutionSnapshot,listAllEvents } = require("./sdis-utils");
 const agattView = require("./agatt-view");
 const planningModel = require("./planning-model");
 const puppeteer = require("./browser-client");
@@ -13,17 +13,26 @@ const ALERT_STATE_PATH = "last_alert.txt";
 
 const safety = require("./planning-safety"); const googleOps=require("./calendar-operations"); const AGATT_URL = safety.AGATT_URL;
 
-const profile=deployment.assertReady(runtime.config()),useGoogle=deployment.usesGoogle(profile);
+const READ_ONLY=process.argv.includes("--read-agatt"),FROM_SNAPSHOT=process.argv.includes("--google-from-snapshot");const profile=deployment.assertReady(runtime.config()),useGoogle=deployment.usesGoogle(profile)&&!READ_ONLY;
 let calendar=null,CALENDAR_ID=null;
-const alertConfig=runtime.alert();
-if(useGoogle){
+
+
+function googleSnapshot(snapshot,agent,runId,now=Date.now()){
+ const source=safety.verifiedSnapshot(snapshot,runId,now);
+ if(source.agentId!==agent||!Array.isArray(source.observedIds)||!Array.isArray(source.planning?.entries))throw new Error("Source AGATT de cette execution non verifiee pour Google.");
+ const window=source.guardWindow,observedIds=new Set(source.observedIds);
+ const uncertain=new Set((source.uncertainDates||[]).map(safety.isoDate));
+ if(!observedIds.size||[...observedIds].some(id=>!String(id).startsWith(agent+"_")||!safety.isoDate(getRawDateFromAgattId(id))||uncertain.has(safety.isoDate(getRawDateFromAgattId(id)))))throw new Error("Perimetre AGATT non valide pour Google.");
+ const entries=source.planning.entries;
+ if(entries.some(entry=>!String(entry.id||"").startsWith(agent+"_")||!observedIds.has(entry.id)||!dateInActiveWindow(getRawDateFromAgattId(entry.id),window)||!entry.shift||!safety.knownCode(entry.text)))throw new Error("Donnees AGATT incoherentes pour Google.");
+ return {planning:{...source.planning,google:entries.filter(item=>item.google)},window,observedIds};
+}
+function configureGoogle(){
  const credentials=runtime.credentials(), token=runtime.token();
  const {client_secret,client_id,redirect_uris}=credentials.installed;
  const auth=new google.auth.OAuth2(client_id,client_secret,redirect_uris[0]);
  auth.setCredentials(token);runtime.bindGoogleAuth(auth);
  calendar=google.calendar({version:"v3",auth});
- CALENDAR_ID=runtime.calendarId();
- if(!CALENDAR_ID)throw new Error("Calendrier SDIS-BOT non configure.");
 }
 const AGENT_ID = runtime.config().agentId;
 if (!/^p\d+$/.test(AGENT_ID || "")) throw new Error("Connexion AGATT non configuree.");
@@ -35,9 +44,7 @@ async function envoyerMail(sujet, message, force = false) { if(!deployment.sends
     return;
   }
   if (DRY_RUN) { console.log("TEST mail AGATT :", sujet); return; }
-  if (process.env.SDIS_COMBINED_MAIL === "1") {
-    fs.appendFileSync(require("path").join(runtime.dataDir, ".combined-mail-queue.jsonl"), JSON.stringify({source:"AGATT",subject:sujet,text:message,queuedAt:new Date().toISOString()}) + "\n"); return;
-  }
+  if (process.env.SDIS_COMBINED_MAIL === "1") return;
   const today = new Date().toISOString().slice(0, 10);
 
   if (!force && fs.existsSync(ALERT_STATE_PATH)) {
@@ -49,7 +56,7 @@ async function envoyerMail(sujet, message, force = false) { if(!deployment.sends
     }
   }
 
-  const transporter = nodemailer.createTransport({
+  const alertConfig=runtime.alert();const transporter = nodemailer.createTransport({
     service: "gmail",
     connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000,
     auth: {
@@ -98,9 +105,9 @@ function getRawDateFromAgattId(id) {
 function activeDateWindow() {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
-  const monthsAhead = Number(runtime.readJson("dendreo-config.json", { monthsAhead: 6 }).monthsAhead);
+  let monthsAhead=6;try{monthsAhead=Number(runtime.readJson("dendreo-config.json",{monthsAhead:6}).monthsAhead);}catch{}
   const end = new Date(start);
-  end.setMonth(end.getMonth() + (Number.isFinite(monthsAhead) && monthsAhead >= 0 ? monthsAhead : 6));
+  const requested=Number.isInteger(monthsAhead)&&monthsAhead>=0&&monthsAhead<=24?monthsAhead:6;const day=end.getDate();end.setDate(1);end.setMonth(end.getMonth()+requested);end.setDate(Math.min(day,new Date(end.getFullYear(),end.getMonth()+1,0).getDate()));
   const raw = d => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
   return { start: raw(start), end: raw(end), year: end.getFullYear() };
 }
@@ -215,25 +222,11 @@ function eventNeedsUpdate(existing, eventBody, item) {
 }
 
 async function getExistingEvents(window) {
- const all=[]; let pageToken; do {
-  const toUtc = raw => new Date(Date.UTC(
-    Number(raw.slice(0,4)), Number(raw.slice(4,6))-1, Number(raw.slice(6,8))
-  ));
-  const minDate=toUtc(window.start); minDate.setUTCDate(minDate.getUTCDate()-1); const timeMin=minDate.toISOString();
-  const timeMaxDate = toUtc(window.end); timeMaxDate.setUTCDate(timeMaxDate.getUTCDate()+2);
-  const res = await calendar.events.list({
-    calendarId: CALENDAR_ID,
-    pageToken,
-    timeMin,
-    timeMax: timeMaxDate.toISOString(),
-    singleEvents: true,
-    maxResults: 2500,
-    privateExtendedProperty: "source=AGATT-SDIS",
-  });
-
- all.push(...(res.data.items || [])); pageToken=res.data.nextPageToken; } while(pageToken); return all;
+ const toUtc=raw=>new Date(Date.UTC(Number(raw.slice(0,4)),Number(raw.slice(4,6))-1,Number(raw.slice(6,8))));
+ const minDate=toUtc(window.start);minDate.setUTCDate(minDate.getUTCDate()-1);
+ const maxDate=toUtc(window.end);maxDate.setUTCDate(maxDate.getUTCDate()+2);
+ return (await listAllEvents(calendar,{calendarId:CALENDAR_ID,timeMin:minDate.toISOString(),timeMax:maxDate.toISOString(),singleEvents:true,maxResults:2500,privateExtendedProperty:"source=AGATT-SDIS"})).data.items;
 }
-
 function buildMailResume({
   oldGuardDates,
   newGuardDates,
@@ -331,165 +324,7 @@ function buildMailResume({
   };
 }
 
-async function main() {
-  const browser = await puppeteer.connect({
-    browserURL: "http://127.0.0.1:19222",
-  });
-
-  const existingPage = (await browser.pages()).find(p => {
-    try { return new URL(p.url()).hostname === safety.AGATT_HOST; }
-    catch { return false; }
-  });
-  const page = existingPage || await browser.newPage();
-  const ownsPage = !existingPage;
-
-  try {
-    console.log(DRY_RUN ? "TEST AGATT sans ecriture ni mail" : "Synchronisation AGATT");
-    console.log("Ouverture planning AGATT...");
-
-    const window = activeDateWindow();
-    const currentUrl = await page.url();
-    if (!agattView.expectedView(currentUrl)) {
-      console.log("AGATT — mauvaise vue, navigation vers le planning garde/exercice");
-    } else {
-      console.log("AGATT — rechargement du planning pour une session AGATT valide");
-    }
-    await page.goto(AGATT_URL, { waitUntil: "networkidle2", timeout: 60000 });
-    console.log("Page utilisée :", await page.url());
-    await page.waitForSelector("body", { timeout: 10000 });
-    const bodyText = await page.evaluate(() => document.body.innerText);
-    if (bodyText.toLowerCase().includes("connexion") || bodyText.toLowerCase().includes("login") || bodyText.toLowerCase().includes("mot de passe")) {
-      throw new Error("AGATT — session expirée, reconnexion nécessaire.");
-    }
-    // La fenêtre (aujourd'hui + 6 mois) peut s'étendre sur deux années civiles
-    // (ex. 16/09/2026 → 16/03/2027). AGATT n'affiche qu'une année à la fois :
-    // on lit chaque année présente dans la fenêtre puis on fusionne les cellules.
-    const startYear = String(window.start || "").slice(0, 4);
-    const endYear = String(window.year || "").match(/^\d{4}$/) ? String(window.year) : startYear;
-    const years = [...new Set([startYear, endYear].filter(y => /^\d{4}$/.test(y)))];
-    let rawCells = [];
-    const multiObservedIds = new Set(); const verifiedYears = [];
-    for (const year of years) {
-      console.log("Année AGATT lue :", year);
-      await page.evaluate((year) => {
-        const sc = document.querySelector('select[name="annee"]');
-        if (sc && sc.value !== String(year)) {
-          sc.value = String(year);
-          const btn = document.querySelector(".validFormulaire");
-          if (btn) btn.click();
-        }
-      }, year);
-      await page.waitForFunction((year, agent) => Array.from(document.querySelectorAll("div.c")).some(el =>
-        new RegExp("^" + agent + "_" + year + "\\d{4}$").test(String(el.id || ""))),
-        { timeout: 20000 }, year, AGENT_ID).catch(() => {});
-      await page.waitForFunction(
-        () => document.querySelectorAll("div.c").length > 0,
-        { timeout: 15000 }
-      ).catch(() => {});
-      await scrollTousLesBlocs(page);
-      const yearCells = await page.evaluate((agent, year) => Array.from(document.querySelectorAll("div.c"))
-        .filter(el => el.id && new RegExp("^" + agent + "_" + year + "\\d{4}$").test(String(el.id || "")))
-        .map(el => {
-          let code = "";
-          for (const selector of ["[data-occupation-code]", ".occupation-code", ".code-occupation", ".occupation", ".code"]) {
-            const node = el.querySelector(selector);
-            if (node && node.textContent.trim()) { code = node.textContent.trim(); break; }
-          }
-          const text = el.innerText.trim();
-          if (!code && /^(G|J|N|S|SHR(?:\s*\w+)?)$/i.test(text)) code = text;
-          return { id: el.id, code, text };
-        }), AGENT_ID, year);
-            const viewEvidence=await page.evaluate((year)=> {
-        const months=["janv","fév","mars","avr","mai","juin","juil","août","sept","oct","nov","déc"];
-        const text=document.body.innerText.toLowerCase();
-        const monthCount=months.filter(m=>new RegExp(m+"[^\\n]{0,15}"+year,"i").test(text)).length;
-        return {selected:document.querySelector('select[name="annee"]')?.value,monthCount};
-      },year);
-      if(!safety.completeYearView({...viewEvidence,year,agentCells:yearCells.length}))throw new Error("AGATT : annee "+year+" non verifiee. Aucune ecriture.");
-      verifiedYears.push(year);
-      rawCells = rawCells.concat(yearCells);
-      const yearIds = await page.evaluate((agent, year) => Array.from(document.querySelectorAll("div.c")).map(el => el.id).filter(id => new RegExp("^" + agent + "_" + year + "\\d{4}$").test(id)), AGENT_ID, year);
-      yearIds.forEach(id => multiObservedIds.add(id));
-    }
-    const finalUrl = await page.url();
-    if (!agattView.expectedView(finalUrl)) {
-      console.log("AGATT — changement d'année, retour vers la vue garde/exercice...");
-      await page.goto(AGATT_URL, { waitUntil: "networkidle2", timeout: 60000 });
-      await page.waitForSelector("body", { timeout: 10000 });
-    }
-    const validation = agattView.validateView(await page.url(), rawCells, window, AGENT_ID);
-    if (!validation.ok) throw new Error(validation.message);
-    console.log(validation.message);
-        // Ambiguous stacked occupations must never be treated as cancellation.
-    // Keep only explicit AGATT occupations; do not infer missing codes or hours.
-    const allItems=rawCells.filter(cell=>safety.cellCodes(cell).some(safety.knownCode));
-    const uncertainIds=new Set(rawCells.filter(cell=>!allItems.includes(cell)&&safety.cellCodes(cell).length).map(cell=>cell.id));
-    const activeCells=allItems.filter(item=>dateInActiveWindow(getRawDateFromAgattId(item.id),window));
-    const collected=await page.evaluate(async (cells)=>{
-      const details=async cell=>{
-        const parts=cell.id.split("_");
-        try{
-          const response=await fetch("../ajax/index.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({a:"infobulleOccupations",idPersonnel:parts[0].replace(/^p/,""),date:parts[1]})});
-          const doc=new DOMParser().parseFromString(await response.text(),"text/html");
-          if(!response.ok)return {cell,details:[]};
-          const types=[...doc.querySelectorAll(".type")],slots=[...doc.querySelectorAll(".horaires")];
-          if(types.length===1&&slots.length===1)return {cell,details:[{code:types[0].getAttribute("data-occupation-code")||"",occupationType:types[0].textContent.trim(),hours:slots[0].textContent.trim()}]};
-          if(!types.length||types.length!==slots.length)return {cell,details:[]};
-          const used=new Set(),rows=[];
-          for(const type of types){
-            let parent=type.parentElement,slot=null;
-            while(parent&&parent!==doc.body){const ts=parent.querySelectorAll(".type"),hs=parent.querySelectorAll(".horaires");if(ts.length===1&&hs.length===1){slot=hs[0];break;}if(ts.length>1)break;parent=parent.parentElement;}
-            if(!slot||used.has(slot))return {cell,details:[]};
-            used.add(slot);
-            rows.push({code:type.getAttribute("data-occupation-code")||parent.getAttribute("data-occupation-code")||type.textContent.trim(),occupationType:type.textContent.trim(),hours:slot.textContent.trim()});
-          }
-          return {cell,details:rows};
-        }catch{return {cell,details:[]};}
-      };
-      // Bounded concurrency: no burst of tens of authenticated requests.
-      const out=[];
-      for(let index=0;index<cells.length;index+=5)out.push(...await Promise.all(cells.slice(index,index+5).map(details)));
-      return out;
-    },activeCells);
-    const items=[];
-    for(const result of collected){
-      const resolution=safety.resolveOccupations(result.cell,result.details);
-      if(resolution.uncertain){uncertainIds.add(result.cell.id);console.log("AGATT OCCUPATION NON VERIFIEE DATE="+getRawDateFromAgattId(result.cell.id)+" : conservation, aucune modification.");continue;}
-      items.push(...resolution.entries);
-    }
-    const activeItems=[...new Map(items.map(item=>[item.id,item])).values()];
-    if(activeCells.length&&!activeItems.length)throw new Error("AGATT : aucune occupation active n a pu etre confirmee; aucune modification des agendas.");
-    const planning = planningModel.buildPlanning(activeItems.map(item => ({
-      ...item,
-      date: getRawDateFromAgattId(item.id),
-      code: item.text,
-    })), runtime.config().reposCompensatoire === true);
-    planningModel.printPlanning(planning); console.log("AGATT_GUARDS_ANALYZED="+planning.guards.length+" AGATT_OCCUPATIONS="+planning.entries.length);
-    console.log(`${items.length} événements AGATT trouvés (${activeItems.length} dans la fenêtre active)`);
-
-    if (allItems.length === 0) console.log("AGATT — planning valide mais aucune garde sur la période");
-
-    const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
-    if (!observedIds.size || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
-    writeExecutionSnapshot({
-      planning: {
-        entries: planning.entries,
-        guards: planning.guards,
-        dendreo: planning.dendreo,
-        compensatoryRestDates: planning.compensatoryRestDates,
-        reposCompensatoire: planning.reposCompensatoire,
-      },
-      guards: planning.guards
-        .map(item => ({
-          id: item.id,
-          date: require('./dendreo-state').normalizeDate(getRawDateFromAgattId(item.id)),
-          shift: item.shift?.kind || "24h",
-          startTime: item.shift?.start || "",
-          endTime: item.shift?.end || "",
-        })),
-      monthlyTotals:safety.monthlyTotals(planning.entries), guardWindow: window, capturedAt:new Date().toISOString(), coverageVerified: verifiedYears.length===years.length, verifiedYears, observedDates:[...multiObservedIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), uncertainDates:[...uncertainIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)),
-    });
-    if(!useGoogle){ console.log("AGATT : donnees verifiees pour Dendreo uniquement; aucun acces Google."); if(ownsPage)await page.close(); await browser.disconnect(); process.exit(0); return; } CALENDAR_ID = await runtime.resolveCalendarId(calendar);
+async function syncGoogle(planning,window,observedIds){ configureGoogle(); CALENDAR_ID = await runtime.resolveCalendarId(calendar);
     const existingEvents = await getExistingEvents(window); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
 
     const oldGuardDates = existingEvents
@@ -572,30 +407,173 @@ async function main() {
 
     console.log("Sync terminée sans doublons");
 
-    if (ownsPage) await page.close();
-    await browser.disconnect();
-    process.exit(0);
-
-  } catch (err) {
-    console.error(err);
-
-    try {
-      await envoyerMail(
-        "⚠️ Erreur bot SDIS",
-        "Erreur du bot SDIS :\n\n" + err.message,
-        true
-      );
-    } catch (e) {
-      console.error("Impossible d’envoyer l’alerte :", e.message);
-    }
-
-    try {
-      if (ownsPage) await page.close();
-    } catch {}
-
-    await browser.disconnect();
-    process.exit(1);
-  }
 }
+async function main(){
+ if(FROM_SNAPSHOT){
+  if(!useGoogle)throw new Error("Google desactive.");
+  const source=googleSnapshot(readExecutionSnapshot(),AGENT_ID,process.env.SDIS_RUN_ID);
+  await syncGoogle(source.planning,source.window,source.observedIds);return;
+ }
+ let browser,page,ownsPage=false;
+ try{
+  browser=await puppeteer.connect({browserURL:"http://127.0.0.1:19222"});
+  const existingPage=(await browser.pages()).find(p=>{try{return new URL(p.url()).hostname===safety.AGATT_HOST;}catch{return false;}});
+  page=existingPage||await browser.newPage();ownsPage=!existingPage;
+    console.log(DRY_RUN ? "TEST AGATT sans ecriture ni mail" : "Synchronisation AGATT");
+    console.log("Ouverture planning AGATT...");
 
-module.exports={main,buildEvent}; if(require.main===module)main();
+    const window = activeDateWindow();
+    const currentUrl = await page.url();
+    if (!agattView.expectedView(currentUrl)) {
+      console.log("AGATT — mauvaise vue, navigation vers le planning garde/exercice");
+    } else {
+      console.log("AGATT — rechargement du planning pour une session AGATT valide");
+    }
+    await page.goto(AGATT_URL, { waitUntil: "networkidle2", timeout: 60000 });
+    console.log("Page utilisée :", await page.url());
+    await page.waitForSelector("body", { timeout: 10000 });
+    const bodyText = await page.evaluate(() => document.body.innerText);
+    if (bodyText.toLowerCase().includes("connexion") || bodyText.toLowerCase().includes("login") || bodyText.toLowerCase().includes("mot de passe")) {
+      throw new Error("AGATT — session expirée, reconnexion nécessaire.");
+    }
+    // La fenêtre (aujourd'hui + 6 mois) peut s'étendre sur deux années civiles
+    // (ex. 16/09/2026 → 16/03/2027). AGATT n'affiche qu'une année à la fois :
+    // on lit chaque année présente dans la fenêtre puis on fusionne les cellules.
+    const startYear = String(window.start || "").slice(0, 4);
+    const endYear = String(window.year || "").match(/^\d{4}$/) ? String(window.year) : startYear;
+    const years=[];for(let year=Number(startYear);year<=Number(endYear);year++)years.push(String(year));
+    let rawCells = [];
+    const multiObservedIds = new Set(); const verifiedYears = [];
+    for (const year of years) {
+      console.log("Année AGATT lue :", year);
+      await page.evaluate((year) => {
+        const sc = document.querySelector('select[name="annee"]');
+        if (sc && sc.value !== String(year)) {
+          sc.value = String(year);
+          const btn = document.querySelector(".validFormulaire");
+          if (btn) btn.click();
+        }
+      }, year);
+      await page.waitForFunction((year, agent) => Array.from(document.querySelectorAll("div.c")).some(el =>
+        new RegExp("^" + agent + "_" + year + "\\d{4}$").test(String(el.id || ""))),
+        { timeout: 20000 }, year, AGENT_ID).catch(() => {});
+      await page.waitForFunction(
+        () => document.querySelectorAll("div.c").length > 0,
+        { timeout: 15000 }
+      ).catch(() => {});
+      await scrollTousLesBlocs(page);
+      const yearCells = await page.evaluate((agent, year) => Array.from(document.querySelectorAll("div.c"))
+        .filter(el => el.id && new RegExp("^" + agent + "_" + year + "\\d{4}$").test(String(el.id || "")))
+        .map(el => {
+          let code = "";
+          for (const selector of ["[data-occupation-code]", ".occupation-code", ".code-occupation", ".occupation", ".code"]) {
+            const node = el.querySelector(selector);
+            if (node && node.textContent.trim()) { code = node.textContent.trim(); break; }
+          }
+          const text = el.innerText.trim();
+          if (!code && /^(G|J|N|S|SHR(?:\s*\w+)?)$/i.test(text)) code = text;
+          return { id: el.id, code, text };
+        }), AGENT_ID, year);
+            const viewEvidence=await page.evaluate((year)=> {
+        const months=["janv","fév","mars","avr","mai","juin","juil","août","sept","oct","nov","déc"];
+        const text=document.body.innerText.toLowerCase();
+        const monthCount=months.filter(m=>new RegExp(m+"[^\\n]{0,15}"+year,"i").test(text)).length;
+        return {selected:document.querySelector('select[name="annee"]')?.value,monthCount};
+      },year);
+      if(!safety.completeYearView({...viewEvidence,year,agentCells:yearCells.length,agentDates:yearCells.map(item=>getRawDateFromAgattId(item.id))}))throw new Error("AGATT : annee "+year+" non verifiee. Aucune ecriture.");
+      verifiedYears.push(year);
+      rawCells = rawCells.concat(yearCells);
+      const yearIds = await page.evaluate((agent, year) => Array.from(document.querySelectorAll("div.c")).map(el => el.id).filter(id => new RegExp("^" + agent + "_" + year + "\\d{4}$").test(id)), AGENT_ID, year);
+      yearIds.forEach(id => multiObservedIds.add(id));
+    }
+    const finalUrl = await page.url();
+    if (!agattView.expectedView(finalUrl)) {
+      console.log("AGATT — changement d'année, retour vers la vue garde/exercice...");
+      await page.goto(AGATT_URL, { waitUntil: "networkidle2", timeout: 60000 });
+      await page.waitForSelector("body", { timeout: 10000 });
+    }
+    const validation = agattView.validateView(await page.url(), rawCells, window, AGENT_ID);
+    if (!validation.ok) throw new Error(validation.message);
+    console.log(validation.message);
+        // Ambiguous stacked occupations must never be treated as cancellation.
+    // Keep only explicit AGATT occupations; do not infer missing codes or hours.
+    const allItems=rawCells.filter(cell=>safety.cellCodes(cell).some(safety.knownCode));
+    const uncertainIds=new Set(rawCells.filter(cell=>!allItems.includes(cell)&&safety.cellCodes(cell).length).map(cell=>cell.id));
+    const activeCells=allItems.filter(item=>dateInActiveWindow(getRawDateFromAgattId(item.id),window));
+    const collected=await page.evaluate(async (cells)=>{
+      const details=async cell=>{
+        const parts=cell.id.split("_");
+        try{
+          const response=await fetch("../ajax/index.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({a:"infobulleOccupations",idPersonnel:parts[0].replace(/^p/,""),date:parts[1]})});
+          const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+          if(!response.ok)return {cell,details:[]};
+          const types=[...doc.querySelectorAll(".type")],slots=[...doc.querySelectorAll(".horaires")];
+          if(types.length===1&&slots.length===1)return {cell,details:[{code:types[0].getAttribute("data-occupation-code")||"",occupationType:types[0].textContent.trim(),hours:slots[0].textContent.trim()}]};
+          if(!types.length||types.length!==slots.length)return {cell,details:[]};
+          const used=new Set(),rows=[];
+          for(const type of types){
+            let parent=type.parentElement,slot=null;
+            while(parent&&parent!==doc.body){const ts=parent.querySelectorAll(".type"),hs=parent.querySelectorAll(".horaires");if(ts.length===1&&hs.length===1){slot=hs[0];break;}if(ts.length>1)break;parent=parent.parentElement;}
+            if(!slot||used.has(slot))return {cell,details:[]};
+            used.add(slot);
+            rows.push({code:type.getAttribute("data-occupation-code")||parent.getAttribute("data-occupation-code")||type.textContent.trim(),occupationType:type.textContent.trim(),hours:slot.textContent.trim()});
+          }
+          return {cell,details:rows};
+        }catch{return {cell,details:[]};}
+      };
+      // Bounded concurrency: no burst of tens of authenticated requests.
+      const out=[];
+      for(let index=0;index<cells.length;index+=5)out.push(...await Promise.all(cells.slice(index,index+5).map(details)));
+      return out;
+    },activeCells);
+    const items=[];
+    for(const result of collected){
+      const resolution=safety.resolveOccupations(result.cell,result.details);
+      if(resolution.uncertain){uncertainIds.add(result.cell.id);console.log("AGATT OCCUPATION NON VERIFIEE DATE="+getRawDateFromAgattId(result.cell.id)+" : conservation, aucune modification.");continue;}
+      items.push(...resolution.entries);
+    }
+    const activeItems=[...new Map(items.map(item=>[item.id,item])).values()];
+    if(activeCells.length&&!activeItems.length)throw new Error("AGATT : aucune occupation active n a pu etre confirmee; aucune modification des agendas.");
+    const planning = planningModel.buildPlanning(activeItems.map(item => ({
+      ...item,
+      date: getRawDateFromAgattId(item.id),
+      code: item.text,
+    })), runtime.config().reposCompensatoire === true);
+    planningModel.printPlanning(planning); console.log("AGATT_GUARDS_ANALYZED="+planning.guards.length+" AGATT_OCCUPATIONS="+planning.entries.length);
+    console.log(`${items.length} événements AGATT trouvés (${activeItems.length} dans la fenêtre active)`);
+
+    if (allItems.length === 0) console.log("AGATT — planning valide mais aucune garde sur la période");
+
+    const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
+    if (!observedIds.size || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
+    writeExecutionSnapshot({
+      agentId:AGENT_ID,observedIds:[...observedIds].filter(id=>dateInActiveWindow(getRawDateFromAgattId(id),window)),planning: {
+        entries: planning.entries,
+        guards: planning.guards,
+        dendreo: planning.dendreo,
+        compensatoryRestDates: planning.compensatoryRestDates,
+        reposCompensatoire: planning.reposCompensatoire,
+      },
+      guards: planning.guards
+        .map(item => ({
+          id: item.id,
+          date: require('./dendreo-state').normalizeDate(getRawDateFromAgattId(item.id)),
+          shift: item.shift?.kind || "24h",
+          startTime: item.shift?.start || "",
+          endTime: item.shift?.end || "",
+        })),
+      monthlyTotals:safety.monthlyTotals(planning.entries), guardWindow: window, capturedAt:new Date().toISOString(), coverageVerified: verifiedYears.length===years.length, verifiedYears, observedDates:[...multiObservedIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), uncertainDates:[...uncertainIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)),
+    });
+
+    if(!useGoogle||READ_ONLY){console.log("AGATT : donnees verifiees; aucun acces Google.");return;}
+    await syncGoogle(planning,window,observedIds);
+ }catch(err){
+    console.error(err&&err.message||err);
+    try{await envoyerMail("Erreur bot SDIS","Erreur du bot SDIS :\n\n"+err.message,true);}catch{}
+    throw err;
+ }finally{
+    try{if(ownsPage&&page)await page.close();}catch{}
+    try{if(browser)await browser.disconnect();}catch{}
+ }
+}
+module.exports={main,buildEvent,googleSnapshot};if(require.main===module)main().catch(err=>{console.error(err&&err.message||err);process.exitCode=1;});

@@ -25,7 +25,10 @@ function mergeOAuthTokens(previous,incoming){
 }
 function writeJson(name,value) {
  const target=dataPath(name), tmp=target+"."+process.pid+".tmp";
- fs.writeFileSync(tmp,JSON.stringify(value,null,2),"utf8"); fs.renameSync(tmp,target);
+ fs.writeFileSync(tmp,JSON.stringify(value,null,2),"utf8");
+ try{
+  for(let n=0;;n++){try{fs.renameSync(tmp,target);break;}catch(error){if(!["EPERM","EACCES","EBUSY"].includes(error.code)||n>=8)throw error;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20*(n+1));}}
+ }catch(error){try{fs.unlinkSync(tmp);}catch{}throw error;}
 }
 function readJson(name,fallback) {
  try {return parseJson(fs.readFileSync(dataPath(name),"utf8"));}
@@ -44,11 +47,11 @@ function initialize(){
    writeJson(name,fs.existsSync(defaults)?parseJson(fs.readFileSync(defaults,"utf8")):{});
   }
  }
- const dendreo=readJson("dendreo-config.json",{});let dendreoChanged=false;
+ let dendreo=null;try{dendreo=readJson("dendreo-config.json",{});}catch{}let dendreoChanged=false;if(dendreo&&typeof dendreo==="object"&&!Array.isArray(dendreo)){
  if(!String(dendreo.marker||"").trim()){dendreo.marker="[SDIS-BOT]";dendreoChanged=true;}
  if(!String(dendreo.label||"").trim()){dendreo.label="Garde SDIS";dendreoChanged=true;}
  if(!Number.isFinite(Number(dendreo.monthsAhead))||Number(dendreo.monthsAhead)<=0){dendreo.monthsAhead=6;dendreoChanged=true;}
- if(dendreoChanged)writeJson("dendreo-config.json",dendreo);
+ if(dendreoChanged)writeJson("dendreo-config.json",dendreo);}
  // Le mode d'exécution est choisi explicitement par l'appelant (--dry-run ou --real).
  // Ne jamais modifier ici la configuration persistée pour imposer un mode global.
  fs.mkdirSync(path.join(dataDir,"secrets"),{recursive:true});
@@ -103,13 +106,13 @@ function calendarId(){
  return id;
 }
 async function resolveCalendarId(api){
- const current=calendarId();
+ const current=String(readJson("google-calendar.json",{}).calendarId||"").trim();
  const cfg=readProgramJson("google-oauth-config.json",{});
  const marker=String(cfg.calendarMarker||"[SDIS-BOT]");
  try{
-  const r=await api.calendars.get({calendarId:current});
+  if(current){const r=await api.calendars.get({calendarId:current});
   const text=String(r.data?.description||"")+" "+String(r.data?.summary||"");
-  if(text.includes(marker))return current;
+  if(text.includes(marker))return current;}
  }catch(e){
   const status=e?.response?.status;
   if(status!==404&&status!==403)throw e;

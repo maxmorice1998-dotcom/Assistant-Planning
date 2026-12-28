@@ -132,5 +132,19 @@ async function connectGoogle(options={}){
  }finally{if(waiting){waiting.promise.catch(()=>{});waiting.cancel(new Error("Connexion Google interrompue."));}server.close();}
 }
 async function authorizedClient(){const cfg=config();if(!rt.hasSecret("google-token"))throw new Error("Reconnecter Google.");const secret=cfg.clientSecret,auth=new google.auth.OAuth2({clientId:cfg.clientId,clientSecret:secret,redirectUri:"http://127.0.0.1",clientAuthentication:"ClientSecretPost"});try{auth.setCredentials(rt.token());await auth.getAccessToken();}catch(error){if(authFailure(error))throw new Error("Reconnecter Google.");throw new Error("Google temporairement inaccessible.");}rt.bindGoogleAuth(auth);return {auth,cfg};}
-async function status(){if(!isConfigured())return {configured:false,connected:false,reconnect:true,temporary:false};if(!rt.hasSecret("google-token"))return {configured:true,connected:false,reconnect:true,temporary:false};try{const {auth}=await authorizedClient();const api=google.calendar({version:"v3",auth});await api.calendarList.list({maxResults:1,showDeleted:false});if(deployment.sendsMail(rt.config())&&(await hasGmailSendScope(auth))!==true)return {configured:true,connected:false,reconnect:true,temporary:false,reason:"gmail_scope_required"};const saved=rt.readJson("google-calendar.json",{}); if(!saved.calendarId)return {configured:true,connected:false,reconnect:true,temporary:false};const target=await api.calendars.get({calendarId:saved.calendarId}); const marker=String(rt.readProgramJson("google-oauth-config.json",{}).calendarMarker||"[SDIS-BOT]");if(!String(target.data?.description||"").includes(marker))return {configured:true,connected:false,reconnect:true,temporary:false};return {configured:true,connected:true,reconnect:false,temporary:false,calendarId:saved.calendarId};}catch(error){if(authFailure(error))return {configured:true,connected:false,reconnect:true,temporary:false};if(networkFailure(error))return {configured:true,connected:false,reconnect:false,temporary:true};return {configured:true,connected:false,reconnect:true,temporary:false};}}
+async function status(){
+ if(!isConfigured())return {configured:false,connected:false,reconnect:true,temporary:false};
+ if(!rt.hasSecret("google-token"))return {configured:true,connected:false,reconnect:true,temporary:false};
+ try{
+  const {auth}=await authorizedClient(),api=google.calendar({version:"v3",auth});
+  await api.calendarList.list({maxResults:1,showDeleted:false});
+  const calendarId=await rt.resolveCalendarId(api);
+  let gmailScope=null;if(deployment.sendsMail(rt.config()))gmailScope=await hasGmailSendScope(auth);
+  return {configured:true,connected:true,reconnect:false,temporary:false,calendarId,gmailScope,reason:gmailScope===false?"gmail_scope_required":undefined};
+ }catch(error){
+  if(authFailure(error))return {configured:true,connected:false,reconnect:true,temporary:false,reason:"auth_required"};
+  if(networkFailure(error))return {configured:true,connected:false,reconnect:false,temporary:true,reason:"temporary_error"};
+  return {configured:true,connected:false,reconnect:true,temporary:false,reason:"calendar_unverified",message:String(error?.message||"Calendrier Google non verifie").slice(0,200)};
+ }
+}
 module.exports={isConfigured,connectGoogle,authorizedClient,ensureCalendar,status,authFailure,networkFailure,hasGmailSendScope,requireGmailSendScope,grantedScopes,GMAIL_SEND_SCOPE,needsConsent};

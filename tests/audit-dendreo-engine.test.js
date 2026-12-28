@@ -1,0 +1,40 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("fs"),path=require("path"),cp=require("child_process"),model=require("../planning-model");
+const root=path.resolve(__dirname,".."),fixture=path.join(__dirname,"fixtures","audit-dendreo-preload.cjs");
+function setup(){
+ const dir=fs.mkdtempSync(path.join(root,".dendreo-engine-audit-")),cache=path.join(dir,"snapshot.json"),data=path.join(dir,"fake-dendreo.json"),log=path.join(dir,"dendreo-actions");
+ const source={runId:"current",agentId:"p1",coverageVerified:true,capturedAt:new Date().toISOString(),guardWindow:{start:"20270101",end:"20270131"},observedIds:["p1_20270102","p1_20270103"],observedDates:["20270102","20270103"],uncertainDates:["20270104"],planning:model.buildPlanning([{id:"p1_20270102",date:"20270102",text:"G",shift:{kind:"24h",start:"08:00",end:"08:00",minutes:1440}}],false)};
+ const managed=(id,day)=>({id,start:"2027-01-0"+day+"T00:00:00",end:"2027-01-0"+(day+1)+"T00:00:00",title:"[SDIS-BOT] Garde",isIndispo:true});
+ const original=[{...managed("personal",3),title:"Private appointment"},managed("100000000123",3),managed("100000000456",4)];
+ fs.writeFileSync(cache,JSON.stringify(source));fs.writeFileSync(data,JSON.stringify(original));
+ const execute=(script="sync-dendreo.js",fault="")=>cp.spawnSync(process.execPath,["--require",fixture,path.join(root,script),"--real"],{encoding:"utf8",timeout:30000,env:{...process.env,SDIS_COLLEAGUES_TEST_DIR:dir,SDIS_RUN_ID:"current",SDIS_RUN_CACHE:cache,SDIS_COMBINED_MAIL:"1",FAKE_DENDREO_FAULT:fault}});
+ return {execute,source,cache,data,log,original};
+}
+test("actual Dendreo engine creates from AGATT without Google, cleanup deletes only proven cancellation, rerun does not duplicate",()=>{
+ const a=setup(),result=a.execute();assert.equal(result.status,0,result.stderr+result.stdout);
+ const clean=a.execute("cleanup-dendreo-stale.js");assert.equal(clean.status,0,clean.stderr+clean.stdout);
+ const actual=JSON.parse(fs.readFileSync(a.data));assert.ok(actual.some(x=>x.id==="personal"));assert.ok(actual.some(x=>x.id==="100000000456"));assert.ok(!actual.some(x=>x.id==="100000000123"));assert.equal(actual.filter(x=>x.id==="100000000777").length,1);
+ const first=fs.readFileSync(a.log,"utf8"),second=a.execute();assert.equal(second.status,0,second.stderr+second.stdout);assert.equal(fs.readFileSync(a.log,"utf8"),first);
+});
+test("actual Dendreo create fails without altering existing events",()=>{
+ const a=setup(),result=a.execute("sync-dendreo.js","create");assert.notEqual(result.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),a.original);assert.doesNotMatch(fs.readFileSync(a.log,"utf8"),/delete/);
+});
+test("actual Dendreo rejects expired AGATT snapshot before opening the agenda",()=>{
+ const a=setup();a.source.capturedAt="2000-01-01T00:00:00Z";fs.writeFileSync(a.cache,JSON.stringify(a.source));const result=a.execute();assert.notEqual(result.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),a.original);assert.ok(!fs.existsSync(a.log));
+});
+test("abrupt Dendreo process termination after accepted POST, before confirmation: restart finds existing ID without duplicate",()=>{
+ const a=setup(),result=a.execute("sync-dendreo.js","crash-after-create");assert.notEqual(result.status,0);assert.doesNotMatch(result.stdout||"",/VERIFIE CREATE/);
+ const accepted=JSON.parse(fs.readFileSync(a.data));assert.equal(accepted.length,a.original.length+1);assert.deepEqual(accepted.filter(x=>a.original.some(y=>y.id===x.id)),a.original);
+ const first=a.execute();assert.equal(first.status,0,first.stderr+first.stdout);
+ const clean=a.execute("cleanup-dendreo-stale.js");assert.equal(clean.status,0,clean.stderr+clean.stdout);
+ const settled=JSON.parse(fs.readFileSync(a.data));assert.equal(settled.filter(x=>x.id==="100000000777").length,1);assert.deepEqual(settled.filter(x=>["personal","100000000456"].includes(x.id)),a.original.filter(x=>["personal","100000000456"].includes(x.id)));
+ const calls=fs.readFileSync(a.log,"utf8");assert.equal(calls.match(/^create /gm)?.length,1);assert.equal(calls.match(/^delete /gm)?.length,1);
+ const second=a.execute();assert.equal(second.status,0,second.stderr+second.stdout);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),settled);assert.equal(fs.readFileSync(a.log,"utf8"),calls);
+});
+test("abrupt Dendreo cleanup termination after accepted DELETE: cancellation is not attempted twice",()=>{
+ const a=setup(),create=a.execute();assert.equal(create.status,0,create.stderr+create.stdout);
+ const result=a.execute("cleanup-dendreo-stale.js","crash-after-delete");assert.notEqual(result.status,0);assert.doesNotMatch(result.stdout||"",/V\u00c9RIFI\u00c9 DELETE/);
+ const accepted=JSON.parse(fs.readFileSync(a.data));assert.ok(!accepted.some(x=>x.id==="100000000123"));assert.deepEqual(accepted.filter(x=>["personal","100000000456"].includes(x.id)),a.original.filter(x=>["personal","100000000456"].includes(x.id)));
+ const calls=fs.readFileSync(a.log,"utf8");assert.equal(calls.match(/^delete /gm)?.length,1);
+ const next=a.execute("cleanup-dendreo-stale.js");assert.equal(next.status,0,next.stderr+next.stdout);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),accepted);assert.equal(fs.readFileSync(a.log,"utf8"),calls);
+});

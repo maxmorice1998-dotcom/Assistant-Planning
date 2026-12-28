@@ -4,13 +4,20 @@ const rt=require("./runtime-config");
 const HOUR=60*60*1000;
 const SECRET_KEYS=/(access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|smtp(pass(word)?)?|password|cookie|authorization|bearer|code_verifier|oauth.?code|session|private.?key)/i;
 const SECRET_VALUE=/(eyJ[a-z0-9_-]{10,}|AIza[0-9A-Za-z_-]{20,}|ya29\.[0-9A-Za-z_-]+|Bearer\s+[A-Za-z0-9._-]+)/ig;
+function sanitize(value){
+ return String(value||"Erreur inconnue.")
+ .replace(SECRET_VALUE,"[REDACTED]")
+ .replace(/((?:authorization|cookie|set-cookie)\s*:\s*)[^\r\n]+/ig,"$1[REDACTED]")
+ .replace(/(["']?(?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|token|secret|password|code_verifier|oauth.?code|private.?key|api[_ -]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^&\s,;}]+)/ig,"$1[REDACTED]")
+ .replace(/([?&](?:code|state|key|token|password|session)=)[^&\s#]+/ig,"$1[REDACTED]");
+}
 function redact(value,key=""){
  if(SECRET_KEYS.test(key))return "[REDACTED]";
  if(Array.isArray(value))return value.map(v=>redact(v,key));
  if(value&&typeof value==="object"){const out={};for(const [k,v] of Object.entries(value))out[k]=redact(v,k);return out;}
- return typeof value==="string"?value.replace(SECRET_VALUE,"[REDACTED]").replace(/(?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|token|secret|password|cookie|authorization|bearer|code_verifier|oauth.?code)\s*[:=]\s*[^\s,;]+/ig,"$1=[REDACTED]").slice(0,5000):value;
+ return typeof value==="string"?sanitize(value).slice(0,5000):value;
 }
-function safeMessage(value){return String(value||"Erreur inconnue.").replace(SECRET_VALUE,"[REDACTED]").replace(/(?:access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|token|secret|password|cookie|authorization|bearer|code_verifier|oauth.?code)\s*[:=]\s*[^\s,;]+/ig,"$1=[REDACTED]").slice(0,1000);}
+function safeMessage(value){return sanitize(value?.message||value).slice(0,1000);}
 function normalize(value){return safeMessage(value).toLowerCase().replace(/\d+/g,"#").replace(/\s+/g," ").trim();}
 function hash(value){return crypto.createHash("sha256").update(String(value)).digest("hex");}
 function readText(file,limit=12000){try{const text=fs.readFileSync(file,"utf8");return text.split(/\r?\n/).slice(-limit).join("\n");}catch{return "";}}
