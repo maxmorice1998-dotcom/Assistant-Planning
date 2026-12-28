@@ -16,7 +16,7 @@ internal static class Program {
  static System.Threading.Mutex singleInstance;
  [STAThread] static int Main(string[] args) {
   try {
-   string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning 1.0.62");return 3;}
+   string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning");return 3;}
    if(args.Length==1 && args[0]=="--background-sync"){
     var info=new ProcessStartInfo(Path.Combine(root,"runtime","node","node.exe"),"\""+Path.Combine(root,"background-sync.js")+"\""){
      WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden
@@ -200,7 +200,8 @@ internal sealed class MainForm:Form {
   KeyPreview=true;KeyDown+=(s,e)=>{if(e.Control&&e.KeyCode==Keys.Oemcomma&&!busy){e.SuppressKeyPress=true;ShowSettings(false);}};
   LayoutDashboard();  busyTimer.Interval=120;busyTimer.Tick+=(s,e)=>{string[] frames={"|","/","-","\\"};int n=busyTimer.Tag==null?0:(int)busyTimer.Tag;n=(n+1)%frames.Length;busyTimer.Tag=n;busySpinner.Text="";};
    progressTimer.Interval=150;progressTimer.Tick+=(s,e)=>PollProgress();
-  // Les mises à jour passent par le même backend que les autres actions.  Shown+=(s,e)=>{WindowState=FormWindowState.Normal;Show();Activate();BringToFront();if(!previewOnly){if(skipUpdate)RefreshStatusInBackground();else Call("startup");}};
+  // Vérification native au démarrage (aucune action en aperçu).
+  Shown+=(s,e)=>{WindowState=FormWindowState.Normal;Show();Activate();BringToFront();if(!previewOnly){if(skipUpdate)RefreshStatusInBackground();else Call("startup");}};
   FormClosing+=(s,e)=>{busy=false;busyTimer.Stop();progressTimer.Stop();try{if(activeRequest!=null&&!activeRequest.HasExited)activeRequest.Kill();}catch{}};
  }
  void UpdateConnectionAction(Label badge,bool connected){

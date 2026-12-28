@@ -1,7 +1,5 @@
-# Assistant Planning 1.0.63
+# Assistant Planning 1.0.64
 
-- Synchronisation automatique : heure quotidienne personnalisable, ouverture de session Windows, les deux ou mode manuel. Choix mémorisé par compte Windows ; défaut 07:00.
-- Les doublons rapprochés sont évités en mode combiné ; aucune relance implicite au déverrouillage ou à la sortie de veille.
-- Tableau de bord et installateur uniformisés avec la flamme UDSP14 ; installateur compact à quatre étapes réelles, aucun terminal à utiliser.
-- 100 tests Node réussis sur services simulés, quatre définitions du planificateur Windows acceptées en mémoire, compilation et aperçus vérifiés. La première synchronisation réelle reste à vérifier après installation.
-- Windows x64 ; version Mac non disponible.
+- Correctif : le contrôle natif de mise à jour est de nouveau déclenché à l'ouverture du logiciel. Le gestionnaire de démarrage avait été neutralisé par erreur dans les versions 1.0.62 et 1.0.63. Les installations de ces versions peuvent utiliser le lien permanent d'installation pour récupérer ce correctif.
+- Les finitions de la 1.0.63 et les quatre modes de synchronisation sont conservés sans changement.
+- 101 tests Node réussis ; compilation et enregistrement du gestionnaire réel vérifiés en mémoire. Aucun agenda modifié lors des tests.
