@@ -29,9 +29,12 @@ async function upsert(api,calendarId,body,existing){
   assertOwned(existing,agattId);
   if(sameManaged(existing,body))return {operation:"unchanged",event:existing};
   const requestBody={...body,extendedProperties:{...existing.extendedProperties,private:{...existing.extendedProperties?.private,...body.extendedProperties.private}}};
-  // Explicitly clear the all-day field when converting an old event to precise times.
-  if(existing.start?.date&&body.start?.dateTime){requestBody.start={...body.start,date:null};requestBody.end={...body.end,date:null};}
-  try{await api.events.patch({calendarId,eventId:existing.id,requestBody},stamp(existing));}
+  // Calendar PATCH preserves unspecified nested fields. The date and dateTime
+  // representations are mutually exclusive; explicitly clear the opposite mode.
+  // Never PUT a partial resource or recreate an event, and keep the original ETag.
+  if((existing.start?.date||existing.end?.date)&&body.start?.dateTime){requestBody.start={...body.start,date:null};requestBody.end={...body.end,date:null};}
+  if((existing.start?.dateTime||existing.end?.dateTime)&&body.start?.date){requestBody.start={...body.start,dateTime:null,timeZone:null};requestBody.end={...body.end,dateTime:null,timeZone:null};}
+  try{await api.events.patch({calendarId,eventId:existing.id,requestBody,sendUpdates:"none"},stamp(existing));}
   catch(error){if(httpCode(error)===412)throw new Error("Google : evenement modifie pendant la synchronisation, preserve.");throw error;}
   return {operation:"updated",event:await readVerified(api,calendarId,existing.id,body)};
  }

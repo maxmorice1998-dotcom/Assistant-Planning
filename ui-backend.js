@@ -87,7 +87,7 @@ async function dispatch(req,guard=null){
    if(updater.recoveryPending())return {ok:true,updated:false,warning:true,message:updater.recoveryMessage()};
    const info=await updater.check();
    if(!info.available)return {ok:true,updated:false,warning:!!info.temporary||!!info.warning,message:info.message||""};
-   const result=await updater.install(info);
+   const result=await updater.install(info,{interactive:req.interactiveUpdate===true});
    return {ok:true,updated:!!result.started,warning:false,message:"Mise à jour d'Assistant Planning…"};
   }catch(error){
    if(/^Mise . jour/i.test(String(error&&error.message||""))&&/en cours/i.test(String(error&&error.message||"")))return {ok:true,updated:true,existingUpdate:true,warning:false,message:"Mise à jour déjà en cours. Assistant Planning se ferme pendant la mise à jour. Vous pourrez le rouvrir ensuite."};
@@ -184,7 +184,7 @@ async function dispatch(req,guard=null){
   return {...result,ok:true,message:result.message|| (result.temporary?"Vérification des mises à jour indisponible":(result.available?"Une nouvelle version d'Assistant Planning est disponible":"✅ Assistant Planning est à jour"))};
  }
  case "update-install":{
-  const result=await require("./update-client").install();
+  const result=await require("./update-client").install(undefined,{interactive:req.interactiveUpdate===true});
   return {...result,ok:true,message:"Mise à jour téléchargée et vérifiée. Rouvrez Assistant Planning lorsque la mise à jour sera terminée."};
  }
  default:throw new Error("Action inconnue.");

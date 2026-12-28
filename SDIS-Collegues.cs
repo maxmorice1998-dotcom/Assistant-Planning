@@ -369,7 +369,7 @@ internal sealed class MainForm:Form {
    progressTimer.Interval=100;progressTimer.Tick+=(s,e)=>PollProgress();
   // Vérification native au démarrage (aucune action en aperçu).
   Shown+=(s,e)=>{WindowState=FormWindowState.Normal;Show();Activate();BringToFront();if(!previewOnly){if(skipUpdate)RefreshStatusInBackground();else Call("startup");}};
-  FormClosing+=(s,e)=>{busy=false;busyTimer.Stop();progressTimer.Stop();try{if(activeRequest!=null&&!activeRequest.HasExited)activeRequest.Kill();}catch{}};
+  FormClosing+=(s,e)=>{if(updateProgressMode&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}busy=false;busyTimer.Stop();progressTimer.Stop();try{if(activeRequest!=null&&!activeRequest.HasExited)activeRequest.Kill();}catch{}};
  }
  [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
  static int ColorRef(Color c){return c.R|(c.G<<8)|(c.B<<16);}
@@ -522,6 +522,7 @@ internal sealed class MainForm:Form {
    StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8
   };
   info.EnvironmentVariables["SDIS_ASSISTANT_EXE"]=Process.GetCurrentProcess().MainModule.FileName;
+  if(Field(request,"action")=="startup"||Field(request,"action")=="update-install"){request["interactiveUpdate"]=true;using(var ui=Process.GetCurrentProcess()){info.EnvironmentVariables["SDIS_ASSISTANT_UI_PID"]=ui.Id.ToString();info.EnvironmentVariables["SDIS_ASSISTANT_UI_START_TICKS"]=ui.StartTime.ToUniversalTime().Ticks.ToString();}}
   using(Process process=Process.Start(info)){
    activeRequest=process;
    try{
@@ -603,7 +604,7 @@ internal sealed class MainForm:Form {
     else status.Text="";
    }else if(action=="status")ApplyStatus(response);
    else if(action=="update-check"){
-    if(Flag(response,"available")){status.Text="Nouvelle version détectée : téléchargement du package complet...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en arrière-plan. Rouvrez Assistant Planning une fois terminée.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
+    if(Flag(response,"available")){status.Text="Nouvelle version détectée : téléchargement du package complet...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en cours. La fenêtre de suivi prend le relais.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
     else status.Text=Convert.ToString(response["message"]);
    }
    else if(action=="google"||action=="simulate"||action=="synchronize"||action=="open-agatt"||action=="open-dendreo"){
@@ -781,13 +782,13 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    Action advancedFooter=()=>{defaults.Visible=tabs.SelectedIndex==0;save.Visible=tabs.SelectedIndex!=2;cancel.Text=tabs.SelectedIndex==2?"Fermer":"Annuler";};
    tabs.SelectedIndexChanged+=(a,b)=>advancedFooter();uninstallButton.Click+=(a,b)=>{if(previewPath!=null)return;if(ShowUninstallDialog()){dialog.Close();Application.Exit();}};
    var servicesScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};servicesPage.Controls.Add(servicesScroll);
-   var serviceHeading=TextLabel("Services à synchroniser",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);
+   var serviceHeading=TextLabel("Où synchroniser le planning AGATT ?",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);
    var modeGroup=new RoundedPanel{BackColor=UiSurface,AccessibleName="Mode de synchronisation"};servicesScroll.Controls.Add(modeGroup);
-   var googleMode=new PremiumRadioButton{Text="Google Agenda uniquement",Font=Ui(11),AccessibleDescription="AGATT vers Google Agenda, sans Dendreo"};
-   var dendreoMode=new PremiumRadioButton{Text="Dendreo uniquement",Font=Ui(11),AccessibleDescription="AGATT vers Dendreo, sans compte Gmail"};
-   var bothMode=new PremiumRadioButton{Text="Google Agenda et Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers les deux agendas"};
+   var googleMode=new PremiumRadioButton{Text="AGATT → Google Agenda",Font=Ui(11),AccessibleDescription="AGATT vers Google Agenda, sans Dendreo"};
+   var dendreoMode=new PremiumRadioButton{Text="AGATT → Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers Dendreo, sans compte Gmail"};
+   var bothMode=new PremiumRadioButton{Text="AGATT → Google Agenda et Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers les deux agendas"};
    modeGroup.Controls.AddRange(new Control[]{googleMode,dendreoMode,bothMode});
-   var subMode=TextLabel("La source AGATT reste commune dans les trois modes.",10,FontStyle.Regular,true);modeGroup.Controls.Add(subMode);FlowText(subMode);
+   var subMode=TextLabel("AGATT est requis dans les trois modes.",10,FontStyle.Regular,true);modeGroup.Controls.Add(subMode);FlowText(subMode);
    googleMode.Checked=syncMode=="google-only";dendreoMode.Checked=syncMode=="dendreo-only";bothMode.Checked=!googleMode.Checked&&!dendreoMode.Checked;
    var addressHeading=TextLabel("Adresses des portails",15,FontStyle.Bold);servicesScroll.Controls.Add(addressHeading);
    var addresses=new RoundedPanel{BackColor=UiSurface,AccessibleName="Adresses des portails"};servicesScroll.Controls.Add(addresses);

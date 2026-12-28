@@ -1,13 +1,9 @@
-# Assistant Planning 1.0.70 — correctifs pilote Windows
+# Assistant Planning 1.0.71 — correctifs Windows pilote
 
-Cette préversion corrige les retours du pilote 1.0.69. Elle ne modifie pas les paramètres personnels ni les règles de Dendreo.
+- Lors d’une mise à jour lancée depuis l’interface, une fenêtre dédiée prend le relais : étape réelle, pourcentage d’installation, temps écoulé et message d’erreur. La fenêtre principale se ferme uniquement après préparation de ce suivi.
+- Après contrôle de démarrage, validation du journal et libération des verrous, Assistant Planning est rouvert une seule fois. Une mise à jour interrompue ou un journal incohérent ne peuvent pas déclencher de redémarrage automatique. Les tâches d’arrière-plan restent silencieuses.
+- Cette amélioration concerne les mises à jour **lancées depuis 1.0.71 ou une version ultérieure**. Le passage 1.0.70 vers 1.0.71 est encore géré par l’ancien mécanisme : rouvrir manuellement l’application une fois le remplacement validé.
+- Correction Google Agenda : passage d’une garde horaire à une journée entière sur la date de départ, avec le même identifiant et sans doublon. Les champs horaires incompatibles sont explicitement effacés ; les informations non gérées et l’ETag restent respectés. Pas de notification aux invités. Les gardes de 12 h et le filtrage TMJ restent inchangés.
+- Les trois modes de synchronisation sont nommés clairement : AGATT → Google Agenda, AGATT → Dendreo, AGATT → Google Agenda et Dendreo. AGATT est requis dans les trois modes.
 
-- Les fenêtres de connexion AGATT, Google et Dendreo tiennent compte de la taille utile de l'écran du parent et du DPI Windows.
-- Le texte « Connexions nécessaires vérifiées » est vert si, et seulement si, les connexions requises sont vérifiées. Attente en gris, état incomplet en orange, erreur réelle en rouge.
-- Les journées AGATT TMJ (Taux Moyen Journalier) sont explicitement ignorées. Aucune garde ni indisponibilité n'est inventée. Les événements existants et les blocs chevauchant les dates protégées sont conservés. Une autre occupation incertaine continue d'être signalée.
-- Une garde de 24 h est de nouveau affichée dans Google Agenda en journée entière uniquement le jour de son départ, comme dans l'ancienne version. Les horaires AGATT exacts restent dans les métadonnées. Les gardes de 12 h et les règles Dendreo restent inchangées.
-- Les dates de conflits Dendreo confirmés sont affichées clairement, sans déclarer une synchronisation réussie à tort.
-
-Le correctif se distribue comme version pilote transactionnelle Windows, avec restauration sécurisée de la version précédente. Il ne faut pas utiliser la migration EXE sur une installation active ou pendant une synchronisation. Les paramètres et données restent sur le poste. Le canal stable n'est pas modifié par cette version ; aucun package macOS n'est fourni. Le paquet Windows n'est pas signé Authenticode.
-
-L'éditeur doit vérifier les résultats de la recette avant toute mise à disposition automatique et garder la possibilité de repasser au canal précédent.
+Le paquet Windows n’est pas signé Authenticode. Aucun binaire Mac n’est livré. Distribution pilote transactionnelle ; le canal stable n’est pas modifié par cette version.
