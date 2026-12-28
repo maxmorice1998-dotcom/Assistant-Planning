@@ -21,7 +21,7 @@ public static class NativeUpdateCapture {
 [NativeUpdateCapture]::SetThreadDpiAwarenessContext([IntPtr](-4))|Out-Null
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 [IO.Compression.ZipFile]::ExtractToDirectory($base,$install)
-$changed=@('SDIS-Collegues.exe','SDIS-Collegues-Bridge.exe','AssistantPlanning-UpdateLauncher.exe','app-version.json','package.json','package-lock.json','update-client.js','ui-backend.js')
+$changed=@('SDIS-Collegues.exe','SDIS-Collegues-Bridge.exe','AssistantPlanning-UpdateLauncher.exe','app-version.json','package.json','package-lock.json','update-client.js','ui-backend.js','recover-update.ps1','calendar-operations.js')
 foreach($file in $changed){Copy-Item -LiteralPath (Join-Path $root $file) -Destination (Join-Path $install $file) -Force}
 $parentReal="$install\SDIS-Collegues-Actual.exe";Move-Item -LiteralPath "$install\SDIS-Collegues.exe" -Destination $parentReal
 # Wrapper bypasses the production UI's global mutex, while invoking its actual MainForm unchanged.
@@ -53,7 +53,7 @@ $argsBuild=@('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:
 & $compiler @argsBuild;if($LASTEXITCODE){throw 'Actual synthetic 1.0.72 native build failed'}
 [IO.File]::WriteAllText("$payload\app-version.json",'{"version":"1.0.72","build":"2026-12-29T00:00:00Z"}')
 # Full synthetic package, with only the test wrapper and exact new app added. Never publish.
-foreach($n in @('update-client.js','ui-backend.js','AssistantPlanning-UpdateLauncher.exe','SDIS-Collegues-Bridge.exe')){Copy-Item -LiteralPath (Join-Path $root $n) -Destination (Join-Path $payload $n)}
+foreach($n in @('update-client.js','ui-backend.js','AssistantPlanning-UpdateLauncher.exe','SDIS-Collegues-Bridge.exe','recover-update.ps1','calendar-operations.js')){Copy-Item -LiteralPath (Join-Path $root $n) -Destination (Join-Path $payload $n)}
 foreach($n in @('package.json','package-lock.json')){[IO.File]::WriteAllText("$payload\$n",[IO.File]::ReadAllText("$root\$n").Replace('"version": "1.0.71"','"version": "1.0.72"'))}
 $zip="$case\synthetic-1.0.72.zip";Copy-Item -LiteralPath $base $zip
 $archive=[IO.Compression.ZipFile]::Open($zip,[IO.Compression.ZipArchiveMode]::Update)

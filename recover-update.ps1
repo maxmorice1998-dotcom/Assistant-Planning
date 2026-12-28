@@ -9,12 +9,50 @@ function Get-UpdateFileHash([string]$Path){
  $sha=[Security.Cryptography.SHA256]::Create();$stream=[IO.File]::OpenRead($Path)
  try{[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$stream.Dispose();$sha.Dispose()}
 }
+function Get-AtomicJsonHash([string]$Path){
+ $sha=[Security.Cryptography.SHA256]::Create();$stream=[IO.File]::Open($Path,[IO.FileMode]::Open,[IO.FileAccess]::Read,([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+ try{[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$stream.Dispose();$sha.Dispose()}
+}
+function Is-TransientReplaceError($ErrorRecord){
+ $exception=$ErrorRecord.Exception
+ while($exception){
+  # Win32 ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION and
+  # ERROR_UNABLE_TO_REMOVE_REPLACED (observed during atomic File.Replace).
+  # No retry for access denied, disk full, or other unknown failures.
+  $code=[int64]$exception.HResult -band 0xffff
+  if($code -in @(32,33,1175)){return $true}
+  $exception=$exception.InnerException
+ }
+ return $false
+}
 function Write-AtomicJson([string]$Path,$Object){
  $tmp=$Path+'.tmp-'+$PID+'-'+[guid]::NewGuid().ToString('N')
  $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($Object|ConvertTo-Json -Depth 8 -Compress))
  $stream=[IO.File]::Open($tmp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
  try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
- if(Test-Path -LiteralPath $Path){[IO.File]::Replace($tmp,$Path,$Path+'.previous')}else{[IO.File]::Move($tmp,$Path)}
+ if(!(Test-Path -LiteralPath $Path)){[IO.File]::Move($tmp,$Path);return}
+ # Transaction owns the journal; ensure a transient replacement error cannot
+ # make a retry overwrite changed content or recreate an ambiguous missing file.
+ $prior=Get-AtomicJsonHash $Path;$wanted=Get-AtomicJsonHash $tmp;$backup=$Path+'.previous'
+ for($attempt=0;$attempt -lt 12;$attempt++){
+  if($attempt -gt 0){
+   try{
+    if(!(Test-Path -LiteralPath $Path -PathType Leaf)){throw 'ATOMIC_JOURNAL_AMBIGUOUS'}
+    $current=Get-AtomicJsonHash $Path
+    if($current -eq $wanted -and $wanted -ne $prior){
+     # File.Replace may have succeeded despite a reported error; accept only
+     # if both the new document and exact prior backup are proven.
+     if((Test-Path -LiteralPath $backup -PathType Leaf) -and (Get-AtomicJsonHash $backup) -eq $prior){return}
+     throw 'ATOMIC_JOURNAL_AMBIGUOUS'
+    }
+    if($current -ne $prior -or !(Test-Path -LiteralPath $tmp -PathType Leaf) -or (Get-AtomicJsonHash $tmp) -ne $wanted){throw 'ATOMIC_JOURNAL_CHANGED'}
+   }catch{if(!(Is-TransientReplaceError $_) -or $attempt -eq 11){throw};Start-Sleep -Milliseconds ([Math]::Min(500,100+($attempt*75)));continue}
+  }
+  try{[IO.File]::Replace($tmp,$Path,$backup);return}catch{
+   if(!(Is-TransientReplaceError $_) -or $attempt -eq 11){throw}
+   Start-Sleep -Milliseconds ([Math]::Min(500,100+($attempt*75)))
+  }
+ }
 }
 function Get-TreeManifest([string]$Root){
  $rootFull=[IO.Path]::GetFullPath($Root).TrimEnd('\')+'\'
