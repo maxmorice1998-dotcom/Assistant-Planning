@@ -22,10 +22,14 @@ function googleSnapshot(snapshot,agent,runId,now=Date.now()){
  if(source.agentId!==agent||!Array.isArray(source.observedIds)||!Array.isArray(source.planning?.entries))throw new Error("Source AGATT de cette execution non verifiee pour Google.");
  const window=source.guardWindow,observedIds=new Set(source.observedIds);
  const uncertain=new Set((source.uncertainDates||[]).map(safety.isoDate));
- if(!observedIds.size||[...observedIds].some(id=>!String(id).startsWith(agent+"_")||!safety.isoDate(getRawDateFromAgattId(id))||uncertain.has(safety.isoDate(getRawDateFromAgattId(id)))))throw new Error("Perimetre AGATT non valide pour Google.");
+ const tmjOnlyDates=new Set((source.tmjOnlyDates||[]).map(safety.isoDate)),tmjDates=new Set((source.tmjDates||[]).map(safety.isoDate));
+ const observedDates=new Set((source.observedDates||[]).map(safety.isoDate));
+ if([...tmjOnlyDates].some(d=>!d||!tmjDates.has(d))||[...tmjDates].some(d=>!d||!observedDates.has(d)||!safety.insideWindow([d],window,false)))throw new Error("Perimetre TMJ non verifie.");
+ const protectedDates=safety.tmjCleanupDates(source);
+ if((!observedIds.size&&!tmjOnlyDates.size)||[...observedIds].some(id=>!String(id).startsWith(agent+"_")||!safety.isoDate(getRawDateFromAgattId(id))||(uncertain.has(safety.isoDate(getRawDateFromAgattId(id)))||tmjOnlyDates.has(safety.isoDate(getRawDateFromAgattId(id))))))throw new Error("Perimetre AGATT non valide pour Google.");
  const entries=source.planning.entries;
  if(entries.some(entry=>!String(entry.id||"").startsWith(agent+"_")||!observedIds.has(entry.id)||!dateInActiveWindow(getRawDateFromAgattId(entry.id),window)||!entry.shift||!safety.knownCode(entry.text)))throw new Error("Donnees AGATT incoherentes pour Google.");
- return {planning:{...source.planning,google:entries.filter(item=>item.google)},window,observedIds};
+ return {planning:{...source.planning,google:entries.filter(item=>item.google)},window,observedIds,protectedDates};
 }
 function configureGoogle(){
  const credentials=runtime.credentials(), token=runtime.token();
@@ -325,9 +329,19 @@ function buildMailResume({
   };
 }
 
-async function syncGoogle(planning,window,observedIds){ configureGoogle(); CALENDAR_ID = await runtime.resolveCalendarId(calendar);
+function eventTouchesTmjProtection(event,protectedDates){
+ const data=event.extendedProperties?.private||{},root=safety.isoDate(getRawDateFromAgattId(data.agattId));
+ if(root&&protectedDates.has(root))return true;
+ const start=event.start?.date||event.start?.dateTime,end=event.end?.date||event.end?.dateTime;
+ const first=safety.isoDate(String(start||"").slice(0,10)),last=safety.isoDate(String(end||"").slice(0,10));
+ if(!first||!last||last<first)return Boolean(root&&["G","N"].includes(data.agattCode)&&protectedDates.has(safety.nextDay(root)));
+ const endExclusive=Boolean(event.end?.date)||/T00:00(?::00(?:\.0+)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(String(end||""));
+ return [...protectedDates].some(day=>day>=first&&(endExclusive?day<last:day<=last));
+}
+async function syncGoogle(planning,window,observedIds,protectedDates=new Set()){ configureGoogle(); CALENDAR_ID = await runtime.resolveCalendarId(calendar);
     const existingEvents = await getExistingEvents(window); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
 
+    const protectedRoots=new Set(existingEvents.filter(event=>eventTouchesTmjProtection(event,protectedDates)).map(event=>getRawDateFromAgattId(event.extendedProperties?.private?.agattId)));
     const oldGuardDates = existingEvents
       .filter(ev => ["G","J","N"].includes(ev.extendedProperties?.private?.agattCode))
       .map(ev => getRawDateFromAgattId(ev.extendedProperties?.private?.agattId))
@@ -344,7 +358,7 @@ async function syncGoogle(planning,window,observedIds){ configureGoogle(); CALEN
     const newGuardSet = new Set(newGuardDates);
 
     const addedGuardDates = newGuardDates.filter(date => !oldGuardSet.has(date));
-    const removedGuardDates = oldGuardDates.filter(date => !newGuardSet.has(date));
+    const removedGuardDates = oldGuardDates.filter(date => !newGuardSet.has(date)&&!protectedDates.has(safety.isoDate(date))&&!protectedRoots.has(date));
 
     let created = 0;
     let updated = 0;
@@ -373,6 +387,7 @@ async function syncGoogle(planning,window,observedIds){ configureGoogle(); CALEN
       // A missing/unverified occupation is not proof of cancellation.
       if(!dateInActiveWindow(date,window))continue;
       const wanted=desired.get(id);
+      if(protectedDates.has(safety.isoDate(date))||events.some(event=>eventTouchesTmjProtection(event,protectedDates))){if(!wanted)console.log("GOOGLE EVENEMENT CONSERVE DATE="+date+" : protection TMJ.");continue;}
       if(!observedIds.has(id)){
         if(!wanted)console.log("GOOGLE EVENEMENT CONSERVE DATE="+date+" : annulation non prouvee.");
         continue;
@@ -413,7 +428,7 @@ async function main(){
  if(FROM_SNAPSHOT){
   if(!useGoogle)throw new Error("Google desactive.");
   const source=googleSnapshot(readExecutionSnapshot(),AGENT_ID,process.env.SDIS_RUN_ID);
-  await syncGoogle(source.planning,source.window,source.observedIds);return;
+  await syncGoogle(source.planning,source.window,source.observedIds,source.protectedDates);return;
  }
  let browser,page,ownsPage=false;
  try{
@@ -499,7 +514,9 @@ async function main(){
         // Ambiguous stacked occupations must never be treated as cancellation.
     // Keep only explicit AGATT occupations; do not infer missing codes or hours.
     const allItems=rawCells.filter(cell=>safety.cellCodes(cell).some(safety.knownCode));
-    const uncertainIds=new Set(rawCells.filter(cell=>!allItems.includes(cell)&&safety.cellCodes(cell).length).map(cell=>cell.id));
+    const tmjOnlyIds=new Set(rawCells.filter(safety.tmjOnly).map(cell=>cell.id));
+    const tmjIds=new Set(rawCells.filter(safety.tmjPresent).map(cell=>cell.id));
+    const uncertainIds=new Set(rawCells.filter(cell=>!allItems.includes(cell)&&!tmjOnlyIds.has(cell.id)&&safety.cellCodes(cell).length).map(cell=>cell.id));
     const activeCells=allItems.filter(item=>dateInActiveWindow(getRawDateFromAgattId(item.id),window));
     const collected=await page.evaluate(async (cells)=>{
       const details=async cell=>{
@@ -545,7 +562,7 @@ async function main(){
 
     if (allItems.length === 0) console.log("AGATT — planning valide mais aucune garde sur la période");
 
-    const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
+    const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id)&&!tmjOnlyIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
     if (!observedIds.size || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
     writeExecutionSnapshot({
       agentId:AGENT_ID,observedIds:[...observedIds].filter(id=>dateInActiveWindow(getRawDateFromAgattId(id),window)),planning: {
@@ -563,11 +580,11 @@ async function main(){
           startTime: item.shift?.start || "",
           endTime: item.shift?.end || "",
         })),
-      monthlyTotals:safety.monthlyTotals(planning.entries), guardWindow: window, capturedAt:new Date().toISOString(), coverageVerified: verifiedYears.length===years.length, verifiedYears, observedDates:[...multiObservedIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), uncertainDates:[...uncertainIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)),
+      monthlyTotals:safety.monthlyTotals(planning.entries), guardWindow: window, capturedAt:new Date().toISOString(), coverageVerified: verifiedYears.length===years.length, verifiedYears, observedDates:[...multiObservedIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), uncertainDates:[...uncertainIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), tmjOnlyDates:[...tmjOnlyIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), tmjDates:[...tmjIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)),
     });
 
     if(!useGoogle||READ_ONLY){console.log("AGATT : donnees verifiees; aucun acces Google.");return;}
-    await syncGoogle(planning,window,observedIds);
+    await syncGoogle(planning,window,observedIds,safety.tmjCleanupDates({tmjDates:[...tmjIds].map(getRawDateFromAgattId)}));
  }catch(err){
     console.error(err&&err.message||err);
     try{await envoyerMail("Erreur bot SDIS","Erreur du bot SDIS :\n\n"+err.message,true);}catch{}

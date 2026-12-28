@@ -71,19 +71,36 @@ function cellCodes(cell) {
  if(primary&&!codes.includes(primary))codes.unshift(primary);
  return codes.length?codes:[primary].filter(Boolean);
 }
+// TMJ is the explicitly verified AGATT accounting marker "Taux Moyen Journalier",
+ // not a shift/cancellation. Do not generalize to other unknown codes.
+function tmjCode(value){return String(value||"").trim().toUpperCase()==="TMJ";}
+function tmjOnly(cell){const shown=cellCodes(cell);return shown.length>0&&shown.every(tmjCode);}
+function tmjPresent(cell){return cellCodes(cell).some(tmjCode);}
+function tmjCleanupDates(snapshot){return new Set((snapshot.tmjDates||[]).map(isoDate).filter(Boolean).flatMap(d=>[d,nextDay(d)]));}
 function resolveOccupations(cell,details) {
- const shown=cellCodes(cell), known=shown.map(knownCode).filter(Boolean);
+ const shown=cellCodes(cell), known=shown.map(knownCode).filter(Boolean),tmj=shown.some(tmjCode);
+ if(tmjOnly(cell))return {entries:[],uncertain:false};
+ if(tmj&&shown.some(code=>!knownCode(code)&&!tmjCode(code)))return {entries:[],uncertain:true};
  if(!known.length)return {entries:[],uncertain:shown.length>0};
  if(!Array.isArray(details)||!details.length)return {entries:[],uncertain:true};
  const rows=[];
  if(details.length===1&&shown.length===1){const explicit=knownCode(details[0].code); if(explicit&&explicit!==known[0])return {entries:[],uncertain:true};rows.push({...details[0],code:known[0]});}
  else {
+  let tmjRows=0;
   for(const detail of details){
    const code=knownCode(detail.code);
-   if(!code){if(!String(detail.code||"").trim())return {entries:[],uncertain:true};continue;}
+   if(!code){
+    if(tmj){
+     const isTmj=tmjCode(detail.code)||[detail.code,detail.occupationType].some(value=>String(value||"").trim().toUpperCase()==="TAUX MOYEN JOURNALIER");
+     if(!isTmj||!/^00[:h]00\s*[-–—]\s*00[:h]00$/i.test(String(detail.hours||"").trim()))return {entries:[],uncertain:true};
+     tmjRows++;continue;
+    }
+    if(!String(detail.code||"").trim())return {entries:[],uncertain:true};continue;
+   }
    if(!known.includes(code))return {entries:[],uncertain:true};
    rows.push({...detail,code});
   }
+  if(tmj&&tmjRows!==1)return {entries:[],uncertain:true};
   if(known.some(code=>!rows.some(r=>r.code===code)))return {entries:[],uncertain:true};
  }
  if(rows.filter(row=>["G","J","N"].includes(row.code)).length>1)return {entries:[],uncertain:true};
@@ -98,4 +115,4 @@ function monthlyTotals(entries) {
  for(const entry of entries||[]){const d=isoDate(entry.date);if(!d||!entry.shift||!Number.isFinite(entry.shift.minutes))continue;const month=d.slice(0,7);if(!out[month])out[month]={month,guards:0,plannedMinutes:0,occupations:0};const value=out[month];value.occupations++;if(entry.type==="GARDE"){value.guards++;value.plannedMinutes+=entry.shift.minutes;}}
  return Object.values(out).sort((a,b)=>a.month.localeCompare(b.month));
 }
-module.exports={knownCode,cellCodes,resolveOccupations,monthlyTotals,AGATT_HOST,AUTH_HOST,AGATT_URL,TRUSTED_AGATT_HOSTS,classifyShift,isoDate,nextDay,eventTimes,insideWindow,verifiedSnapshot,completeYearView,retryablePreflight};
+module.exports={knownCode,cellCodes,tmjCode,tmjOnly,tmjPresent,tmjCleanupDates,resolveOccupations,monthlyTotals,AGATT_HOST,AUTH_HOST,AGATT_URL,TRUSTED_AGATT_HOSTS,classifyShift,isoDate,nextDay,eventTimes,insideWindow,verifiedSnapshot,completeYearView,retryablePreflight};

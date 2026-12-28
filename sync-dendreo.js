@@ -47,7 +47,8 @@ function dutyDate(ev) {
 async function getGuardDates(config) {
  const shared=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID),user=runtime.config();
  if(shared.agentId!==user.agentId||!Array.isArray(shared.observedIds)||!Array.isArray(shared.planning.guards))throw new Error("Source AGATT de cette execution non verifiee pour Dendreo.");
- if(shared.planning.guards.some(g=>!String(g.id||"").startsWith(user.agentId+"_")||!shared.observedIds.includes(g.id)||!safety.insideWindow([g.date],shared.guardWindow,false)||!g.shift||!["24h","12h_jour","12h_nuit"].includes(g.shift.kind)))throw new Error("Gardes AGATT incoherentes pour Dendreo.");
+ const tmjOnly=new Set((shared.tmjOnlyDates||[]).map(safety.isoDate));
+ if(shared.planning.guards.some(g=>tmjOnly.has(safety.isoDate(g.date))||!String(g.id||"").startsWith(user.agentId+"_")||!shared.observedIds.includes(g.id)||!safety.insideWindow([g.date],shared.guardWindow,false)||!g.shift||!["24h","12h_jour","12h_nuit"].includes(g.shift.kind)))throw new Error("Gardes AGATT incoherentes pour Dendreo.");
  const repos=user.reposCompensatoire===true;
  if(shared.planning.reposCompensatoire!==repos)throw new Error("Parametres de repos modifies pendant la lecture. Relancez la synchronisation.");
  const expected=planningModel.expectedDendreoSlots(shared.planning.guards,repos);
@@ -166,7 +167,7 @@ async function syncBlock(page, guard, config, repos, conflits) {
   }
   else if(decision==='DELETE DUPLICATE'){
     const exact=rooted.find(e=>state.sameSlot(e,slot)); if(!exact){ console.log("CONFLIT DENDREO DATE="+root+" doublons non identiques conserves."); conflits.push(root); return; } const ordered=[exact,...rooted.filter(e=>e!==exact)];
-    const snapshot=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID); for(const item of ordered.slice(1)){if(!safety.insideWindow(item.dates,snapshot.guardWindow)){conflits.push(root);console.log("CONFLIT DENDREO DATE="+root+" doublon hors periode conserve");return;}await state.deleteBot(page,item,exact);}
+    const snapshot=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID),tmjProtected=safety.tmjCleanupDates(snapshot); for(const item of ordered.slice(1)){if(!safety.insideWindow(item.dates,snapshot.guardWindow)||item.dates.some(d=>tmjProtected.has(d))){conflits.push(root);console.log("CONFLIT DENDREO DATE="+root+" doublon hors periode conserve");return;}await state.deleteBot(page,item,exact);}
   }
   if(decision==='CREATE'||decision==='DELETE DUPLICATE'){
     const finalEvents=await state.readEvents(page,root,last);

@@ -239,8 +239,9 @@ async function run(options={}){
    await add("Lecture AGATT","sync.js",["--read-agatt"]);
    source=safety.verifiedSnapshot(require("./sdis-utils").readExecutionSnapshot(),runId);
    if(!Array.isArray(source.observedDates)||!source.observedDates.length||!Array.isArray(source.planning.entries)||source.agentId!==rt.config().agentId)throw new Error("AGATT : snapshot incomplet ou agent different. Aucune destination modifiee.");
-   const uncertain=(source.uncertainDates||[]).length;
-   services.agatt=uncertain?{status:"partial",message:uncertain+" occupation(s) non confirmees. Les dates incertaines sont conservees.",action:"Verifiez les occupations signalees dans Historique."}:{status:"ok",message:"Planning verifie."};
+   const uncertain=(source.uncertainDates||[]).length,tmj=(source.tmjOnlyDates||[]).length;
+   const ignored=tmj?" "+tmj+" journee(s) TMJ ignoree(s), evenements existants conserves.":"";
+   services.agatt=uncertain?{status:"partial",message:uncertain+" occupation(s) non confirmees. Les dates incertaines sont conservees."+ignored,action:"Verifiez les occupations signalees dans Historique."}:{status:"ok",message:"Planning verifie."+ignored};
   }catch(error){fail("agatt",error);source=null;block("google","Lecture AGATT non verifiee : aucun changement.");block("dendreo","Lecture AGATT non verifiee : aucun changement.");}
   if(source&&useGoogle){
    try{
@@ -296,7 +297,7 @@ async function run(options={}){
   if(runId){
    let report=reportData();
    try{
-    if(!dryRun&&source){const upcoming=source.planning.entries.slice(0,12).map(e=>({date:e.date,code:e.code,start:e.shift?.start,end:e.shift?.end}));rt.writeJson("planning-dashboard.json",{time:report.time,upcoming,monthly:source.monthlyTotals||[],window:source.guardWindow||null,uncertainDates:source.uncertainDates||[]});}
+    if(!dryRun&&source){const upcoming=source.planning.entries.slice(0,12).map(e=>({date:e.date,code:e.code,start:e.shift?.start,end:e.shift?.end}));rt.writeJson("planning-dashboard.json",{time:report.time,upcoming,monthly:source.monthlyTotals||[],window:source.guardWindow||null,uncertainDates:source.uncertainDates||[],tmjOnlyDates:source.tmjOnlyDates||[]});}
     if(dryRun){const previous=readLocalReport("simulation-status.json",{});if(previous.dryRun===false&&!fs.existsSync(rt.dataPath("last-real-sync.json")))rt.writeJson("last-real-sync.json",previous);}rt.writeJson("simulation-status.json",report);if(!dryRun){rt.writeJson("last-real-sync.json",report);saveHistory(report);}
    }catch(error){fail("local",error);report=reportData();try{rt.writeJson("simulation-status.json",report);if(!dryRun)rt.writeJson("last-real-sync.json",report);}catch{}}
    finalReport=report;emitProgress(report.status==="success"?"complete":report.status,100,report.message.split("\n")[0],serviceText(services),{steps:results.length});

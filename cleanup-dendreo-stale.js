@@ -15,7 +15,7 @@ async function main(){ const profile=require("./deployment-profile").assertReady
  for(const g of data.guards){const s=expectedSlot(g,repos);if(s)expectedByRoot.set(s.dates[0],s);}
  for(const n of data.nights){const s=expectedSlot(n,repos);if(s)expectedByRoot.set(s.dates[0],s);}
  if(!data.guards.length && !data.nights.length){console.log('SECURITE : aucune garde fiable, aucune suppression.');return;}
- const from=safety.isoDate(snapshot.guardWindow.start),to=safety.isoDate(snapshot.guardWindow.end); const uncertain=new Set((snapshot.uncertainDates||[]).map(safety.isoDate).filter(Boolean).flatMap(d=>[d,safety.nextDay(d)]));
+ const from=safety.isoDate(snapshot.guardWindow.start),to=safety.isoDate(snapshot.guardWindow.end); const uncertain=new Set([...(snapshot.uncertainDates||[]).map(safety.isoDate).filter(Boolean).flatMap(d=>[d,safety.nextDay(d)]),...safety.tmjCleanupDates(snapshot)]);
  const observed=new Set((snapshot.observedDates||[]).map(safety.isoDate)); const release=dryRun?()=>{}:state.acquireWriteLock();let browser;
  try{
   browser=await puppeteer.connect({browserURL:'http://127.0.0.1:19223'});

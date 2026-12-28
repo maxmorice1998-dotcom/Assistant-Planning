@@ -46,6 +46,7 @@ function sourceSnapshot(env){
  const agentId=rt.config().agentId, id=agentId+"_"+raw, shift={kind:"24h",start:"08:00",end:"08:00",minutes:1440};
  const entry={id,date,code:"G",text:"G",type:"GARDE",google:true,shift};
  const snapshot={runId:env.SDIS_RUN_ID,agentId,coverageVerified:true,capturedAt:new Date().toISOString(),guardWindow:{start:raw,end},observedDates:[raw],uncertainDates:faults["agatt.uncertain"]?[raw]:[],observedIds:[id],planning:{entries:[entry],guards:[entry],dendreo:[entry],reposCompensatoire:false},monthlyTotals:[]};
+ if(faults["agatt.tmj"]){snapshot.tmjOnlyDates=Array.from({length:15},(_,i)=>new Date(Date.UTC(2027,0,i+3)).toISOString().slice(0,10).replace(/-/g,""));snapshot.tmjDates=[...snapshot.tmjOnlyDates];snapshot.observedDates.push(...snapshot.tmjOnlyDates);}
  if(faults["agatt.stale"])snapshot.runId="stale";if(faults["agatt.incomplete"])snapshot.coverageVerified=false;
  if(faults["agatt.agent"])snapshot.agentId="pwrong";
  fs.writeFileSync(env.SDIS_RUN_CACHE,JSON.stringify(snapshot));
