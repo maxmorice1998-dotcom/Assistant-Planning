@@ -47,6 +47,12 @@ foreach($name in @('wrong-hash','disk-space','version-mismatch','package-incompl
 }
 $f=Fixture 'health-post-fail' 'if(Environment.CurrentDirectory.EndsWith("installed"))return 8;';Pack $f;$code=Wait-Worker (Start-Worker $f);Assert ($code -ne 0) 'post health failed accepted';Check-Old $f;$j=Get-Content $f.journal -Raw|ConvertFrom-Json;Assert ($j.stage -eq 'recovered' -and $j.restoreAttempted) 'bounded auto-restore not recorded';'PASS post-install health failure restores exactly once'
 }
+if($Group -ne "Recovery"){
+ # A prior completed journal and backup remain after uninstall with preservation.
+ # The old executable in this case represents the stable version installed again.
+ $f=Fixture 'reinstall-with-retained-journal';$oldBackup=$f.install+'.backup-'+[guid]::NewGuid().ToString('N');[IO.Directory]::CreateDirectory($oldBackup)|Out-Null;[IO.File]::WriteAllText((Join-Path $oldBackup 'opaque.txt'),'original retained backup');$priorHash=(Get-FileHash (Join-Path $oldBackup 'opaque.txt')).Hash
+ [IO.File]::WriteAllText($f.journal,(@{schema=2;install=$f.install;backup=$oldBackup;stage='completed';expectedVersion='1.0.69'}|ConvertTo-Json -Compress));Pack $f;$code=Wait-Worker (Start-Worker $f);Assert ($code -eq 0) 'retained terminal journal blocked later migration';$j=Get-Content $f.journal -Raw|ConvertFrom-Json;Assert ($j.stage -eq 'completed' -and (Test-Path $j.backup) -and $j.backup -ne $oldBackup -and (Get-FileHash (Join-Path $oldBackup 'opaque.txt')).Hash -eq $priorHash) 'retained backup lost';Check-Data $f;'PASS migration after simulated reinstall, completed historical journal and original backup preserved'
+}
 if($Group -ne "Core"){
 foreach($stage in @('prepared','old-moved','new-installed','health-verified','restoring','candidate-quarantined','old-restored')){
  $behavior=if($stage -in @('restoring','candidate-quarantined','old-restored')){'if(Environment.CurrentDirectory.EndsWith("installed"))return 8;'}else{''}

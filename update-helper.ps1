@@ -78,5 +78,6 @@ try{
  if($ok -or !$state){try{Set-Location -LiteralPath $env:TEMP;[Environment]::CurrentDirectory=$env:TEMP;if(Test-Path -LiteralPath $stage){if($stage -match ('^'+[regex]::Escape($install)+'\.staging-[0-9a-f]{32}$')){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}}}catch{}}
 }
 if(!$env:SDIS_COLLEAGUES_TEST_DIR){try{$downloadDir=Split-Path $packageFull -Parent;if((Split-Path $downloadDir -Leaf).StartsWith("assistant-planning-download-") -and (Split-Path $packageFull -Leaf) -eq "AssistantPlanning-app.zip"){Remove-Item -LiteralPath $packageFull -Force -ErrorAction SilentlyContinue;if(!(Get-ChildItem -LiteralPath $downloadDir -Force)){Remove-Item -LiteralPath $downloadDir -Force -ErrorAction SilentlyContinue}}}catch{}}
+if($ok -and !$env:SDIS_COLLEAGUES_TEST_DIR){try{$canonical=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Assistant Planning';if($install -eq $canonical -and (Test-Path -LiteralPath (Join-Path $install 'register-uninstall.ps1'))){& (Join-Path $install 'register-uninstall.ps1') -InstallRoot $install;Log 'OK' 'declaration de desinstallation verifiee'}}catch{Log 'AVERTISSEMENT' 'Declaration Windows reportee, nouvelle tentative au prochain demarrage'}}
 if(!$ok){exit 1}
 exit 0

@@ -16,6 +16,12 @@ internal static class Program {
   static System.Threading.Mutex singleInstance;
  [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+ // Old transactional helpers cannot register the new uninstall route. Retry, only on ordinary launches, after recovery has finished.
+ static void RegisterUninstallIfCanonical(string root){
+  try{string canonical=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Assistant Planning");root=root.TrimEnd(Path.DirectorySeparatorChar);if(!String.Equals(root,canonical,StringComparison.OrdinalIgnoreCase)||File.Exists(Path.Combine(root,"DEV_ONLY"))||!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR")))return;
+   string script=Path.Combine(root,"register-uninstall.ps1");if(!File.Exists(script))return;string ps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe");using(var p=Process.Start(new ProcessStartInfo(ps,"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \""+script+"\" -InstallRoot \""+root+"\""){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden})){if(!p.WaitForExit(10000)){p.Kill();return;}}
+  }catch{}
+ }
  [STAThread] static int Main(string[] args) {
   try {
    string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0&&Array.IndexOf(args,"--preview-ui")<0&&Array.IndexOf(args,"--update-health")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning");return 3;}
@@ -29,6 +35,7 @@ internal static class Program {
     Console.WriteLine("AP_HEALTH_OK "+args[1]+" "+args[2]);return 0;
    }
    if(args.Length==1 && args[0]=="--background-sync"){
+    RegisterUninstallIfCanonical(root);
     var info=new ProcessStartInfo(Path.Combine(root,"runtime","node","node.exe"),"\""+Path.Combine(root,"background-sync.js")+"\""){
      WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden
     };
@@ -55,6 +62,7 @@ internal static class Program {
    Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
    if(args.Length==6&&args[0]=="--preview-ui"){MainForm.SyntheticDpi=true;MainForm.PreviewScale=Math.Max(1f,Math.Min(2f,float.Parse(args[5],System.Globalization.CultureInfo.InvariantCulture)));}
    if(args.Length==1&&args[0]=="--uninstall"){using(var uninstallForm=new MainForm(true,true)){uninstallForm.ShowUninstallDialog();}return 0;}
+   if(!preview)RegisterUninstallIfCanonical(root);
    bool skipUpdate=Array.IndexOf(args,"--skip-update")>=0 || Array.IndexOf(args,"--preview")>=0 || Array.IndexOf(args,"--preview-calendar")>=0;
       using(MainForm form=new MainForm(skipUpdate,preview)){
     if(args.Length==6&&args[0]=="--preview-ui"){
@@ -84,6 +92,7 @@ internal static class Program {
   } catch(Exception failure) {
    if(args.Length>0&&args[0]=="--update-health"){Console.Error.WriteLine("HEALTH: exception "+failure.GetType().Name);return 4;}
    if(args.Length==1 && args[0]=="--background-sync"){
+
     try{string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues");Directory.CreateDirectory(dir);File.AppendAllText(Path.Combine(dir,"assistant-planning.log"),DateTime.UtcNow.ToString("o")+" [AUTO] ERREUR : moteur indisponible.\n");}catch{}
     return 1;
    }

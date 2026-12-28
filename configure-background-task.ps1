@@ -58,4 +58,7 @@ $xml=@"
 </Task>
 "@
 if($WhatIf){$xml;return}
+# Do not replace a same-name task that belongs to another installation or Windows account.
+try{$previous=Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction Stop}catch{if($_.FullyQualifiedErrorId -match 'CmdletizationQuery_NotFound' -or $_.Exception.HResult -eq -2147024894){$previous=$null}else{throw 'TASK_ACCESS_UNKNOWN'}}
+if($previous){$owner=[string]$previous.Principal.UserId;try{if($owner -ne $user.User.Value){$owner=([Security.Principal.NTAccount]::new($owner)).Translate([Security.Principal.SecurityIdentifier]).Value}}catch{throw 'TASK_FOREIGN'};$acts=@($previous.Actions);if($owner -ne $user.User.Value -or $acts.Count -ne 1 -or [string]$acts[0].Execute -ne $exe -or [string]$acts[0].Arguments -cne '--background-sync' -or [string]$acts[0].WorkingDirectory -ne $root){throw 'TASK_FOREIGN'};if([string]$previous.State -notin @('Ready','Disabled')){throw 'TASK_ACTIVE'}}
 Register-ScheduledTask -TaskName $taskName -TaskPath '\' -Xml $xml -Force | Out-Null
