@@ -1,4 +1,1 @@
-{
-  "supportEmail": "max.morice1998@gmail.com",
-  "notice": "Assistant Planning peut envoyer automatiquement des rapports techniques en cas d'erreur afin de faciliter le diagnostic. Les mots de passe, tokens et cookies ne sont pas inclus."
-}
+{"supportEmail":"","notice":"Transmission de diagnostics historiques desactivee."}
