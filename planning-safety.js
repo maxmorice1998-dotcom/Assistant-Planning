@@ -1,0 +1,94 @@
+"use strict";
+const AGATT_HOST = "agatt-prod.sdis14.fr";
+const AUTH_HOST = "auth.sdis14.fr";
+const AGATT_URL = "https://" + AGATT_HOST + "/register/index.php?a=gardeExercice";
+const TRUSTED_AGATT_HOSTS = Object.freeze([AGATT_HOST, AUTH_HOST]);
+function classifyShift(hours, code) {
+  const match=String(hours||"").trim().match(/^(\d{1,2})[:h](\d{2})\s*[-–—à]\s*(\d{1,2})[:h](\d{2})$/i);
+  if(!match)return null;
+  const [sh,sm,eh,em]=match.slice(1).map(Number);
+  if(sh>23||eh>23||sm>59||em>59)return null;
+  const start=sh*60+sm,end=eh*60+em;
+  const startText=String(sh).padStart(2,"0")+":"+String(sm).padStart(2,"0"),endText=String(eh).padStart(2,"0")+":"+String(em).padStart(2,"0");
+  const guard=["G","J","N"].includes(String(code||"").toUpperCase());
+  if(start===end) return guard&&String(code).toUpperCase()==="G"?{kind:"24h",start:startText,end:endText,minutes:1440}:null;
+  const duration=(end-start+1440)%1440;
+  if(!guard)return {kind:"occupation",start:startText,end:endText,minutes:duration};
+  if(duration<600||duration>840)return null;
+  const night=end<start||start>=960||end<=600;
+  return {kind:night?"12h_nuit":"12h_jour",start:startText,end:endText,minutes:duration};
+}
+function isoDate(raw) {
+  const value=String(raw||"").replace(/^(\d{4})(\d{2})(\d{2})$/,"$1-$2-$3");
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(value))return null;
+  const d=new Date(value+"T12:00:00Z");
+  return Number.isNaN(d.getTime())||d.toISOString().slice(0,10)!==value?null:value;
+}
+function nextDay(raw) {
+  const d=new Date(isoDate(raw)+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+1);return d.toISOString().slice(0,10);
+}
+function eventTimes(raw,shift) {
+  const date=isoDate(raw);if(!date||!shift)throw new Error("Date ou horaires AGATT non verifies.");
+  const endDate=shift.kind==="24h"||shift.end<=shift.start?nextDay(date):date;
+  return {start:{dateTime:date+"T"+shift.start+":00",timeZone:"Europe/Paris"},end:{dateTime:endDate+"T"+shift.end+":00",timeZone:"Europe/Paris"}};
+}
+function insideWindow(dates,window,margin=true) {
+  const from=isoDate(window?.start),to=isoDate(window?.end);
+  if(!from||!to||!Array.isArray(dates)||!dates.length)return false;
+  // Never delete the first-day block: it may be the rest period from a previous-day shift.
+  const earliest=margin?nextDay(from):from;
+  return dates.every(d=>{const day=isoDate(d);return day&&day>=earliest&&day<=to;});
+}
+function verifiedSnapshot(snapshot,runId,now=Date.now()) {
+  const from=isoDate(snapshot?.guardWindow?.start),to=isoDate(snapshot?.guardWindow?.end);
+  const stamp=Date.parse(snapshot?.capturedAt||"");
+  if(!runId||snapshot?.runId!==runId||snapshot?.coverageVerified!==true||!from||!to||from>to||
+     !Number.isFinite(stamp)||stamp>now+30000||now-stamp>30*60*1000||!Array.isArray(snapshot?.planning?.guards))throw new Error("Source AGATT de cette execution non verifiee : aucune modification Dendreo.");
+  return snapshot;
+}
+function completeYearView({selected,year,monthCount,agentCells}) {
+  return String(selected)===String(year)&&Number(monthCount)===12&&Number(agentCells)>0;
+}
+function retryablePreflight(error) {
+  const message=String(error?.message||"");
+  if(/authentif|reconnexion|mot de passe|captcha|2fa|otp|identifiant|connexion requise/i.test(message))return false;
+  return /temporairement|ECONNRESET|ETIMEDOUT|EAI_AGAIN|ERR_CONNECTION_RESET|ERR_NETWORK_CHANGED|503|502|504/i.test(message);
+}
+function knownCode(value) {
+ const text=String(value||"").trim().toUpperCase().replace(/\s+/g," ");
+ return /^(G|J|N|S|SHR(?: .*|))$/.test(text)?text:"";
+}
+function cellCodes(cell) {
+ const codes=String(cell?.text||"").split(/[\r\n]+/).map(x=>x.trim()).filter(Boolean);
+ const primary=String(cell?.code||"").trim();
+ if(primary&&!codes.includes(primary))codes.unshift(primary);
+ return codes.length?codes:[primary].filter(Boolean);
+}
+function resolveOccupations(cell,details) {
+ const shown=cellCodes(cell), known=shown.map(knownCode).filter(Boolean);
+ if(!known.length)return {entries:[],uncertain:shown.length>0};
+ if(!Array.isArray(details)||!details.length)return {entries:[],uncertain:true};
+ const rows=[];
+ if(details.length===1&&shown.length===1){const explicit=knownCode(details[0].code); if(explicit&&explicit!==known[0])return {entries:[],uncertain:true};rows.push({...details[0],code:known[0]});}
+ else {
+  for(const detail of details){
+   const code=knownCode(detail.code);
+   if(!code){if(!String(detail.code||"").trim())return {entries:[],uncertain:true};continue;}
+   if(!known.includes(code))return {entries:[],uncertain:true};
+   rows.push({...detail,code});
+  }
+  if(known.some(code=>!rows.some(r=>r.code===code)))return {entries:[],uncertain:true};
+ }
+ if(rows.filter(row=>["G","J","N"].includes(row.code)).length>1)return {entries:[],uncertain:true};
+ const entries=rows.map(row=>({...row,shift:classifyShift(row.hours,row.code)}));
+ if(entries.some(entry=>!entry.shift))return {entries:[],uncertain:true};
+ entries.sort((a,b)=>a.shift.start.localeCompare(b.shift.start)||a.code.localeCompare(b.code));
+ const counts=new Map();
+ return {entries:entries.map((row,index)=>{const count=(counts.get(row.code)||0)+1;counts.set(row.code,count);return {...row,id:index===0?cell.id:cell.id+"_"+row.code.replace(/[^A-Z0-9]/g,"")+"_"+count,text:row.code};}),uncertain:false};
+}
+function monthlyTotals(entries) {
+ const out={};
+ for(const entry of entries||[]){const d=isoDate(entry.date);if(!d||!entry.shift||!Number.isFinite(entry.shift.minutes))continue;const month=d.slice(0,7);if(!out[month])out[month]={month,guards:0,plannedMinutes:0,occupations:0};const value=out[month];value.occupations++;if(entry.type==="GARDE"){value.guards++;value.plannedMinutes+=entry.shift.minutes;}}
+ return Object.values(out).sort((a,b)=>a.month.localeCompare(b.month));
+}
+module.exports={knownCode,cellCodes,resolveOccupations,monthlyTotals,AGATT_HOST,AUTH_HOST,AGATT_URL,TRUSTED_AGATT_HOSTS,classifyShift,isoDate,nextDay,eventTimes,insideWindow,verifiedSnapshot,completeYearView,retryablePreflight};

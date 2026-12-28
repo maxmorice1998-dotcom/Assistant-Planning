@@ -1,0 +1,61 @@
+"use strict";
+const crypto=require("node:crypto");
+const SOURCE="AGATT-SDIS";
+function identity(event){return event?.extendedProperties?.private?.source===SOURCE?String(event.extendedProperties.private.agattId||""):"";}
+function assertOwned(existing,agattId){
+ if(!existing?.id||!existing?.etag||!agattId||identity(existing)!==agattId)throw new Error("Google : evenement non identifie ou version absente; mis en securite.");
+}
+function stamp(existing){return {headers:{"If-Match":existing.etag}};}
+function httpCode(error){return Number(error?.response?.status||error?.code||0);}
+function stableEventId(agattId,generation=0){return "agatt"+crypto.createHash("sha256").update(generation?String(agattId)+":"+generation:String(agattId)).digest("hex");}
+function comparableTime(value){return String(value||"").slice(0,19);}
+function sameManaged(actual,body){
+ if(!actual||identity(actual)!==identity(body))return false;
+ const a=actual.extendedProperties?.private||{},b=body.extendedProperties?.private||{};
+ return actual.summary===body.summary&&String(actual.colorId||"")===String(body.colorId||"")&&String(actual.description||"").replace(/\\r\\n|\r\n/g,"\n")===String(body.description||"").replace(/\\r\\n|\r\n/g,"\n")
+ &&String(actual.start?.date||"")===String(body.start?.date||"")&&String(actual.end?.date||"")===String(body.end?.date||"")
+ &&comparableTime(actual.start?.dateTime)===comparableTime(body.start?.dateTime)&&comparableTime(actual.end?.dateTime)===comparableTime(body.end?.dateTime)
+ &&["agattCode","agattShift","agattStart","agattEnd"].every(k=>String(a[k]||"")===String(b[k]||""));
+}
+async function readVerified(api,calendarId,eventId,body){
+ const actual=(await api.events.get({calendarId,eventId})).data;
+ if(!sameManaged(actual,body))throw new Error("Google : ecriture non confirmee; ne pas supprimer les autres blocs.");
+ return actual;
+}
+async function upsert(api,calendarId,body,existing){
+ const agattId=identity(body);
+ if(!agattId)throw new Error("Google : identifiant AGATT absent.");
+ if(existing){
+  assertOwned(existing,agattId);
+  if(sameManaged(existing,body))return {operation:"unchanged",event:existing};
+  const requestBody={...body,extendedProperties:{...existing.extendedProperties,private:{...existing.extendedProperties?.private,...body.extendedProperties.private}}};
+  // Explicitly clear the all-day field when converting an old event to precise times.
+  if(existing.start?.date&&body.start?.dateTime){requestBody.start={...body.start,date:null};requestBody.end={...body.end,date:null};}
+  try{await api.events.patch({calendarId,eventId:existing.id,requestBody},stamp(existing));}
+  catch(error){if(httpCode(error)===412)throw new Error("Google : evenement modifie pendant la synchronisation, preserve.");throw error;}
+  return {operation:"updated",event:await readVerified(api,calendarId,existing.id,body)};
+ }
+ // A previously cancelled event can retain its identifier at Google. Only advance
+ // to another deterministic generation after an explicit tombstone, never on a timeout.
+ for(let generation=0;generation<8;generation++){
+  const eventId=stableEventId(agattId,generation);
+  try{await api.events.insert({calendarId,requestBody:{...body,id:eventId}});}
+  catch(error){
+   if(httpCode(error)!==409)throw error;
+   let actual;
+   try{actual=(await api.events.get({calendarId,eventId})).data;}
+   catch(readError){if(httpCode(readError)===410)continue;throw readError;}
+   if(actual?.status==="cancelled")continue;
+   if(!sameManaged(actual,body))throw new Error("Google : identifiant deja utilise, evenement conserve.");
+   return {operation:"unchanged",event:actual};
+  }
+  return {operation:"added",event:await readVerified(api,calendarId,eventId,body)};
+ }
+ throw new Error("Google : trop de versions annulees; verification manuelle.");
+}
+async function remove(api,calendarId,existing,agattId){
+ assertOwned(existing,agattId);
+ try{await api.events.delete({calendarId,eventId:existing.id},stamp(existing));return {operation:"removed"};}
+ catch(error){const status=httpCode(error);if(status===412)throw new Error("Google : evenement modifie pendant la synchronisation, conserve.");if(status===404||status===410)return {operation:"already-absent"};throw error;}
+}
+module.exports={identity,assertOwned,stableEventId,sameManaged,readVerified,upsert,remove};

@@ -1,7 +1,7 @@
 "use strict";
 const rt=require("./runtime-config");
-const target="https://agatt.sdis14.fr/register/index.php?a=gardeExercice";
-const hosts=new Set(["agatt.sdis14.fr","auth.sdis14.fr"]);
+const {AGATT_URL:target,AGATT_HOST,TRUSTED_AGATT_HOSTS}=require("./planning-safety");
+const hosts=new Set(TRUSTED_AGATT_HOSTS);
 let pending;
 let savedSession="";
 let manualCapture=false;
@@ -26,8 +26,8 @@ async function watchManual(browser){
  let active=true;
  const attached=new Map();
  const binding="assistantPlanningAgattLogin";
- const hook=()=>{
-  if(location.protocol!=="https:"||!["agatt.sdis14.fr","auth.sdis14.fr"].includes(location.hostname))return;
+ const hook=(trustedHosts)=>{
+  if(location.protocol!=="https:"||!trustedHosts.includes(location.hostname))return;
   if(window.__assistantPlanningAgattCapture)return;
   const capture=()=>{
    const password=document.querySelector('input[type="password"]');
@@ -50,8 +50,8 @@ async function watchManual(browser){
    if(active&&trusted(page.url())&&login&&typeof login.username==="string"&&typeof login.password==="string"&&login.username&&login.password)
     pending={username:login.username,password:login.password};
   });
-  const script=await page.evaluateOnNewDocument(hook);attached.set(page,script.identifier);
-  await page.evaluate(hook);
+  const script=await page.evaluateOnNewDocument(hook,TRUSTED_AGATT_HOSTS);attached.set(page,script.identifier);
+  await page.evaluate(hook,TRUSTED_AGATT_HOSTS);
  }
  const onTarget=target=>{if(target.type()==="page")target.page().then(attach).catch(()=>{});};
  browser.on("targetcreated",onTarget);
@@ -89,13 +89,13 @@ async function restore(browser){
 async function signIn(page){
  if(!trusted(page.url())||!rt.hasSecret("agatt-login"))return false;
  const credentials=rt.parseJson(rt.secret("agatt-login"));
- return page.evaluate(({username,password})=>{
+ return page.evaluate(({username,password,trustedHosts})=>{
   if(document.querySelector('input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],.g-recaptcha,.h-captcha'))return false;
   const passwordInput=document.querySelector('input[type="password"]');
   const form=passwordInput&&passwordInput.form;
   if(!form)return false;
   const action=new URL(form.action||location.href,location.href);
-  if(action.protocol!=="https:"||!["agatt.sdis14.fr","auth.sdis14.fr"].includes(action.hostname))return false;
+  if(action.protocol!=="https:"||!trustedHosts.includes(action.hostname))return false;
   const usernameInput=form.querySelector('input[autocomplete="username"],input[name="username"],input[name="login"],input[type="email"],input[type="text"]');
   if(!usernameInput||!username||!password)return false;
   for(const [input,value] of [[usernameInput,username],[passwordInput,password]]){
@@ -103,14 +103,14 @@ async function signIn(page){
    input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));
   }
   form.requestSubmit();return true;
- },credentials);
+ },{...credentials,trustedHosts:TRUSTED_AGATT_HOSTS});
 }
 async function reconnect(browser){
- const pages=await browser.pages();
- const page=pages.find(p=>trusted(p.url()));
+ const {page}=await require("./agatt-page").ensureAgattPage(browser);
+
  if(!page)return;
  try{await restore(browser);}catch{/* A damaged saved session must not prevent password recovery. */}
- await page.goto(target,{waitUntil:"domcontentloaded",timeout:30000});
+ if(!await require("./agatt-page").goToRoster(page))return false;
  if(await planningLoaded(page))return true;
  // A saved password is submitted once; MFA and rejected credentials need the user.
  await signIn(page);
@@ -123,6 +123,6 @@ async function reconnect(browser){
 }
 async function planningLoaded(page){
  if(!trusted(page.url()))return false;
- try{return await page.evaluate(()=>location.hostname==="agatt.sdis14.fr"&&!document.querySelector('input[type="password"],input[autocomplete="one-time-code"]')&&document.querySelectorAll("div.c").length>0);}catch{return false;}
+ try{return await page.evaluate(host=>location.hostname===host&&!document.querySelector('input[type="password"],input[autocomplete="one-time-code"]')&&document.querySelectorAll("div.c").length>0,AGATT_HOST);}catch{return false;}
 }
 module.exports={observe,watchManual,save,restore,signIn,reconnect,planningLoaded,trusted,allowedCookie};

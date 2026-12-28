@@ -1,4 +1,4 @@
-const runtime = require("./runtime-config");
+const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
 runtime.prepare();
 const puppeteer = require("./browser-client");
 const http = require("http");
@@ -39,7 +39,7 @@ async function waitForPort(seconds = 25) {
 function launchChrome() { throw new Error("Ouvrez la connexion Dendreo dans l assistant."); }
 
 function isDendreo(url) {
-  return String(url || "").includes("formation.pompiers-14.org");
+  return deployment.isDendreoUrl(url);
 }
 
 async function findAgendaLink(page) {
@@ -53,7 +53,7 @@ async function findAgendaLink(page) {
   });
 }
 
-async function main() {
+async function main(){ const profile=require("./deployment-profile").assertReady(runtime.config());if(!require("./deployment-profile").usesDendreo(profile))throw new Error("Dendreo desactive.");
   console.log("=== Verification navigateur Dendreo ===");
 
   if (!(await portAlive())) {
@@ -104,21 +104,21 @@ async function main() {
 
     // A login/session redirect can take a moment.
     for (let i = 0; i < 5; i++) {
-      if (/\/formateurs\/[^/]+\/agenda\/?(?:[?#]|$)/i.test(new URL(page.url()).pathname)) {
+      if (deployment.isDendreoUrl(page.url(),true)) {
         console.log("Agenda Dendreo ouvert : OK");
         return;
       }
 
       const href = await findAgendaLink(page).catch(() => null);
 
-      if (href) {
+      if (deployment.isDendreoUrl(href,true)) {
         await page.goto(href, {
           waitUntil: "domcontentloaded",
           timeout: 30000
         });
         await sleep(1000);
 
-        if (/\/formateurs\/[^/]+\/agenda\/?(?:[?#]|$)/i.test(new URL(page.url()).pathname)) {
+        if (deployment.isDendreoUrl(page.url(),true)) {
           console.log("Agenda Dendreo ouvert automatiquement : OK");
           return;
         }
@@ -128,7 +128,7 @@ async function main() {
     }
 
     // Final attempt from the home page, useful if the existing tab was stale.
-    if (!/\/formateurs\/[^/]+\/agenda\/?(?:[?#]|$)/i.test(new URL(page.url()).pathname)) {
+    if (!deployment.isDendreoUrl(page.url(),true)) {
       await page.goto(BASE_URL, {
         waitUntil: "domcontentloaded",
         timeout: 30000
@@ -137,7 +137,7 @@ async function main() {
 
       const href = await findAgendaLink(page).catch(() => null);
 
-      if (href) {
+      if (deployment.isDendreoUrl(href,true)) {
         await page.goto(href, {
           waitUntil: "domcontentloaded",
           timeout: 30000
@@ -146,7 +146,7 @@ async function main() {
       }
     }
 
-    if (!/\/formateurs\/[^/]+\/agenda\/?(?:[?#]|$)/i.test(new URL(page.url()).pathname)) {
+    if (!deployment.isDendreoUrl(page.url(),true)) {
       throw new Error(
         "Session Dendreo non reconnue ou lien Agenda introuvable. Chrome a ete ouvert pour permettre une reconnexion."
       );

@@ -5,7 +5,7 @@ const fs = require("fs");
 const puppeteer = require("./browser-client");
 const { google } = require("googleapis");
 
-const state = require('./dendreo-state');
+const deployment=require('./deployment-profile'); const state = require('./dendreo-state'); const safety = require('./planning-safety');
 const planningModel = require('./planning-model');
 const CONFIG_PATH = "dendreo-config.json";
 
@@ -45,7 +45,7 @@ function dutyDate(ev) {
 }
 
 async function getGuardDates(config) {
-  const shared = readExecutionSnapshot();
+  const shared = readExecutionSnapshot(); if(config.dryRun===false||!deployment.usesGoogle(runtime.config())) safety.verifiedSnapshot(shared,process.env.SDIS_RUN_ID);
   if (shared && shared.planning && Array.isArray(shared.planning.dendreo)) {
     const repos = runtime.config().reposCompensatoire === true;
     const sourceGuards = Array.isArray(shared.planning.guards) ? shared.planning.guards : shared.planning.dendreo;
@@ -111,29 +111,17 @@ async function getGuardDates(config) {
 }
 
 async function findDendreoPage(browser) {
-  const pages = await browser.pages();
-
-  let page = pages.find(p => {
-    const url = p.url();
-    return url.includes("formation.pompiers-14.org") && url.includes("/agenda");
-  });
-
-  if (page) return page;
-
-  page = pages.find(p => p.url().includes("formation.pompiers-14.org"));
-  if (!page) return null;
-
-  const agendaUrl = await page.evaluate(()=>[...document.querySelectorAll('a[href]')].find(a=>/\/agenda(?:[?#]|$)/i.test(a.href))?.href);
-  if(!agendaUrl) throw new Error('Lien agenda Dendreo absent.');
-
-  await page.goto(agendaUrl, {
-    waitUntil: "domcontentloaded",
-    timeout: 30000
-  });
-
-  return page;
+ const expected=runtime.config().dendreoUrl;
+ if(!deployment.isDendreoUrl(expected,true))throw new Error("Agenda Dendreo personnel non configure.");
+ const pages=await browser.pages();
+ let page=pages.find(p=>deployment.matchesDendreoAgenda(p.url(),expected));
+ if(page)return page;
+ if(pages.some(p=>deployment.isDendreoUrl(p.url(),true)))throw new Error("Dendreo : agenda different, aucune ecriture.");
+ page=pages.find(p=>deployment.isDendreoUrl(p.url()));
+ if(!page)return null;
+ await page.goto(expected,{waitUntil:"domcontentloaded",timeout:30000});
+ if(!deployment.matchesDendreoAgenda(page.url(),expected))throw new Error("Dendreo : redirection vers un autre agenda.");return page;
 }
-
 async function cellContainsMarker(page, date) {
   return state.dayState(await state.readEvents(page,date,date),date).bots.length > 0;
 }
@@ -174,7 +162,7 @@ async function createUnavailability(page, slot, config) {
   writeExecutionSnapshot({dendreoWrites:true,dendreo:null});
   const description=`Garde ${startDate}${span.length>1?' - '+last:''} ${config.label}`;
   try {
-    await page.evaluate(async ({start,end,reason,description,startTime,endTime})=>{
+    await page.evaluate(async ({start,end,reason,description,startTime,endTime,expectedOrigin,expectedPath})=>{ if(location.origin!==expectedOrigin||location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Creation Dendreo hors origine.");
       const base=location.origin+location.pathname.replace(/\/agenda\/?$/,'')+'/events';
       const fr=date=>date.split('-').reverse().join('/');
       const body=new URLSearchParams();
@@ -187,9 +175,9 @@ async function createUnavailability(page, slot, config) {
       body.set('heure_debut',startTime);
       body.set('heure_fin',endTime);
       body.set('recurrent','0');
-      const r=await fetch(base,{method:'POST',credentials:'same-origin',body,signal:AbortSignal.timeout(25000),headers:{'X-Requested-With':'XMLHttpRequest'}});
+      const r=await fetch(base,{method:'POST',credentials:'same-origin',redirect:'error',body,signal:AbortSignal.timeout(25000),headers:{'X-Requested-With':'XMLHttpRequest'}});
       if(!r.ok){let msg='';try{msg=JSON.stringify(await r.json());}catch(e){}throw new Error(`POST events HTTP ${r.status} ${String(msg).slice(0,300)}`);}
-    },{start:startDate,end,reason,description,startTime:slot.startTime,endTime:slot.endTime});
+    },{start:startDate,end,reason,description,startTime:slot.startTime,endTime:slot.endTime,expectedOrigin:new URL(deployment.DEFAULT_DENDREO).origin,expectedPath:new URL(runtime.config().dendreoUrl).pathname.replace(/\/$/,"")});
   } catch (err) {
     if (!isCreneauConflictError(err)) throw err;
     console.log('CONFLIT DENDREO DATE='+startDate+' creneau existant (indisponibilite non creee)');
@@ -197,7 +185,7 @@ async function createUnavailability(page, slot, config) {
   }
   const after=await state.readEvents(page,startDate,last);
   const bots=after.filter(e=>e.botOwned&&e.indispo&&state.coverageStart(e)===startDate);
-  if(bots.length!==1 || !state.sameCoverage(bots[0],span) || !bots[0].text.includes(reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
+  if(bots.length!==1 || !state.sameSlot(bots[0],slot) || !bots[0].text.includes(reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
   for(const e of before)if(!after.some(a=>a.id===e.id && a.text===e.text))throw new Error('evenement preexistant modifie pendant creation.');
   console.log('VERIFIE CREATE DATE='+startDate+' couverture='+JSON.stringify(span)+' id='+bots[0].id+' bot=1 (serveur)');
 }
@@ -218,9 +206,10 @@ async function syncBlock(page, guard, config, repos, conflits) {
   else if(state.sameSlot(rooted[0],slot)) decision='NOTHING';
   else decision='REPLACE (plage horaire incorrecte)';
   state.logDay(root,state.dayState(events,root),decision);
-  if(config.dryRun)return;
+  if(config.dryRun)return; if(decision==='CREATE bloque (chevauchement autre garde)'){console.log('CONFLIT DENDREO DATE='+root+' autre garde conservee');conflits.push(root);return;}
   if(decision==='REPLACE'){
-    for(const item of rooted)await state.deleteBot(page,item,false);
+    console.log('CONFLIT DENDREO DATE='+root+' bloc existant conserve : remplacement non atomique.');
+    conflits.push(root); return;
   }
   if(decision==='CREATE'||decision==='REPLACE'){
     const created=await createUnavailability(page,slot,config);
@@ -231,8 +220,8 @@ async function syncBlock(page, guard, config, repos, conflits) {
     }
   }
   else if(decision==='DELETE DUPLICATE'){
-    const ordered=rooted.sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
-    for(const item of ordered.slice(1))await state.deleteBot(page,item,true);
+    const exact=rooted.find(e=>state.sameSlot(e,slot)); if(!exact){ console.log("CONFLIT DENDREO DATE="+root+" doublons non identiques conserves."); conflits.push(root); return; } const ordered=[exact,...rooted.filter(e=>e!==exact)];
+    const snapshot=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID); for(const item of ordered.slice(1)){if(!safety.insideWindow(item.dates,snapshot.guardWindow)){conflits.push(root);console.log("CONFLIT DENDREO DATE="+root+" doublon hors periode conserve");return;}await state.deleteBot(page,item,true);}
   }
   if(decision==='CREATE'||decision==='DELETE DUPLICATE'){
     const finalEvents=await state.readEvents(page,root,last);
@@ -241,7 +230,7 @@ async function syncBlock(page, guard, config, repos, conflits) {
     console.log('VERIFIE FINAL racine='+root+' bot=1 couverture='+JSON.stringify(span));
   }
 }
-async function main() {
+async function main() {const profile=deployment.assertReady(runtime.config());if(!deployment.usesDendreo(profile))throw new Error("Dendreo desactive.");
   const config=loadJson(CONFIG_PATH);
   config.dryRun=!process.argv.includes('--real') || process.argv.includes('--dry-run');
   if(config.marker!==state.MARKER || !config.label?.trim())throw new Error('Marqueur requis : [SDIS-BOT].');

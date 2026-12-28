@@ -1,4 +1,5 @@
 $ErrorActionPreference='Stop'
+if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'DEV_ONLY')){throw 'Copie de recette : publication et installation interdites avant validation.'}
 $root=$PSScriptRoot
 $repository='maxmorice1998-dotcom/Assistant-Planning'
 $version=(Get-Content "$root\app-version.json" -Raw | ConvertFrom-Json).version
@@ -23,7 +24,7 @@ $manifest=[ordered]@{version=$version;channel='stable';app=[ordered]@{version=$v
 $token=$env:GITHUB_TOKEN
 if(-not $token){$token=$env:GH_TOKEN}
 if(-not $token){
- $credential="protocol=https`nhost=github.com`n`n" | git credential fill
+ $credential="protocol=https`nhost=github.com`nusername=maxmorice1998-dotcom`n`n" | git credential fill
  foreach($line in $credential){if($line.StartsWith('password=')){$token=$line.Substring(9)}}
 }
 if(-not $token){throw 'Identifiant GitHub indisponible.'}
@@ -32,7 +33,7 @@ $api="https://api.github.com/repos/$repository"
 try {$existing=Invoke-RestMethod "$api/releases/tags/$tag" -Headers $headers} catch {if($_.Exception.Response.StatusCode.value__ -ne 404){throw};$existing=$null}
 if(-not $existing){$existing=Invoke-RestMethod "$api/releases?per_page=100" -Headers $headers | Where-Object tag_name -eq $tag | Select-Object -First 1}
 if($existing -and -not $existing.draft){throw "La version $tag existe déjà. Choisir une nouvelle version."}
-$notes="Le pourcentage de synchronisation progresse maintenant chiffre par chiffre entre les etapes, avec un demarrage visible des la preparation."
+$notes=Get-Content -LiteralPath (Join-Path $root "RELEASE_NOTES.md") -Raw
 $body=@{tag_name=$tag;name="Assistant Planning $tag";target_commitish=(git rev-parse HEAD).Trim();draft=$true;body=$notes} | ConvertTo-Json
 if($existing){
  $release=Invoke-RestMethod "$api/releases/$($existing.id)" -Method Patch -Headers $headers -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))

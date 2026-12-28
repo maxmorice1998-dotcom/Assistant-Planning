@@ -3,7 +3,7 @@ const rt=require("./runtime-config");
 const fs=require("fs");
 const net=require("net");
 const {spawn,spawnSync}=require("child_process");
-const urls={agatt:"https://agatt.sdis14.fr/register/index.php?a=gardeExercice",dendreo:"https://formation.pompiers-14.org/"};
+const {AGATT_URL,AGATT_HOST,AUTH_HOST}=require("./planning-safety"); const deployment=require("./deployment-profile"); const urls={agatt:AGATT_URL,dendreo:"https://formation.pompiers-14.org/"};
 const stateFile="connection-status.json";
 function readConnectionState(kind){
  try{const value=rt.readJson(stateFile,{});const item=value&&value[kind];return item&&typeof item.connected==="boolean"?item:null;}catch{return null;}
@@ -122,7 +122,7 @@ function focusDedicatedWindowSoon(kind,bounds){
  fs.mkdirSync(rt.profile(kind),{recursive:true});
   let target=kind==='dendreo'&&!background?'https://formation.pompiers-14.org/login/formateur':urls[kind];
   if(kind==='dendreo'&&background&&typeof rt.config==='function'){
-   try{const saved=new URL(rt.config().dendreoUrl||'');if(saved.protocol==='https:'&&saved.hostname==='formation.pompiers-14.org'&&/\/agenda\/?$/.test(saved.pathname))target=saved.href;}catch{}
+   try{const saved=new URL(rt.config().dendreoUrl||'');if(deployment.isDendreoUrl(saved.href,true))target=saved.href;}catch{}
   }
   const browserArgs=(background?["--headless=new","--disable-gpu"]:[]).concat(background?[]:windowArguments(options&&options.windowBounds)).concat(["--app="+target,"--remote-debugging-address=127.0.0.1",
    "--remote-debugging-port="+rt.ports[kind],"--user-data-dir="+rt.profile(kind),
@@ -139,16 +139,26 @@ async function inspect(kind){
  try{
   const pages=await browser.pages();
   if(kind==="agatt"){
-   const page=pages.find(p=>new URL(p.url()).hostname==="agatt.sdis14.fr");
+   const page=pages.find(p=>require("./agatt-view").expectedView(p.url()));
    if(!page)throw new Error("Terminez votre connexion AGATT.");
    const ids=await page.evaluate(()=>[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]);
    if(ids.length!==1)throw new Error("Affichez uniquement votre planning personnel dans AGATT, puis réessayez.");
-   const cfg=rt.config();rt.writeJson("colleague-config.json",{...cfg,agentId:ids[0]});
+   const cfg=rt.config();if(cfg.agentId&&cfg.agentId!==ids[0])throw new Error("AGATT : un autre agent est affiche. Rouvrez votre planning personnel."); if(!cfg.agentId)rt.writeJson("colleague-config.json",{...cfg,agentId:ids[0]});
    return true;
   }
-  const page=pages.find(p=>{try{const u=new URL(p.url());return u.hostname==="formation.pompiers-14.org"&&/\/agenda\/?$/.test(u.pathname);}catch{return false;}});
-  if(!page)throw new Error("Dans Dendreo, ouvrez votre agenda puis réessayez.");
-  const cfg=rt.config();rt.writeJson("colleague-config.json",{...cfg,dendreoUrl:page.url()});return true;
+  const cfg=rt.config(),expected=cfg.dendreoUrl||"";
+  const agendas=pages.filter(p=>deployment.isDendreoUrl(p.url(),true));
+  let page=expected?agendas.find(p=>deployment.matchesDendreoAgenda(p.url(),expected)):(agendas.length===1?agendas[0]:null);
+  if(!page&&agendas.length)throw new Error("Dendreo : agenda different ou ambigu. Ouvrez votre agenda personnel.");
+  if(!page){
+   const landing=pages.find(p=>deployment.isDendreoUrl(p.url())&&!/^\/login(?:\/|$)/i.test(new URL(p.url()).pathname));
+   if(!landing)throw new Error("Dans Dendreo, ouvrez votre agenda puis reessayez.");
+   const href=await landing.evaluate(()=>[...document.querySelectorAll("a[href]")].find(a=>/\/agenda(?:[?#]|$)/i.test(a.href))?.href);
+   if(!deployment.isDendreoUrl(href,true)||(expected&&!deployment.matchesDendreoAgenda(href,expected)))throw new Error("Lien agenda Dendreo different ou non verifie.");
+   await landing.goto(href,{waitUntil:"domcontentloaded",timeout:30000});page=landing;
+  }
+  if(!deployment.isDendreoUrl(page.url(),true)||(expected&&!deployment.matchesDendreoAgenda(page.url(),expected)))throw new Error("Dendreo : agenda non verifie.");
+  if(!expected)rt.writeJson("colleague-config.json",{...cfg,dendreoUrl:page.url()}); return true;
  }finally{await browser.disconnect();}
 }
 async function closeDedicated(kind){
@@ -190,24 +200,24 @@ foreach($process in Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"){
   const pages=await browser.pages();
   if(kind==="agatt"){
    await require("./agatt-session").observe(pages);
-   const candidates=pages.filter(p=>{try{const u=new URL(p.url());return u.protocol==="https:"&&u.hostname==="agatt.sdis14.fr";}catch{return false;}});
+   const candidates=pages.filter(p=>{try{const u=new URL(p.url());return u.protocol==="https:"&&u.hostname===AGATT_HOST;}catch{return false;}});
    for(const page of candidates){
-    const details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],form[action*="login" i]'),cells:document.querySelectorAll("div.c").length}));
-    if(!details.login&&new URL(details.url).hostname==="agatt.sdis14.fr"&&details.cells>0){
+    const details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],form[action*="login" i]'),cells:document.querySelectorAll("div.c").length,ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]}));
+    if(!details.login&&require("./agatt-view").expectedView(details.url)&&details.cells>0){const expected=rt.config().agentId; if(!Array.isArray(details.ids)||details.ids.length!==1||(expected&&details.ids[0]!==expected))return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:true,reason:"wrong_agent"});
      await require("./agatt-session").save(browser);
      return reportStatus(kind,{connected:true,reconnect:false,temporary:false,available:true,reason:"planning_loaded"});
     }
    }
-   const authPage=pages.some(p=>{try{return new URL(p.url()).hostname==="auth.sdis14.fr";}catch{return false;}});
+   const authPage=pages.some(p=>{try{return new URL(p.url()).protocol==="https:"&&new URL(p.url()).hostname===AUTH_HOST;}catch{return false;}});
    return reportStatus(kind,{connected:false,reconnect:true,temporary:false,available:true,reason:authPage?"auth_page":candidates.length?"planning_unavailable":"agatt_page_missing"});
   }
   if(kind==="dendreo"){
-   const candidates=pages.filter(p=>{try{const u=new URL(p.url());return u.protocol==="https:"&&u.hostname==="formation.pompiers-14.org";}catch{return false;}});
-   const page=candidates.find(p=>/\/agenda\/?$/.test(new URL(p.url()).pathname))||candidates.find(p=>!/^\/login(?:\/|$)/i.test(new URL(p.url()).pathname))||candidates[0];
+   const candidates=pages.filter(p=>{try{const u=new URL(p.url());return deployment.isDendreoUrl(u.href);}catch{return false;}});
+   const expected=rt.config().dendreoUrl||"";const agendas=candidates.filter(p=>deployment.isDendreoUrl(p.url(),true));const page=(expected?agendas.find(p=>deployment.matchesDendreoAgenda(p.url(),expected)):(agendas.length===1?agendas[0]:null))||candidates.find(p=>!deployment.isDendreoUrl(p.url(),true)&&!/^\/login(?:\/|$)/i.test(new URL(p.url()).pathname))||(!agendas.length?candidates[0]:null);if(!page&&agendas.length)return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:true,reason:"wrong_agenda"});
     if(!page)return reportStatus(kind,{connected:false,reconnect:true,temporary:false,available:true,reason:"dendreo_page_missing"});
    const details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],form[action*="login" i],form[action*="connexion" i]'),agenda:/\/agenda(?:[/?#]|$)/i.test(location.pathname),agendaLink:document.querySelector('a[href*="/agenda"]')?.href||"",loginText:/\b(se\s+connecter|identifiant|mot\s+de\s+passe|connexion\s+à\s+votre\s+compte)\b/i.test(document.body&&document.body.innerText||"")}));
     if(/\/login(?:\/|$)/i.test(new URL(details.url).pathname)||details.login||details.loginText)return reportStatus(kind,{connected:false,reconnect:true,temporary:false,available:true,reason:"login_page"});
-    if((details.agenda||details.agendaLink)&&!/^\/login(?:\/|$)/i.test(new URL(details.url).pathname)){
+    if((details.agenda||details.agendaLink)&&!/^\/login(?:\/|$)/i.test(new URL(details.url).pathname)){const href=details.agenda?details.url:details.agendaLink;if(!deployment.isDendreoUrl(href,true)||(expected&&!deployment.matchesDendreoAgenda(href,expected)))return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:true,reason:"wrong_agenda"});
      const api=await page.evaluate(async(agendaLink)=>{
       try{
        let url;
@@ -246,8 +256,19 @@ async function captureManualAgatt(){
  rt.verifyBrowser("agatt");
  const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt});
  try{
+  const agatt=require("./agatt-page");
+  const {page,created}=await agatt.ensureAgattPage(browser);
   const finish=await require("./agatt-session").watchManual(browser);
+  if(created)void agatt.goToRoster(page).catch(()=>{}); // Keep the manual login watcher active if navigation is slow.
   return async success=>{try{await finish(success);}finally{await browser.disconnect();}};
  }catch(error){await browser.disconnect();throw error;}
 }
-module.exports={open,inspect,status,closeDedicated,reconnectAgatt,captureManualAgatt,normalizeWindowBounds,windowArguments};
+async function reconnectDendreo(reason){
+ rt.verifyBrowser("dendreo");
+ const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
+ try{
+  return await require("./dendreo-reconnect").reconnect({browser,rt,reason,checkConnected:async()=>Boolean((await status("dendreo")).connected)});
+ }catch{return false;}
+ finally{await browser.disconnect();}
+}
+module.exports={open,inspect,status,closeDedicated,reconnectAgatt,reconnectDendreo,captureManualAgatt,normalizeWindowBounds,windowArguments};

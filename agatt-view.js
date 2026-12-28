@@ -1,5 +1,5 @@
-"use strict";
-function expectedView(url){try{const parsed=new URL(String(url));return parsed.hostname.toLowerCase()==="agatt.sdis14.fr"&&parsed.pathname==="/register/index.php"&&parsed.searchParams.get("a")==="gardeExercice";}catch{return false;}}
+"use strict"; const {AGATT_HOST}=require("./planning-safety");
+function expectedView(url){try{const parsed=new URL(String(url));return parsed.protocol==="https:"&&parsed.hostname.toLowerCase()===AGATT_HOST&&parsed.pathname==="/register/index.php"&&parsed.searchParams.get("a")==="gardeExercice";}catch{return false;}}
 function guardCode(value){const code=String(value||"").trim().toUpperCase();if(code==="G"||code==="J"||code==="N"||code==="S"||code.includes("SHR"))return code;return "";}
 function validateView(url,cells,window,agentId){
  if(!expectedView(url))return {ok:false,reason:"wrong_view",message:"AGATT — mauvaise vue, navigation vers le planning garde/exercice."};

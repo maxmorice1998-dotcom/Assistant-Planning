@@ -53,3 +53,9 @@ test("selected A layout keeps a 7-column calendar on mobile with complete detail
  assert.match(mail.html,/mso-hide:all">Indispo<\/div>/);
  assert.match(mail.html,/mso-hide:all">Formation &lt;PSC&gt; &amp; réunion<\/div>/);
 });
+test("a stage update is not called a guard and uncertain dates are reported separately",()=>{
+ const mail=compose({ok:true,calendar,changes:[{service:"Google Agenda",operation:"updated",date:"2026-10-04",label:"S"},{service:"AGATT",operation:"review",date:"2026-10-05"}]});
+ assert.match(mail.body,/04\/10\/2026 : stage modifié/);
+ assert.match(mail.body,/POINTS À VÉRIFIER/);
+ assert.match(mail.body,/05\/10\/2026 : occupation non confirmée/);
+});

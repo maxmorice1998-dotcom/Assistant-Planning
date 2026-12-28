@@ -1,4 +1,4 @@
-const runtime = require("./runtime-config");
+const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
 runtime.prepare();
 const { listAllEvents, readFreshSnapshot, readExecutionSnapshot, writeExecutionSnapshot } = require("./sdis-utils");
 const fs = require("fs");
@@ -14,8 +14,8 @@ const DIR = runtime.dataDir;
 const STATE = path.join(DIR, "dendreo-alert-state.json");
 const BEFORE = path.join(DIR, "dendreo-before-sync.json");
 const ALERT = runtime.alert();
-const CREDS = runtime.credentials();
-const TOKEN = runtime.token();
+
+
 
 let cfg = {};
 try {
@@ -27,12 +27,7 @@ try {
 const monthsAhead = Number(cfg.monthsAhead || 6);
 const marker = String(cfg.marker || "[SDIS-BOT]");
 
-const { client_secret, client_id, redirect_uris } = CREDS.installed;
-const auth = new google.auth.OAuth2(client_id, client_secret, redirect_uris[0]);
-auth.setCredentials(TOKEN);
- runtime.bindGoogleAuth(auth);
-const calendar = google.calendar({ version: "v3", auth });
-let CALENDAR_ID = runtime.calendarId();
+// Dendreo reads the verified AGATT execution snapshot; no Google token needed.
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
@@ -231,30 +226,7 @@ async function sendMail(subject, text, dedupe = true) {
   throw lastError || new Error("Echec SMTP inconnu.");
 }
 
-async function agendaPage(browser) {
-  const pages = await browser.pages();
-
-  let page = pages.find(
-    p =>
-      p.url().includes("formation.pompiers-14.org") &&
-      p.url().includes("/agenda")
-  );
-
-  if (page) return page;
-
-  page = pages.find(p => p.url().includes("formation.pompiers-14.org"));
-  if (!page) throw new Error("Aucun onglet Dendreo trouve.");
-
-  const u = await page.evaluate(() => [...document.querySelectorAll("a[href]")].find(a => /\/agenda(?:[?#]|$)/i.test(a.href))?.href);
-  if (!u) throw new Error("Lien agenda Dendreo absent.");
-
-  await page.goto(u, {
-    waitUntil: "domcontentloaded",
-    timeout: 30000,
-  });
-
-  return page;
-}
+async function agendaPage(browser){return require("./sync-dendreo").findDendreoPage(browser);}
 
 async function readDendreo(page) {
   const end = new Date();
@@ -262,7 +234,7 @@ async function readDendreo(page) {
   return dendreoState.readEvents(page,isoDate(),isoDate(end));
 }
 async function guards() {
-  const data=await require('./sync-dendreo').getGuardDates(cfg);
+  const data=await require('./sync-dendreo').getGuardDates({...cfg,dryRun:DRY_RUN});
   return data.guards.map(g=>g.date);
 }
 
@@ -280,7 +252,7 @@ function normalizeEvent(x) {
     dates,
     text: cleanText(x?.text || ""),
     indispo: !!x?.indispo,
-    botOwned: String(x?.text || '').includes(dendreoState.MARKER),
+    botOwned: dendreoState.isBotTitle(x?.text),
   };
 }
 
@@ -691,7 +663,7 @@ async function afterMode() {
   );
 }
 
-async function main() {
+async function main(){ const profile=require("./deployment-profile").assertReady(runtime.config());if(!require("./deployment-profile").usesDendreo(profile))throw new Error("Dendreo desactive.");
   const mode = process.argv[2] || "after";
 
   if (mode === "before") {
@@ -701,7 +673,7 @@ async function main() {
   }
 }
 
-main().catch(async e => {
+module.exports={main}; if(require.main===module)main().catch(async e => {
   console.error("Erreur surveillance Dendreo :", e);
 
   if ((process.argv[2] || "after") !== "before") {

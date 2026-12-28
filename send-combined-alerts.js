@@ -6,7 +6,7 @@ function writeStatus(status,message){try{runtime.writeJson("mail-status.json",{s
 function readPayload(){try{if(!payloadPath)return null;return runtime.parseJson(fs.readFileSync(payloadPath,"utf8"));}catch{return null;}}
 function cleanup(){try{if(payloadPath)fs.unlinkSync(payloadPath);}catch{}try{fs.unlinkSync(path.join(runtime.dataDir,".combined-mail-queue.jsonl"));}catch{}}
 function dateFr(value){const m=String(value||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:"";}
-function label(operation){return operation==="added"?"ajoutée":operation==="removed"?"supprimée":operation==="updated"?"modifiée":operation==="conflict"?"en conflit":"";}
+function label(operation){if(operation==="review")return "a verifier";return operation==="added"?"ajoutée":operation==="removed"?"supprimée":operation==="updated"?"modifiée":operation==="conflict"?"en conflit":"";}
 function escapeHtml(value){return String(value||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
 function calendarMail(calendar){
  const first=new Date(calendar.from+"T12:00:00Z"),days=[],text=[],details=[];
@@ -43,10 +43,10 @@ function compose(payload){
  const guards=changes.filter(x=>x.service==="Google Agenda"&&["added","updated","removed"].includes(x.operation));
  const unavailable=changes.filter(x=>x.service==="Dendreo");
  const order=(a,b)=>a.date.localeCompare(b.date)||a.operation.localeCompare(b.operation);
- const guardLines=[...new Set(guards.sort(order).map(x=>`${dateFr(x.date)} : garde ${label(x.operation)}.`))];
+ const guardLines=[...new Set(guards.sort(order).map(x=>dateFr(x.date)+" : "+(String(x.label||"").toUpperCase()==="S"?"stage":String(x.label||"").toUpperCase().startsWith("SHR")?"présence":"garde")+" "+(String(x.label||"").toUpperCase()==="S"?label(x.operation).replace(/e$/,""):label(x.operation))+"."))];
  const sections=[];
  sections.push("GARDES AGATT\n"+(guardLines.join("\n")||"Aucune modification."));
- if(payload.calendar&&payload.calendar.ok===true&&/^\d{4}-\d{2}-\d{2}$/.test(payload.calendar.from)&&Array.isArray(payload.calendar.events)){
+ const review=changes.filter(x=>x.operation==="review");if(review.length)sections.push("POINTS À VÉRIFIER\n"+[...new Set(review.map(x=>dateFr(x.date)+" : occupation non confirmée, événement conservé."))].join("\n")); if(payload.calendar&&payload.calendar.ok===true&&/^\d{4}-\d{2}-\d{2}$/.test(payload.calendar.from)&&Array.isArray(payload.calendar.events)){
   const mail=calendarMail(payload.calendar);
   const events=payload.calendar.events;
   const conflictDates=[...new Set([...unavailable.filter(x=>x.operation==="conflict").map(x=>x.date),...events.filter(e=>e.indispo&&Array.isArray(e.dates)).flatMap(e=>e.dates.filter(date=>events.some(other=>!other.indispo&&Array.isArray(other.dates)&&other.dates.includes(date))))])].sort();
@@ -73,7 +73,7 @@ function rawMail(mail,email){
  const headers=["From: "+email,"To: "+email,"Subject: =?UTF-8?B?"+subject+"?=","MIME-Version: 1.0","Content-Type: text/plain; charset=UTF-8"];
  return Buffer.from(headers.join("\r\n")+"\r\n\r\n"+mail.body,"utf8").toString("base64").replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/g,"");
 }
-async function send(mail,beforeSend=()=>{}){
+async function send(mail,beforeSend=()=>{}){if(!require("./deployment-profile").sendsMail(require("./deployment-profile").assertReady(runtime.config())))return false;
  const {auth}=await oauth.authorizedClient();
  const profile=await google.oauth2({version:"v2",auth}).userinfo.get();
  const email=String(profile.data&&profile.data.email||runtime.config().googleEmail||"").trim();

@@ -1,6 +1,6 @@
 "use strict";
 const rt=require("./runtime-config");
-const diagnostic=require("./diagnostic-report");
+const diagnostic=require("./diagnostic-report"); const deployment=require("./deployment-profile");
 process.on("uncaughtException",error=>{try{diagnostic.reportError({module:"node",phase:"ui-backend",action:"backend",error,errorName:error&&error.name,type:error&&error.name});}catch{}process.exitCode=1;});
 process.on("unhandledRejection",error=>{try{diagnostic.reportError({module:"node",phase:"ui-backend",action:"backend",error,errorName:error&&error.name,type:error&&error.name});}catch{}process.exitCode=1;});
 async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null){
@@ -13,7 +13,7 @@ async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null
  let last;
  while(Date.now()<deadline){
   last=await manager.status(kind);
-  if(last.connected===true){
+  if(last.connected===true){ await manager.inspect(kind);
    if(finishCapture){await finishCapture(true);captureFinished=true;}
    // La session est validée : fermeture immédiate de la fenêtre dédiée.
    await manager.closeDedicated(kind);
@@ -33,24 +33,29 @@ function formatDiagnostic(results){
  const failed=results.find(r=>!r.ok);lines.push(failed?"Test global : ❌ échec à l'étape "+failed.name+" — "+safeDiagnostic(failed.message)+(failed.code===null?"":" (code "+failed.code+")"):"✅ Assistant Planning est prêt.");return lines.join("\n");
 }
 async function handle(req){
- rt.initialize();
+ rt.initialize(); const stored=rt.config(),profile=deployment.profile(stored); const useGoogle=deployment.usesGoogle(profile),useDendreo=deployment.usesDendreo(profile);
  switch(req.action){
+ case "get-profile":return {ok:true,profile,setupRequired:!stored.profileConfigured&&!stored.agentId&&!stored.googleEmail};
+ case "save-profile":{
+  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");let fd;try{fd=operation.create(lock,"settings").fd;}catch{return {ok:false,message:"Synchronisation en cours. Modifiez les parametres apres sa fin."};} try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");
+  const cfg=deployment.fromSettings(req,rt.config());rt.writeJson("colleague-config.json",cfg);return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(fd);}catch{}operation.release(lock);}
+ }
  case "status":{
- const cfg=rt.config(),alerts=rt.alert();
+ const cfg=stored,alerts=rt.alert(); const setupRequired=!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail; if(setupRequired)return {ok:true,profile,setupRequired:true,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false},reposCompensatoire:false};
   let browserReady=true;try{rt.browserExe();}catch{browserReady=false;}
   const browserManager=require("./browser-manager");
-  let agattStatus=await browserManager.status("agatt");
+  let agattStatus=profile.compatible?await browserManager.status("agatt"):{connected:false,reason:"profile_pending"};
   // Une session authentifiée suffit pour découvrir/actualiser l'identifiant
   // AGATT depuis les cellules du planning, sans saisie manuelle.
   if(agattStatus.connected===true&&agattStatus.available!==false){try{await browserManager.inspect("agatt");}catch{} }
-  const dendreoStatus=await browserManager.status("dendreo");
-  const googleStatus=await require("./google-oauth-v2").status();
-  const updateStatus=null;
+  const dendreoStatus=profile.compatible&&useDendreo?await browserManager.status("dendreo"):{connected:false,disabled:!useDendreo,reason:"profile_pending"};
+  const googleStatus=profile.compatible&&useGoogle?await require("./google-oauth-v2").status():{configured:false,connected:false,disabled:!useGoogle};
+  const updateStatus=null; const last=rt.readJson("simulation-status.json",{}); const history=rt.readJson("sync-history.json",[]); const dashboard=rt.readJson("planning-dashboard.json",{});
   return {ok:true,message:"Mode simulation : aucune modification des agendas et aucun mail envoyé.",
    googleEmail:cfg.googleEmail||alerts.smtpUser||"",smtpUser:alerts.smtpUser||"",to:alerts.to||"",smtpSaved:rt.hasSecret("smtp"),
-   agatt:agattStatus.connected===true,agattStatus,dendreo:dendreoStatus.connected===true,dendreoStatus,google:rt.hasSecret("google-token"),
-   reposCompensatoire:cfg.reposCompensatoire===true,
-   browserReady,googleAvailable:googleStatus.configured,googleStatus,updateStatus,dryRun:true};
+   agatt:agattStatus.connected===true,agattStatus,dendreo:dendreoStatus.connected===true,dendreoStatus,google:useGoogle&&rt.hasSecret("google-token"),
+   reposCompensatoire:cfg.reposCompensatoire===true,profile,setupRequired:!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail,
+   browserReady,googleAvailable:googleStatus.configured,googleStatus,updateStatus,dryRun:true,lastRun:last.dryRun===false?{time:last.time,ok:last.ok,durationMs:last.durationMs,summary:last.summary,error:last.error?.stage||null}:null,history:Array.isArray(history)?history:[],dashboard};
  }
  case "startup":{
   try{
@@ -77,21 +82,32 @@ async function handle(req){
   rt.saveSecret("google-client-secret",req.clientSecret);
   return {ok:true,message:"Configuration Google enregistrée sur ce PC."};
  }
- case "set-repos":{
+ case "set-repos":{if(!useDendreo)return {ok:false,message:"Dendreo desactive."};
   const cfg=rt.config();
   cfg.reposCompensatoire=req.value===true;
   rt.writeJson("colleague-config.json",cfg);
   return {ok:true,message:cfg.reposCompensatoire?"Repos compensatoire activé.":"Repos compensatoire désactivé.",reposCompensatoire:cfg.reposCompensatoire};
  }
- case "open-agatt":return await waitForBrowserConnection("agatt",240000,req.windowBounds);
- case "open-dendreo":return await waitForBrowserConnection("dendreo",240000,req.windowBounds);
+ case "open-agatt":deployment.assertReady(stored);return await waitForBrowserConnection("agatt",240000,req.windowBounds);
+ case "save-dendreo-login":{ deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};
+  const username=typeof req.username==="string"?req.username.trim():"";
+  const password=req.password;
+  if(username.length>254||!/^[^\s@]+@[^\s@]+$/.test(username)||typeof password!=="string"||!password||password.length>2048)return {ok:false,message:"Identifiants invalides."};
+  try{
+   rt.saveSecret("dendreo-login",JSON.stringify({username,password}));
+   rt.writeJson(require("./dendreo-reconnect").stateName,{at:0,pending:false});
+   return {ok:true};
+  }catch{return {ok:false,message:"Protection Windows indisponible."};}
+ }
+
+ case "open-dendreo":deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};return await waitForBrowserConnection("dendreo",240000,req.windowBounds);
  case "inspect":{
   const messages=[];let ok=true;
-  for(const kind of ["agatt","dendreo"]){try{await require("./browser-manager").inspect(kind);messages.push(kind.toUpperCase()+" : connecté.");}
+  deployment.assertReady(stored); for(const kind of (useDendreo?["agatt","dendreo"]:["agatt"])){try{await require("./browser-manager").inspect(kind);messages.push(kind.toUpperCase()+" : connecté.");}
   catch(e){ok=false;messages.push(e.message);}}
   return {ok,message:messages.join("\n")};
  }
- case "google":{
+ case "google":{ deployment.assertReady(stored);if(!useGoogle)return {ok:false,message:"Google desactive."};
   try {
    const current=await require("./google-oauth-v2").status();
    if(current.connected)return {ok:true,message:"Google deja connecte",alreadyConnected:true};
@@ -116,12 +132,12 @@ async function handle(req){
  case "synchronize":{
   try {
    const result=await require("./colleague-runner").run({dryRun:false});
-    const mailMessage=result.mailStatus&&result.mailStatus.message?"\n"+result.mailStatus.message:"";return {ok:result.ok,message:result.ok?"Synchronisation terminee."+mailMessage:"Synchronisation interrompue.",results:result.results,durationMs:result.durationMs,summary:result.summary,calendar:result.calendar||null,mailStatus:result.mailStatus||null};
+    const mailMessage=result.mailStatus&&result.mailStatus.message?"\n"+result.mailStatus.message:"";return {ok:result.ok,message:result.ok?"Synchronisation terminee."+mailMessage:"Synchronisation interrompue.",results:result.results,durationMs:result.durationMs,summary:result.summary,calendar:result.calendar||null,syncMode:result.syncMode||profile.syncMode,mailStatus:result.mailStatus||null};
   } catch(error) {
    return {ok:false,message:"Synchronisation impossible : "+safeDiagnostic(error&&error.message),results:[]};
   }
  }
- case "dendreo-calendar":{
+ case "dendreo-calendar":{deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};
   const manager=require("./browser-manager");
   const status=await manager.status("dendreo");
   if(!status.connected)throw new Error("Dendreo : connexion requise.");

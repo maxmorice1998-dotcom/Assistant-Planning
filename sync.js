@@ -1,4 +1,4 @@
-const runtime = require("./runtime-config");
+const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
 runtime.prepare();
 const fs = require("fs");
 const { writeExecutionSnapshot } = require("./sdis-utils");
@@ -11,26 +11,24 @@ const nodemailer = require("nodemailer");
 const DRY_RUN = !process.argv.includes("--real") || process.argv.includes("--dry-run");
 const ALERT_STATE_PATH = "last_alert.txt";
 
-const AGATT_URL = "https://agatt.sdis14.fr/register/index.php?a=gardeExercice";
+const safety = require("./planning-safety"); const googleOps=require("./calendar-operations"); const AGATT_URL = safety.AGATT_URL;
 
-const credentials = runtime.credentials();
-const token = runtime.token();
-const alertConfig = runtime.alert();
-
-const { client_secret, client_id, redirect_uris } = credentials.installed;
-
-const auth = new google.auth.OAuth2(client_id, client_secret, redirect_uris[0]);
-auth.setCredentials(token);
- runtime.bindGoogleAuth(auth);
-
-const calendar = google.calendar({ version: "v3", auth });
-
-let CALENDAR_ID = runtime.calendarId();
-if (!CALENDAR_ID) throw new Error("Calendrier SDIS-BOT non configure.");
+const profile=deployment.assertReady(runtime.config()),useGoogle=deployment.usesGoogle(profile);
+let calendar=null,CALENDAR_ID=null;
+const alertConfig=runtime.alert();
+if(useGoogle){
+ const credentials=runtime.credentials(), token=runtime.token();
+ const {client_secret,client_id,redirect_uris}=credentials.installed;
+ const auth=new google.auth.OAuth2(client_id,client_secret,redirect_uris[0]);
+ auth.setCredentials(token);runtime.bindGoogleAuth(auth);
+ calendar=google.calendar({version:"v3",auth});
+ CALENDAR_ID=runtime.calendarId();
+ if(!CALENDAR_ID)throw new Error("Calendrier SDIS-BOT non configure.");
+}
 const AGENT_ID = runtime.config().agentId;
 if (!/^p\d+$/.test(AGENT_ID || "")) throw new Error("Connexion AGATT non configuree.");
 
-async function envoyerMail(sujet, message, force = false) {
+async function envoyerMail(sujet, message, force = false) { if(!deployment.sendsMail(profile))return;
   // Mail "Planning SDIS..." handled by the real-state watcher below.
   if (String(sujet || "").toLowerCase().includes("planning sdis")) {
     console.log("Mail de synchro AGATT gere par check-agatt-alerts.js.");
@@ -111,17 +109,7 @@ function dateInActiveWindow(raw, window) {
   return Boolean(raw && /^\d{8}$/.test(raw) && raw >= window.start && raw <= window.end);
 }
 
-function classifyShift(hours) {
-  const m = String(hours || "").match(/(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2})/);
-  if (!m) return null;
-  const start = Number(m[1]) * 60 + Number(m[2]);
-  const end = Number(m[3]) * 60 + Number(m[4]);
-  if (start === end) return { kind: "24h", start: `${m[1]}:${m[2]}`, end: `${m[3]}:${m[4]}` };
-  const duration = (end - start + 1440) % 1440;
-  if (duration < 10 * 60 || duration > 14 * 60) return null;
-  const night = start >= 16 * 60 || end <= 10 * 60 || end < start;
-  return { kind: night ? "12h_nuit" : "12h_jour", start: `${m[1]}:${m[2]}`, end: `${m[3]}:${m[4]}` };
-}
+function classifyShift(hours,code) { return safety.classifyShift(hours,code); }
 
 function comparableDescription(value) {
   return String(value || "").replace(/\\r\\n/g, "\n").replace(/\\n/g, "\n");
@@ -179,11 +167,9 @@ function comparableDateTime(value) {
 function buildEvent(item) {
   const d = dateFromId(item.id);
   const startDay = `${d.year}-${d.month}-${d.day}`;
-  const shift = item.shift || classifyShift(item.hours);
+  const shift = item.shift || classifyShift(item.hours,item.text);
   if (!shift) throw new Error(`Horaires AGATT absents pour ${item.id}.`);
-  const endDate = new Date(`${startDay}T12:00:00Z`);
-  if (shift.kind === "24h" || shift.kind === "12h_nuit" || shift.end <= shift.start) endDate.setUTCDate(endDate.getUTCDate() + 1);
-  const nextDay = endDate.toISOString().slice(0, 10);
+  const times = safety.eventTimes(startDay, shift);
 
   let colorId = "1";
 
@@ -192,7 +178,7 @@ function buildEvent(item) {
   if (item.text.includes("SHR")) colorId = "10";
 
   return {
-    summary: typeEvenement(item.text),
+    summary: shift.kind === "24h" ? "Garde SDIS 24 h" : shift.kind === "12h_nuit" ? "Garde SDIS de nuit" : shift.kind === "12h_jour" ? "Garde SDIS de jour" : typeEvenement(item.text).trim(),
     colorId,
 
     description:
@@ -200,10 +186,7 @@ function buildEvent(item) {
       `Code : ${item.text}\n` +
       `Cellule : ${item.id}`,
 
-    ...(shift.kind === "24h"
-      ? { start: { date: startDay }, end: { date: nextDay } }
-      : { start: { dateTime: `${startDay}T${shift.start}:00`, timeZone: "Europe/Paris" },
-          end: { dateTime: `${nextDay}T${shift.end}:00`, timeZone: "Europe/Paris" } }),
+    ...times,
 
     extendedProperties: {
       private: {
@@ -236,8 +219,8 @@ async function getExistingEvents(window) {
   const toUtc = raw => new Date(Date.UTC(
     Number(raw.slice(0,4)), Number(raw.slice(4,6))-1, Number(raw.slice(6,8))
   ));
-  const timeMin = toUtc(window.start).toISOString();
-  const timeMaxDate = toUtc(window.end); timeMaxDate.setUTCDate(timeMaxDate.getUTCDate()+1);
+  const minDate=toUtc(window.start); minDate.setUTCDate(minDate.getUTCDate()-1); const timeMin=minDate.toISOString();
+  const timeMaxDate = toUtc(window.end); timeMaxDate.setUTCDate(timeMaxDate.getUTCDate()+2);
   const res = await calendar.events.list({
     calendarId: CALENDAR_ID,
     pageToken,
@@ -354,7 +337,7 @@ async function main() {
   });
 
   const existingPage = (await browser.pages()).find(p => {
-    try { return new URL(p.url()).hostname === "agatt.sdis14.fr"; }
+    try { return new URL(p.url()).hostname === safety.AGATT_HOST; }
     catch { return false; }
   });
   const page = existingPage || await browser.newPage();
@@ -385,7 +368,7 @@ async function main() {
     const endYear = String(window.year || "").match(/^\d{4}$/) ? String(window.year) : startYear;
     const years = [...new Set([startYear, endYear].filter(y => /^\d{4}$/.test(y)))];
     let rawCells = [];
-    const multiObservedIds = new Set();
+    const multiObservedIds = new Set(); const verifiedYears = [];
     for (const year of years) {
       console.log("Année AGATT lue :", year);
       await page.evaluate((year) => {
@@ -416,6 +399,14 @@ async function main() {
           if (!code && /^(G|J|N|S|SHR(?:\s*\w+)?)$/i.test(text)) code = text;
           return { id: el.id, code, text };
         }), AGENT_ID, year);
+            const viewEvidence=await page.evaluate((year)=> {
+        const months=["janv","fév","mars","avr","mai","juin","juil","août","sept","oct","nov","déc"];
+        const text=document.body.innerText.toLowerCase();
+        const monthCount=months.filter(m=>new RegExp(m+"[^\\n]{0,15}"+year,"i").test(text)).length;
+        return {selected:document.querySelector('select[name="annee"]')?.value,monthCount};
+      },year);
+      if(!safety.completeYearView({...viewEvidence,year,agentCells:yearCells.length}))throw new Error("AGATT : annee "+year+" non verifiee. Aucune ecriture.");
+      verifiedYears.push(year);
       rawCells = rawCells.concat(yearCells);
       const yearIds = await page.evaluate((agent, year) => Array.from(document.querySelectorAll("div.c")).map(el => el.id).filter(id => new RegExp("^" + agent + "_" + year + "\\d{4}$").test(id)), AGENT_ID, year);
       yearIds.forEach(id => multiObservedIds.add(id));
@@ -429,47 +420,56 @@ async function main() {
     const validation = agattView.validateView(await page.url(), rawCells, window, AGENT_ID);
     if (!validation.ok) throw new Error(validation.message);
     console.log(validation.message);
-    const allItems = validation.guards.map(item => ({ id: item.id, text: item.code }));
-    const activeCells = allItems.filter(item => dateInActiveWindow(getRawDateFromAgattId(item.id), window));
-    const items = await page.evaluate(async (cells) => {
-      const details = async item => {
-        const parts = item.id.split("_");
-        try {
-          const response = await fetch("../ajax/index.php", {
-            method: "POST",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: new URLSearchParams({ a: "infobulleOccupations", idPersonnel: parts[0].replace(/^p/, ""), date: parts[1] }),
-          });
-          const doc = new DOMParser().parseFromString(await response.text(), "text/html");
-          item.occupationType = (doc.querySelector(".type")?.textContent || "").trim();
-          item.hours = (doc.querySelector(".horaires")?.textContent || "").trim();
-        } catch { item.occupationType = ""; item.hours = ""; }
-        return item;
+        // Ambiguous stacked occupations must never be treated as cancellation.
+    // Keep only explicit AGATT occupations; do not infer missing codes or hours.
+    const allItems=rawCells.filter(cell=>safety.cellCodes(cell).some(safety.knownCode));
+    const uncertainIds=new Set(rawCells.filter(cell=>!allItems.includes(cell)&&safety.cellCodes(cell).length).map(cell=>cell.id));
+    const activeCells=allItems.filter(item=>dateInActiveWindow(getRawDateFromAgattId(item.id),window));
+    const collected=await page.evaluate(async (cells)=>{
+      const details=async cell=>{
+        const parts=cell.id.split("_");
+        try{
+          const response=await fetch("../ajax/index.php",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded"},body:new URLSearchParams({a:"infobulleOccupations",idPersonnel:parts[0].replace(/^p/,""),date:parts[1]})});
+          const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+          if(!response.ok)return {cell,details:[]};
+          const types=[...doc.querySelectorAll(".type")],slots=[...doc.querySelectorAll(".horaires")];
+          if(types.length===1&&slots.length===1)return {cell,details:[{code:types[0].getAttribute("data-occupation-code")||"",occupationType:types[0].textContent.trim(),hours:slots[0].textContent.trim()}]};
+          if(!types.length||types.length!==slots.length)return {cell,details:[]};
+          const used=new Set(),rows=[];
+          for(const type of types){
+            let parent=type.parentElement,slot=null;
+            while(parent&&parent!==doc.body){const ts=parent.querySelectorAll(".type"),hs=parent.querySelectorAll(".horaires");if(ts.length===1&&hs.length===1){slot=hs[0];break;}if(ts.length>1)break;parent=parent.parentElement;}
+            if(!slot||used.has(slot))return {cell,details:[]};
+            used.add(slot);
+            rows.push({code:type.getAttribute("data-occupation-code")||parent.getAttribute("data-occupation-code")||type.textContent.trim(),occupationType:type.textContent.trim(),hours:slot.textContent.trim()});
+          }
+          return {cell,details:rows};
+        }catch{return {cell,details:[]};}
       };
-      return Promise.all(cells.map(details));
-    }, activeCells);
-
-    for (const item of items) {
-      item.shift = classifyShift(item.hours);
-      if (!item.shift) throw new Error(`Horaires AGATT absents ou ambigus pour ${getRawDateFromAgattId(item.id)}.`);
+      // Bounded concurrency: no burst of tens of authenticated requests.
+      const out=[];
+      for(let index=0;index<cells.length;index+=5)out.push(...await Promise.all(cells.slice(index,index+5).map(details)));
+      return out;
+    },activeCells);
+    const items=[];
+    for(const result of collected){
+      const resolution=safety.resolveOccupations(result.cell,result.details);
+      if(resolution.uncertain){uncertainIds.add(result.cell.id);console.log("AGATT OCCUPATION NON VERIFIEE DATE="+getRawDateFromAgattId(result.cell.id)+" : conservation, aucune modification.");continue;}
+      items.push(...resolution.entries);
     }
-
-    const activeItems = [...new Map(
-      items
-        .filter(item => dateInActiveWindow(getRawDateFromAgattId(item.id), window))
-        .map(item => [item.id, item])
-    ).values()];
+    const activeItems=[...new Map(items.map(item=>[item.id,item])).values()];
+    if(activeCells.length&&!activeItems.length)throw new Error("AGATT : aucune occupation active n a pu etre confirmee; aucune modification des agendas.");
     const planning = planningModel.buildPlanning(activeItems.map(item => ({
       ...item,
       date: getRawDateFromAgattId(item.id),
       code: item.text,
     })), runtime.config().reposCompensatoire === true);
-    planningModel.printPlanning(planning);
+    planningModel.printPlanning(planning); console.log("AGATT_GUARDS_ANALYZED="+planning.guards.length+" AGATT_OCCUPATIONS="+planning.entries.length);
     console.log(`${items.length} événements AGATT trouvés (${activeItems.length} dans la fenêtre active)`);
 
     if (allItems.length === 0) console.log("AGATT — planning valide mais aucune garde sur la période");
 
-    const observedIds = multiObservedIds;
+    const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
     if (!observedIds.size || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
     writeExecutionSnapshot({
       planning: {
@@ -487,13 +487,13 @@ async function main() {
           startTime: item.shift?.start || "",
           endTime: item.shift?.end || "",
         })),
-      guardWindow: window,
+      monthlyTotals:safety.monthlyTotals(planning.entries), guardWindow: window, capturedAt:new Date().toISOString(), coverageVerified: verifiedYears.length===years.length, verifiedYears, observedDates:[...multiObservedIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)), uncertainDates:[...uncertainIds].map(getRawDateFromAgattId).filter(date=>dateInActiveWindow(date,window)),
     });
-    CALENDAR_ID = await runtime.resolveCalendarId(calendar);
-    const existingEvents = await getExistingEvents(window);
+    if(!useGoogle){ console.log("AGATT : donnees verifiees pour Dendreo uniquement; aucun acces Google."); if(ownsPage)await page.close(); await browser.disconnect(); process.exit(0); return; } CALENDAR_ID = await runtime.resolveCalendarId(calendar);
+    const existingEvents = await getExistingEvents(window); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
 
     const oldGuardDates = existingEvents
-      .filter(ev => ev.extendedProperties?.private?.agattCode === "G")
+      .filter(ev => ["G","J","N"].includes(ev.extendedProperties?.private?.agattCode))
       .map(ev => getRawDateFromAgattId(ev.extendedProperties?.private?.agattId))
       .filter(date => dateInActiveWindow(date, window))
       .filter(Boolean)
@@ -514,98 +514,46 @@ async function main() {
     let updated = 0;
     let deleted = 0;
 
-    const existingByAgattId = new Map();
-    const duplicateEvents = [];
-
-    for (const ev of existingEvents) {
-      const agattId = ev.extendedProperties?.private?.agattId;
-
-      if (agattId && existingByAgattId.has(agattId)) {
-        if (dateInActiveWindow(getRawDateFromAgattId(agattId), window) && observedIds.has(agattId)) duplicateEvents.push(ev);
+    // All imported events belong to the configured agent. Never touch personal events.
+    const groups=new Map();
+    for(const ev of existingEvents){const id=googleOps.identity(ev);if(!id||!id.startsWith(AGENT_ID+"_"))continue;const list=groups.get(id)||[];list.push(ev);groups.set(id,list);}
+    const desired=new Map(planning.google.map(item=>[item.id,{item,body:buildEvent(item)}]));
+    const retained=new Map();
+    // Complete the safe create/update phase before any deletion.
+    for(const [id,{item,body}] of desired){
+      const candidates=groups.get(id)||[];
+      const keeper=candidates.find(ev=>googleOps.sameManaged(ev,body))||candidates[0];
+      const operation=keeper?(googleOps.sameManaged(keeper,body)?"NOTHING":"UPDATE"):"CREATE";
+      console.log("PLAN "+operation+" Google : "+id);
+      if(DRY_RUN)continue;
+      const result=await googleOps.upsert(calendar,CALENDAR_ID,body,keeper);
+      retained.set(id,result.event);
+      if(result.operation==="added"){created++;console.log("Créé :",id,item.text);}
+      else if(result.operation==="updated"){updated++;console.log("Mis à jour :",id,item.text);}
+      else console.log("Déjà OK :",id,item.text);
+    }
+    for(const [id,events] of groups){
+      const date=getRawDateFromAgattId(id);
+      // A missing/unverified occupation is not proof of cancellation.
+      if(!dateInActiveWindow(date,window))continue;
+      const wanted=desired.get(id);
+      if(!observedIds.has(id)){
+        if(!wanted)console.log("GOOGLE EVENEMENT CONSERVE DATE="+date+" : annulation non prouvee.");
         continue;
       }
-      if (agattId) {
-        existingByAgattId.set(agattId, ev);
+      if(wanted){
+        const keep=retained.get(id);
+        if(DRY_RUN){if(events.length>1)console.log("PLAN DELETE Google doublons : "+id);continue;}
+        if(!keep)throw new Error("Google : aucun evenement de remplacement confirme.");
+        const extras=events.filter(ev=>ev.id!==keep.id);
+        if(!extras.length)continue;
+        // Re-read the retained event before deleting another copy.
+        await googleOps.readVerified(calendar,CALENDAR_ID,keep.id,wanted.body);
+        for(const ev of extras){const result=await googleOps.remove(calendar,CALENDAR_ID,ev,id);if(result.operation==="removed"){deleted++;console.log("Doublon supprimé :",id,ev.extendedProperties.private.agattCode||"");}}
+      }else{
+        for(const ev of events){console.log("PLAN DELETE Google : "+id);if(!DRY_RUN){const result=await googleOps.remove(calendar,CALENDAR_ID,ev,id);if(result.operation==="removed"){deleted++;console.log("Supprimé :",id,ev.extendedProperties.private.agattCode||"");}else console.log("Déjà absent :",id);}}
       }
     }
-
-    const currentAgattIds = new Set(planning.google.map(g => g.id));
-
-    // Plan complet journalisé avant toute écriture Google.
-    for (const item of planning.google) {
-      const existing = existingByAgattId.get(item.id);
-      console.log(`PLAN ${existing && eventNeedsUpdate(existing, buildEvent(item), item) ? "UPDATE" : (existing ? "NOTHING" : "CREATE")} Google : ${item.id}`);
-    }
-    for (const ev of existingEvents) {
-      const agattId = ev.extendedProperties?.private?.agattId;
-      if (agattId && observedIds.has(agattId) && dateInActiveWindow(getRawDateFromAgattId(agattId), window) && !currentAgattIds.has(agattId)) {
-        console.log(`PLAN DELETE Google : ${agattId}`);
-      }
-    }
-
-    for (const ev of duplicateEvents) {
-      const agattId = ev.extendedProperties?.private?.agattId;
-      console.log(`PLAN DELETE Google doublon : ${agattId}`);
-      if (!DRY_RUN) await calendar.events.delete({ calendarId: CALENDAR_ID, eventId: ev.id });
-      deleted++;
-      console.log("Doublon supprimé :", agattId);
-    }
-
-    for (const item of planning.google) {
-      const eventBody = buildEvent(item);
-      const existing = existingByAgattId.get(item.id);
-
-      if (existing) {
-        const oldCode = existing.extendedProperties?.private?.agattCode;
-        const oldSummary = existing.summary;
-        const oldColor = existing.colorId;
-
-        const hasChanged = eventNeedsUpdate(existing, eventBody, item);
-
-        if (hasChanged) console.log(`PLAN UPDATE Google : ${item.id}`);
-        if (hasChanged && !DRY_RUN) await calendar.events.update({
-          calendarId: CALENDAR_ID,
-          eventId: existing.id,
-          requestBody: {
-            ...existing,
-            ...eventBody,
-          },
-        });
-
-        if (hasChanged) {
-          updated++;
-          console.log("Mis à jour :", item.id, item.text);
-        } else {
-          console.log(`PLAN NOTHING Google : ${item.id}`);
-          console.log("Déjà OK :", item.id, item.text);
-        }
-      } else {
-        console.log(`PLAN CREATE Google : ${item.id}`);
-        if (!DRY_RUN) await calendar.events.insert({
-          calendarId: CALENDAR_ID,
-          requestBody: eventBody,
-        });
-
-        created++;
-        console.log("Créé :", item.id, item.text);
-      }
-    }
-
-    for (const ev of existingEvents) {
-      const agattId = ev.extendedProperties?.private?.agattId;
-
-      if (agattId && observedIds.has(agattId) && dateInActiveWindow(getRawDateFromAgattId(agattId), window) && !currentAgattIds.has(agattId)) {
-        console.log(`PLAN DELETE Google : ${agattId}`);
-        if (!DRY_RUN) await calendar.events.delete({
-          calendarId: CALENDAR_ID,
-          eventId: ev.id,
-        });
-
-        deleted++;
-        console.log("Supprimé :", agattId);
-      }
-    }
-
     const resume = buildMailResume({
       oldGuardDates,
       newGuardDates,
@@ -650,4 +598,4 @@ async function main() {
   }
 }
 
-main();
+module.exports={main,buildEvent}; if(require.main===module)main();

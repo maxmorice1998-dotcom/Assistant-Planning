@@ -3,7 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const {spawnSync} = require("child_process");
 const root = __dirname;
-const testDir = process.env.SDIS_COLLEAGUES_TEST_DIR;
+const testDir = process.env.SDIS_COLLEAGUES_TEST_DIR; if(fs.existsSync(path.join(root,"DEV_ONLY"))&&!testDir)throw new Error("Version de developpement : uniquement tests isoles.");
 if (testDir && !path.resolve(testDir).startsWith(root + path.sep)) throw new Error("Dossier de test hors programme.");
 const dataDir = testDir || path.join(process.env.LOCALAPPDATA || "", "SDIS-Bot-Collegues");
 if (!process.env.LOCALAPPDATA && !testDir) throw new Error("Profil Windows indisponible.");
@@ -56,7 +56,7 @@ function initialize(){
 function config(){initialize();return readJson("colleague-config.json",{});}
 function profile(kind){if(!ports[kind])throw new Error("Navigateur inconnu.");return path.join(dataDir,"profiles",kind);}
 function secretPath(name){
- if(!["smtp","google-token","google-client-secret","agatt-session","agatt-login"].includes(name))throw new Error("Secret inconnu.");
+ if(!["smtp","google-token","google-client-secret","agatt-session","agatt-login","dendreo-login"].includes(name))throw new Error("Secret inconnu.");
  return path.join(dataDir,"secrets",name+".dpapi");
 }
 function bridge(mode,input){
@@ -114,19 +114,14 @@ async function resolveCalendarId(api){
   const status=e?.response?.status;
   if(status!==404&&status!==403)throw e;
  }
- let pageToken;
+ const candidates=[];let pageToken;
  do{
   const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,maxResults:250,pageToken});
-  const found=(r.data.items||[]).find(x=>{
-   const text=String(x.description||"")+" "+String(x.summary||"");
-   return text.includes(marker)&&String(x.id||"").trim();
-  });
-  if(found){
-   writeJson("google-calendar.json",{calendarId:String(found.id).trim(),summary:String(found.summary||"")});
-   return String(found.id).trim();
-  }
+  for(const entry of r.data.items||[]){const text=String(entry.description||"")+" "+String(entry.summary||""); if(text.includes(marker)&&String(entry.id||"").trim())candidates.push(entry);}
   pageToken=r.data.nextPageToken;
  }while(pageToken);
+ if(candidates.length>1)throw new Error("Plusieurs calendriers SDIS-BOT : aucune selection automatique.");
+ if(candidates.length===1){const chosen=candidates[0];writeJson("google-calendar.json",{calendarId:String(chosen.id).trim(),summary:String(chosen.summary||"")});return String(chosen.id).trim();}
  throw new Error("Calendrier SDIS-BOT inaccessible pour ce compte Google.");
 }
 function alert(){initialize();const value=readJson("alert.json",{});delete value.smtpPass;return value;}

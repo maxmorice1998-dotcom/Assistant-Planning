@@ -1,9 +1,11 @@
 "use strict";
 const fs = require('fs');
-const runtime = require('./runtime-config');
+const runtime = require('./runtime-config'); const deployment=require('./deployment-profile');
 const { writeExecutionSnapshot } = require('./sdis-utils');
 const operationLock = require('./operation-lock');
 const MARKER = '[SDIS-BOT]';
+// Dendreo ajoute exactement U+274C puis un espace au titre des indisponibilités.
+function isBotTitle(text) { return /^(?:\u274c(?:\ufe0f)?\s+)?\[SDIS-BOT\](?:\s|$)/.test(String(text||"").trim()); }
 
 function normalizeDate(value) {
   const s = String(value || '').trim();
@@ -30,11 +32,11 @@ function dateRange(date, days) {
   return out;
 }
 function coverageStart(item) {
-  const d = Array.isArray(item && item.dates) ? item.dates : [];
+  const d = Array.isArray(item && (item.fullDates||item.dates)) ? (item.fullDates||item.dates) : [];
   return d.length ? d[0] : null;
 }
 function sameCoverage(item, expected) {
-  const d = Array.isArray(item && item.dates) ? item.dates : null;
+  const d = Array.isArray(item && (item.fullDates||item.dates)) ? (item.fullDates||item.dates) : null;
   return Boolean(d && Array.isArray(expected) && d.length === expected.length && d.every((v, i) => v === expected[i]));
 }
 function sameSlot(item, expected) {
@@ -64,17 +66,17 @@ function normalizeEvents(rows, from, to) {
     const end = String(ev.end || '');
     const last = end ? normalizeDate(end.slice(0,10)) : first;
     const exclusive = end && (end.length === 10 || /T00:00(?::00(?:\.000)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(end));
-    const dates = [];
+    if(last<first)throw new Error("Dates Dendreo inversees."); const dates = [],fullDates=[];
     for (let d = first, n=0; d <= last; d=nextDate(d)) {
       if (++n > 3700) throw new Error('Durée Dendreo incohérente.');
       if (exclusive && d === last) break;
-      if (d >= from && d <= to) dates.push(d);
+      fullDates.push(d); if (d >= from && d <= to) dates.push(d);
     }
     const text = String(ev.title || '');
     const indispo = (ev.extendedProps?.isIndispo ?? ev.isIndispo) === true;
     const startTime = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.test(start) ? start.match(/T(\d{2}:\d{2})/)[1] : '00:00';
     const endTime = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.test(end) ? end.match(/T(\d{2}:\d{2})/)[1] : '00:00';
-    const item = {id,eventIds:[id],dates,startTime,endTime,text,indispo,botOwned:text.includes(MARKER),
+    const item = {id,eventIds:[id],dates,fullDates,coverageComplete:dates.length===fullDates.length,startTime,endTime,text,indispo,botOwned:isBotTitle(text),
       singleDay:first === dates[0] && nextDate(first) === last && !!exclusive,
       indispoId:/^100000000\d+$/.test(id) ? id.slice(9) : ''};
     if (found.has(id) && JSON.stringify(found.get(id)) !== JSON.stringify(item)) throw new Error(`Identifiant Dendreo ambigu : ${id}`);
@@ -83,11 +85,11 @@ function normalizeEvents(rows, from, to) {
   return [...found.values()];
 }
 async function readEvents(page, from, to) {
-  normalizeDate(from); normalizeDate(to);
+  if(!deployment.matchesDendreoAgenda(page.url(),runtime.config().dendreoUrl))throw new Error("Agenda Dendreo non verifie."); normalizeDate(from); normalizeDate(to);
   await page.waitForFunction(()=>window.calendar&&window.config_agenda?.events_url || document.querySelector('.fc'), {timeout:20000});
   // Lire la même source que FullCalendar, sans cache DOM, navigateur ou snapshot.
   // Ancien extranet : window.config_agenda.events_url. Nouvel extranet : endpoint /events dérivé de l'URL de la page.
-  const rows = await page.evaluate(async ({from,end})=>{
+  const rows = await page.evaluate(async ({from,end,expectedPath})=>{if(location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Agenda change pendant la lecture.");
     let url;
     if (window.config_agenda && window.config_agenda.events_url) {
       url = new URL(window.config_agenda.events_url, location.href);
@@ -96,15 +98,15 @@ async function readEvents(page, from, to) {
       url=new URL(base);
       url.search=new URLSearchParams({mode:'filter_agenda',agendaType:'agenda_principal',agendaMode:'principal',showAgendaAdfs:'true',hideAgendaElearning:'false',showEntrepriseEvents:'false',showParticipantEvents:'false',showContactEvents:'false',typeAgendaEvents:'me_or_groups'});
     }
-    if (url.origin !== location.origin) throw new Error('Source Dendreo hors origine.');
+    if (url.origin !== location.origin||url.pathname.replace(/\/$/,'')!==expectedPath.replace(/\/agenda$/,'')+'/events') throw new Error('Source Dendreo hors agenda.');
     url.searchParams.set('start',from+'T00:00:00');
     url.searchParams.set('end',end+'T00:00:00');
-    const response = await fetch(url,{cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(25000)});
+    const response = await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',signal:AbortSignal.timeout(25000)});
     const text=await response.text();
     if (!response.ok) throw new Error(`Lecture Dendreo HTTP ${response.status}`);
     if (!/json/i.test(String(response.headers.get('content-type')||'')) || /^\s*</.test(text)) throw new Error('DENDREO_LOGIN_REQUIRED');
     try{return JSON.parse(text);}catch{throw new Error('DENDREO_LOGIN_REQUIRED');}
-  },{from,end:nextDate(to)});
+  },{from,end:nextDate(to),expectedPath:new URL(runtime.config().dendreoUrl).pathname.replace(/\/$/,"")});
   return normalizeEvents(rows,from,to);
 }
 function dayState(events,date) {
@@ -112,20 +114,20 @@ function dayState(events,date) {
   return {all,bots:all.filter(e=>e.botOwned && e.indispo),manual:all.filter(e=>!e.botOwned)};
 }
 function logDay(date,state,decision) {
-  console.log(`DENDREO date=${date} événements=${JSON.stringify(state.all.map(e=>({id:e.id,titre:e.text})))} bot=${state.bots.length} manuel=${state.manual.length} décision=${decision}`);
+  console.log(`DENDREO date=${date} événements=${JSON.stringify(state.all.map(e=>({id:e.id,bot:e.botOwned,indispo:e.indispo})))} bot=${state.bots.length} manuel=${state.manual.length} décision=${decision}`);
 }
 async function verifyBotDeletion(page,item,preserveOne=false) {
   if (!item.botOwned || !item.indispo || !/^\d+$/.test(item.indispoId)) throw new Error('Suppression sans appartenance/identifiant certain interdite.');
-  const dates=Array.isArray(item.dates)&&item.dates.length?item.dates:[];
+  if(item.coverageComplete!==true)throw new Error("Suppression bloquee : couverture Dendreo partielle."); const dates=Array.isArray(item.fullDates)&&item.fullDates.length?item.fullDates:[];
   if(!dates.length||dates.length>7)throw new Error('Suppression : plage Dendreo invalide.');
   const date=dates[0], endDate=dates[dates.length-1];
   const before=await readEvents(page,date,endDate);
   if(preserveOne && dayState(before,date).bots.length<2)throw new Error('Doublon disparu : conserver la dernière indisponibilité.');
-  if (!before.some(e=>e.id===item.id && e.botOwned && e.indispo)) throw new Error('Événement à supprimer modifié ou absent.');
-  const verification=await page.evaluate(async ({item,marker})=>{
+  if (!before.some(e=>e.id===item.id && e.botOwned && e.indispo && e.coverageComplete && sameSlot(e,{dates,startTime:item.startTime,endTime:item.endTime}))) throw new Error('Événement à supprimer modifié ou absent.');
+  const verification=await page.evaluate(async ({item,marker,expectedOrigin,expectedPath})=>{ if(location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Agenda change avant suppression.");
     const start=item.dates[0], end=item.dates[item.dates.length-1];
     const eventsBase=String(window.config_agenda?.events_url || location.origin+location.pathname.replace(/\/agenda\/?$/,'')+'/events').replace(/\/$/,'');
-    const r=await fetch(`${eventsBase}/${item.indispoId}/edit`,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+    const editUrl=new URL(eventsBase+"/"+item.indispoId+"/edit",location.href);if(location.origin!==expectedOrigin||editUrl.origin!==expectedOrigin||editUrl.pathname!==expectedPath.replace(/\/agenda$/,"")+"/events/"+item.indispoId+"/edit")throw new Error("Formulaire edit hors origine."); const r=await fetch(editUrl,{cache:"no-store",credentials:"same-origin",redirect:"error",signal:AbortSignal.timeout(20000)});
     if(!r.ok)throw new Error(`GET edit HTTP ${r.status}`);
     const doc=new DOMParser().parseFromString(await r.text(),'text/html');
     const val=name=>doc.querySelector(`[name="${name}"]`)?.value;
@@ -133,19 +135,19 @@ async function verifyBotDeletion(page,item,preserveOne=false) {
     const rec=String(val('recurrent')??'').trim();
     const formStart=val('date_debut')||val('date');
     const formEnd=val('date_fin');
-    const dateOk=formStart===fr(start) && (!formEnd || formEnd===fr(end));
-    const mismatch=val('id_event')!==item.indispoId || !String(val('titre')).includes(marker) || !dateOk || (rec!=='' && rec!=='0' && rec.toLowerCase()!=='false');
-    if(mismatch)throw new Error(`Suppression bloquée : formulaire id/marqueur/date/récurrence non confirmé (id=${val('id_event')} attendu=${item.indispoId} | titre="${String(val('titre')).slice(0,60)}" marker=${marker} | debut=${formStart}=${fr(start)} | fin=${formEnd||'(non fourni)'}=${fr(end)} | recurrent=${rec}).`);
+    const dateOk=formStart===fr(start) && (formEnd===fr(end)||(!formEnd&&start===end)); const startTime=String(val('heure_debut')||'').slice(0,5),endTime=String(val('heure_fin')||'').slice(0,5);const timesOk=startTime===item.startTime&&endTime===item.endTime;
+    const mismatch=val('id_event')!==item.indispoId || !String(val('titre')).trim().startsWith(marker) || !dateOk || !timesOk || (rec!=='' && rec!=='0' && rec.toLowerCase()!=='false');
+    if(mismatch)throw new Error("Suppression bloquee : formulaire id/marqueur/date/horaires/recurrence non confirme.");
     const url=new URL(`${eventsBase}/${item.indispoId}`,location.href);
     if(url.origin!==location.origin)throw new Error('Suppression hors origine interdite.');
     return url.href;
-  },{item,marker:MARKER});
+  },{item,marker:MARKER,expectedOrigin:new URL(deployment.DEFAULT_DENDREO).origin,expectedPath:new URL(runtime.config().dendreoUrl).pathname.replace(/\/$/,"")});
   return {before, dates, url:verification};
 }
 async function deleteBot(page,item,preserveOne=false) {
   const {before,dates,url}=await verifyBotDeletion(page,item,preserveOne);
   writeExecutionSnapshot({dendreoWrites:true,dendreo:null});
-  await page.evaluate(async url=>new Promise((resolve,reject)=>jQuery.ajax({url,type:'DELETE',timeout:20000,success:()=>resolve(true),error:x=>reject(new Error(`DELETE HTTP ${x.status}`))})),url);
+  await page.evaluate(async url=>{if(location.origin!==new URL(url).origin)throw new Error("Suppression hors origine."); return new Promise((resolve,reject)=>jQuery.ajax({url,type:'DELETE',timeout:20000,success:()=>resolve(true),error:x=>reject(new Error(`DELETE HTTP ${x.status}`))}));},url);
   const after=await readEvents(page,dates[0],dates[dates.length-1]);
   if(after.some(e=>e.id===item.id))throw new Error(`DELETE non confirmé : ${item.id}`);
   for(const e of before.filter(e=>e.id!==item.id))if(!after.some(a=>a.id===e.id && a.text===e.text))throw new Error('État voisin modifié pendant suppression.');
@@ -156,4 +158,4 @@ function acquireWriteLock() {
   const created=operationLock.create(file,'dendreo-write',{ownerNames:['node.exe'],phase:'dendreo'},{logFile:runtime.dataPath('assistant-planning.log')});
   return ()=>{try{fs.closeSync(created.fd);}catch{}operationLock.release(file);};
 }
-module.exports={MARKER,normalizeDate,nextDate,addDaysDate,dateRange,coverageStart,sameCoverage,sameSlot,normalizeGuards,normalizeEvents,readEvents,dayState,logDay,verifyBotDeletion,deleteBot,acquireWriteLock};
+module.exports={MARKER,isBotTitle,normalizeDate,nextDate,addDaysDate,dateRange,coverageStart,sameCoverage,sameSlot,normalizeGuards,normalizeEvents,readEvents,dayState,logDay,verifyBotDeletion,deleteBot,acquireWriteLock};

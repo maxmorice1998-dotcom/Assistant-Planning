@@ -1,5 +1,5 @@
-const runtime = require("./runtime-config");
-runtime.prepare();
+const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
+runtime.prepare(); if(!deployment.usesGoogle(deployment.assertReady(runtime.config())))throw new Error("Google desactive.");
 const { listAllEvents, readFreshSnapshot } = require("./sdis-utils");
 const fs = require("fs");
 const path = require("path");
@@ -348,7 +348,7 @@ async function currentAgattGoogleEvents() {
       code,
       date,
       summary:
-        ev.summary || "",
+        ev.summary || "", start:ev.start?.dateTime||ev.start?.date||"", end:ev.end?.dateTime||ev.end?.date||"",
     });
   }
 
@@ -366,7 +366,7 @@ function same(a, b) {
     a.agattId === b.agattId &&
     a.code === b.code &&
     a.date === b.date &&
-    a.summary === b.summary
+    a.summary === b.summary && (!a.start || a.start===b.start) && (!a.end || a.end===b.end)
   );
 }
 
