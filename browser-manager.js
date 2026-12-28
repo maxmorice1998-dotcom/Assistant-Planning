@@ -103,7 +103,7 @@ function focusDedicatedWindowSoon(kind,bounds){
  async function open(kind,options={}){
   const background=options&&options.background===true;
  if(!urls[kind])throw new Error("Connexion inconnue.");rt.initialize();
- if(!background){const locks=require('./operation-lock');for(const name of ['sync.lock','update.lock'])locks.ensureAvailable(rt.dataPath(name),name==='update.lock'?'update':'sync');}
+ if(!background){const locks=require("./operation-lock");locks.ensureAvailable(rt.dataPath("update.lock"),"update");if(options.settingsGuard)locks.assertOwned(rt.dataPath("sync.lock"),options.settingsGuard,"settings");else locks.ensureAvailable(rt.dataPath("sync.lock"),"sync");}
  let existingWindow=1;
  let reopening=false;
  if(await occupied(rt.ports[kind])){
@@ -252,7 +252,8 @@ async function reconnectAgatt(){
  catch{throw new Error("AGATT : reconnexion automatique impossible ou validation supplémentaire requise.");}
  finally{await browser.disconnect();}
 }
-async function captureManualAgatt(){
+async function captureManualAgatt(settingsGuard){
+ if(settingsGuard){const locks=require("./operation-lock");locks.ensureAvailable(rt.dataPath("update.lock"),"update");locks.assertOwned(rt.dataPath("sync.lock"),settingsGuard,"settings");}
  rt.verifyBrowser("agatt");
  const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt});
  try{

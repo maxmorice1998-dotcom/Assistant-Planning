@@ -3,26 +3,28 @@ const rt=require("./runtime-config");
 const diagnostic=require("./diagnostic-report"); const deployment=require("./deployment-profile");
 process.on("uncaughtException",error=>{try{diagnostic.reportError({module:"node",phase:"ui-backend",action:"backend",error,errorName:error&&error.name,type:error&&error.name});}catch{}process.exitCode=1;});
 process.on("unhandledRejection",error=>{try{diagnostic.reportError({module:"node",phase:"ui-backend",action:"backend",error,errorName:error&&error.name,type:error&&error.name});}catch{}process.exitCode=1;});
-async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null){
+async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null,settingsGuard=null){
  const manager=require("./browser-manager");
- const started=await manager.open(kind,{windowBounds});
- const finishCapture=kind==="agatt"?await manager.captureManualAgatt():null;
+ const checkOwner=()=>{if(settingsGuard){const lock=require("./operation-lock");lock.ensureAvailable(rt.dataPath("update.lock"),"update");lock.assertOwned(rt.dataPath("sync.lock"),settingsGuard,"settings");}};
+ checkOwner();await manager.open(kind,{windowBounds,settingsGuard});
+ const finishCapture=kind==="agatt"?await manager.captureManualAgatt(settingsGuard):null;
  let captureFinished=false;
  try{
  const deadline=Date.now()+timeoutMs;
  let last;
  while(Date.now()<deadline){
-  last=await manager.status(kind);
-  if(last.connected===true){ await manager.inspect(kind);
+  checkOwner();last=await manager.status(kind);
+  if(last.available===false)return {ok:false,message:"La fenêtre de connexion a été fermée ou ne répond plus. Cliquez de nouveau sur Connecter pour réessayer.",status:last};
+  if(last.connected===true){ checkOwner();await manager.inspect(kind);checkOwner();
    if(finishCapture){await finishCapture(true);captureFinished=true;}
    // La session est validée : fermeture immédiate de la fenêtre dédiée.
    await manager.closeDedicated(kind);
-   return {ok:true,message:kind==="agatt"?"AGATT connecte":"Dendreo connecte",status:last};
+   return {ok:true,message:kind==="agatt"?"AGATT connecté":"Dendreo connecté",status:last};
   }
   await new Promise(resolve=>setTimeout(resolve,250));
  }
  return {ok:false,message:kind.toUpperCase()+" : délai dépassé. Terminez la connexion dans le navigateur puis réessayez.",status:last||{connected:false,reconnect:true}};
- }finally{if(finishCapture&&!captureFinished)await finishCapture(false);}
+ }finally{if(finishCapture&&!captureFinished)try{await finishCapture(false);}catch{}}
 }
 function safeDiagnostic(value){return require("./diagnostic-report").safeMessage(value).slice(0,500);}
 function formatDiagnostic(results){
@@ -46,22 +48,22 @@ function localRead(name,fallback){try{return rt.readJson(name,fallback);}catch{r
 async function safeConnection(fn){try{return await fn();}catch(e){return {connected:false,temporary:true,reconnect:false,reason:"temporary_error",message:safeDiagnostic(e?.message)};}}
 async function withSettingsLock(req){
  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");
- let guard;try{guard=operation.create(lock,"settings");}catch{return {ok:false,message:"Synchronisation en cours. Reessayez apres sa fin."};}
- try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");return await dispatch(req);}
- finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock);}
+ let guard;try{guard=operation.create(lock,"settings");}catch(e){return {ok:false,message:e?.code==="LOCK_ACTIVE"?operation.busyMessage(lock,"sync"):"Impossible de préparer la connexion. Réessayez."};}
+ try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");return await dispatch(req,guard);}
+ finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
 }
 const exclusiveSettings=new Set(["save-mail","save-google-secret","set-repos","open-agatt","save-dendreo-login","open-dendreo","inspect","google"]);
 async function handle(req){
  if(req&&exclusiveSettings.has(req.action))return withSettingsLock(req);
  return dispatch(req);
 }
-async function dispatch(req){
+async function dispatch(req,guard=null){
  rt.initialize(); const stored=rt.config(),profile=deployment.profile(stored); const useGoogle=deployment.usesGoogle(profile),useDendreo=deployment.usesDendreo(profile);
  switch(req.action){
  case "get-profile":return {ok:true,profile,setupRequired:!stored.profileConfigured&&!stored.agentId&&!stored.googleEmail};
  case "save-profile":{
-  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");let fd;try{fd=operation.create(lock,"settings").fd;}catch{return {ok:false,message:"Synchronisation en cours. Modifiez les parametres apres sa fin."};} try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");
-  const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(fd);}catch{}operation.release(lock);}
+  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");let guard;try{guard=operation.create(lock,"settings");}catch(e){return {ok:false,message:e?.code==="LOCK_ACTIVE"?operation.busyMessage(lock,"sync"):"Impossible de préparer les paramètres."};} try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");
+  const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
  }
  case "status":{
  const cfg=stored,alerts=localRead("alert.json",{}); const setupRequired=!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail; if(setupRequired)return {ok:true,profile,setupRequired:true,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false},reposCompensatoire:false};
@@ -110,7 +112,7 @@ async function dispatch(req){
   rt.writeJson("colleague-config.json",cfg);
   return {ok:true,message:cfg.reposCompensatoire?"Repos compensatoire activé.":"Repos compensatoire désactivé.",reposCompensatoire:cfg.reposCompensatoire};
  }
- case "open-agatt":deployment.assertReady(stored);return await waitForBrowserConnection("agatt",240000,req.windowBounds);
+ case "open-agatt":deployment.assertReady(stored);return await waitForBrowserConnection("agatt",240000,req.windowBounds,guard);
  case "save-dendreo-login":{ deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};
   const username=typeof req.username==="string"?req.username.trim():"";
   const password=req.password;
@@ -122,7 +124,7 @@ async function dispatch(req){
   }catch{return {ok:false,message:"Protection Windows indisponible."};}
  }
 
- case "open-dendreo":deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};return await waitForBrowserConnection("dendreo",240000,req.windowBounds);
+ case "open-dendreo":deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};return await waitForBrowserConnection("dendreo",240000,req.windowBounds,guard);
  case "inspect":{
   const messages=[];let ok=true;
   deployment.assertReady(stored); for(const kind of (useDendreo?["agatt","dendreo"]:["agatt"])){try{await require("./browser-manager").inspect(kind);messages.push(kind.toUpperCase()+" : connecté.");}
@@ -183,7 +185,7 @@ async function dispatch(req){
  }
  case "update-install":{
   const result=await require("./update-client").install();
-  return {...result,ok:true,message:"Mise à jour téléchargée et vérifiée. Assistant Planning va redémarrer."};
+  return {...result,ok:true,message:"Mise à jour téléchargée et vérifiée. Rouvrez Assistant Planning lorsque la mise à jour sera terminée."};
  }
  default:throw new Error("Action inconnue.");
  }

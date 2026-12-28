@@ -1,4 +1,4 @@
-param(
+﻿param(
  [Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$InstallRoot,[Parameter(Mandatory=$true)][string]$Exe,
  [Parameter(Mandatory=$true)][string]$UpdateLock,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$TempRoot,
  [Parameter(Mandatory=$true)][string]$ExpectedSha256,[Parameter(Mandatory=$true)][long]$ExpectedSize
@@ -43,34 +43,35 @@ try{
  if(Test-Path -LiteralPath $journal){try{$prior=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json}catch{throw "RECOVERY_REQUIRED"};if($prior.stage -notin @('completed','recovered','failed-before-replace')){throw 'RECOVERY_REQUIRED'}}
  if($ExpectedVersion -notmatch '^\d+\.\d+\.\d+$' -or $ExpectedSha256 -notmatch '^[a-fA-F0-9]{64}$' -or $ExpectedSize -le 0 -or $ExpectedSize -gt 1GB){throw 'MANIFEST_INVALID'}
  if(!(Test-Path -LiteralPath $Package -PathType Leaf) -or (Get-Item -LiteralPath $Package).Length -ne $ExpectedSize -or (Get-UpdateFileHash $Package) -ne $ExpectedSha256){throw 'PACKAGE_INTEGRITY'}
- Progress 'Package verifie' 1;Expand-Verified $Package $stage
+ Progress 'Package vérifié' 1;Expand-Verified $Package $stage
  foreach($required in @('SDIS-Collegues.exe','app-version.json','configure-background-task.ps1','runtime\node\node.exe','ui-backend.js','update-helper.ps1','recover-update.ps1')){if(!(Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)){throw 'PACKAGE_INCOMPLETE'}}
  $candidate=Get-Content -LiteralPath (Join-Path $stage 'app-version.json') -Raw|ConvertFrom-Json;if([string]$candidate.version -ne $ExpectedVersion){throw 'VERSION_MISMATCH'}
  $versionInfo=(Get-Item -LiteralPath (Join-Path $stage 'SDIS-Collegues.exe')).VersionInfo.FileVersion;if($versionInfo -ne ($ExpectedVersion+'.0')){throw 'VERSION_MISMATCH'}
- Progress 'Controle de demarrage avant remplacement' 77;Start-Health (Join-Path $stage 'SDIS-Collegues.exe') $ExpectedVersion
+ Progress 'Contrôle du démarrage avant remplacement' 77;Start-Health (Join-Path $stage 'SDIS-Collegues.exe') $ExpectedVersion
  Wait-Closed;if(SyncActive -or !(OwnsLock)){throw 'SYNC_ACTIVE'}
  # Le dossier de donnees personnelles est externe. On ne deplace que le programme.
  $old=Get-Content -LiteralPath (Join-Path $install 'app-version.json') -Raw|ConvertFrom-Json;foreach($private in @("profiles","secrets","logs","google-token.json","google-calendar.json","colleague-config.json","dendreo-config.json","alert.json")){if(Test-Path -LiteralPath (Join-Path $install $private)){throw "LEGACY_LOCAL_DATA"}}
  if([version]$ExpectedVersion -le [version]$old.version){throw 'VERSION_NOT_NEWER'}
+ Progress 'Vérification des fichiers et préparation de la sauvegarde (plusieurs minutes possibles)' 80
  $oldManifest=@(Get-TreeManifest $install);$newManifest=@(Get-TreeManifest $stage)
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'recover-update.ps1') -Destination (Join-Path $dataRoot 'recover-update.ps1') -Force
  $state=[ordered]@{schema=2;install=$install;backup=$backup;staging=$stage;oldVersion=[string]$old.version;oldManifest=$oldManifest;newManifest=$newManifest;pid=$PID;pidStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString("o");stage='prepared';expectedVersion=$ExpectedVersion;restoreAttempted=$false;updatedAt=(Get-Date).ToUniversalTime().ToString('o')}
  Set-TransactionStage $state $journal 'prepared';Invoke-IsolatedCheckpoint $install $dataRoot 'prepared'
  [IO.Directory]::Move($install,$backup);Set-TransactionStage $state $journal 'old-moved';Invoke-IsolatedCheckpoint $install $dataRoot 'old-moved'
  if(!(Test-TreeManifest $backup $oldManifest)){throw 'BACKUP_INTEGRITY'}
- Progress 'Sauvegarde verifiee' 87
+ Progress 'Sauvegarde vérifiée' 87
  [IO.Directory]::Move($stage,$install);Set-TransactionStage $state $journal 'new-installed';Invoke-IsolatedCheckpoint $install $dataRoot 'new-installed'
  if(!(Test-TreeManifest $install $newManifest)){throw 'INSTALL_INTEGRITY'}
- Progress 'Controle du demarrage installe' 94;Start-Health (Join-Path $install 'SDIS-Collegues.exe') $ExpectedVersion
+ Progress 'Contrôle du démarrage installé' 94;Start-Health (Join-Path $install 'SDIS-Collegues.exe') $ExpectedVersion
  Set-TransactionStage $state $journal 'health-verified';Invoke-IsolatedCheckpoint $install $dataRoot 'health-verified'
- Set-TransactionStage $state $journal 'completed';Progress 'Mise a jour validee. Vous pouvez ouvrir Assistant Planning.' 100
+ Set-TransactionStage $state $journal 'completed';Progress 'Mise à jour validée. Vous pouvez ouvrir Assistant Planning.' 100
  Log 'OK' ('version '+$ExpectedVersion+' validee par sonde locale; sauvegarde precedente conservee');$ok=$true
 }catch{
  $known=@('UPDATE_CONCURRENT','UPDATE_LOCK','SYNC_ACTIVE','RECOVERY_REQUIRED','MANIFEST_INVALID','PACKAGE_INTEGRITY','PACKAGE_PATH','PACKAGE_PATH_TOO_LONG','PACKAGE_TOO_LARGE','DISK_SPACE','PACKAGE_INCOMPLETE','VERSION_MISMATCH','HEALTH_TIMEOUT','HEALTH_FAILED','FILES_BUSY','VERSION_NOT_NEWER','LEGACY_LOCAL_DATA','BACKUP_INTEGRITY','INSTALL_INTEGRITY')
  if($_.Exception.Message -in $known){$errorCode=$_.Exception.Message}
  Log 'ERREUR' $errorCode
- if($state){try{Invoke-VerifiedRestore $state $install $journal $dataRoot -Automatic;Log 'OK' 'ancienne version restauree et verifiee';Progress 'Mise a jour reportee. Ancienne version conservee.' 0 $errorCode}catch{try{Set-TransactionStage $state $journal 'manual-required'}catch{};Log 'ERREUR' 'RECUPERATION_MANUELLE_REQUISE';Progress 'Restauration manuelle requise. Ne supprimez aucun dossier de sauvegarde.' 0 'RECOVERY_REQUIRED'}}
- else{if($owned -and (OwnsLock) -and $errorCode -in @('PACKAGE_INTEGRITY','PACKAGE_PATH','PACKAGE_PATH_TOO_LONG','PACKAGE_TOO_LARGE','DISK_SPACE','PACKAGE_INCOMPLETE','VERSION_MISMATCH','HEALTH_TIMEOUT','HEALTH_FAILED','LEGACY_LOCAL_DATA')){try{Write-AtomicJson (Join-Path $dataRoot "update-failed.json") ([ordered]@{schema=2;install=$install;expectedVersion=$ExpectedVersion;pid=$PID;stage='failed-before-replace';errorCode=$errorCode;updatedAt=(Get-Date).ToUniversalTime().ToString('o')})}catch{}};Progress 'Mise a jour reportee avant remplacement. Version actuelle conservee.' 0 $errorCode}
+ if($state){try{Invoke-VerifiedRestore $state $install $journal $dataRoot -Automatic;Log 'OK' 'ancienne version restauree et verifiee';Progress 'Mise à jour reportée. Ancienne version conservée.' 0 $errorCode}catch{try{Set-TransactionStage $state $journal 'manual-required'}catch{};Log 'ERREUR' 'RECUPERATION_MANUELLE_REQUISE';Progress 'Restauration manuelle requise. Ne supprimez aucun dossier de sauvegarde.' 0 'RECOVERY_REQUIRED'}}
+ else{if($owned -and (OwnsLock) -and $errorCode -in @('PACKAGE_INTEGRITY','PACKAGE_PATH','PACKAGE_PATH_TOO_LONG','PACKAGE_TOO_LARGE','DISK_SPACE','PACKAGE_INCOMPLETE','VERSION_MISMATCH','HEALTH_TIMEOUT','HEALTH_FAILED','LEGACY_LOCAL_DATA')){try{Write-AtomicJson (Join-Path $dataRoot "update-failed.json") ([ordered]@{schema=2;install=$install;expectedVersion=$ExpectedVersion;pid=$PID;stage='failed-before-replace';errorCode=$errorCode;updatedAt=(Get-Date).ToUniversalTime().ToString('o')})}catch{}};Progress 'Mise à jour reportée avant remplacement. Version actuelle conservée.' 0 $errorCode}
 }finally{
  if($owned -and (OwnsLock)){Remove-Item -LiteralPath $UpdateLock -Force -ErrorAction SilentlyContinue}
  if($owned){$mutex.ReleaseMutex()};$mutex.Dispose()

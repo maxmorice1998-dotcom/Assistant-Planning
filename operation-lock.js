@@ -1,9 +1,11 @@
 "use strict";
-const fs=require("fs"),path=require("path");
+const fs=require("fs"),path=require("path"),crypto=require("crypto"); const issued=new WeakSet();
 function read(file){try{return JSON.parse(fs.readFileSync(file,"utf8"));}catch(e){return e.code==="ENOENT"?null:null;}}
 function alive(pid){const n=Number(pid);if(!Number.isInteger(n)||n<=0)return false;try{process.kill(n,0);return true;}catch(error){return error.code==="EPERM";}}
 function removeIfOrphaned(file){const meta=read(file);if(!meta)return false;if(Number.isInteger(meta.pid)&&meta.pid>0&&!alive(meta.pid)){try{fs.unlinkSync(file);return true;}catch(error){return error.code==="ENOENT";}}return false;}
-function create(file,type,options={}){fs.mkdirSync(path.dirname(file),{recursive:true});removeIfOrphaned(file);let fd;try{fd=fs.openSync(file,"wx");}catch(error){if(error.code==="EEXIST")error.code="LOCK_ACTIVE";throw error;}const meta={pid:process.pid,date:new Date().toISOString(),type};try{fs.writeFileSync(fd,JSON.stringify(meta),"utf8");return {fd,meta};}catch(error){try{fs.closeSync(fd);}catch{}try{fs.unlinkSync(file);}catch{}throw error;}}
-function ensureAvailable(file,type){if(!fs.existsSync(file))return true;if(removeIfOrphaned(file))return true;throw new Error(type==="update"?"Mise à jour déjà en cours.":"Une synchronisation est déjà en cours.");}
-function release(file){try{fs.unlinkSync(file);return true;}catch(e){return e.code==="ENOENT";}}
-module.exports={read,alive,removeIfOrphaned,create,ensureAvailable,release};
+function create(file,type,options={}){fs.mkdirSync(path.dirname(file),{recursive:true});removeIfOrphaned(file);let fd;try{fd=fs.openSync(file,"wx");}catch(error){if(error.code==="EEXIST")error.code="LOCK_ACTIVE";throw error;}const meta=Object.freeze({pid:process.pid,date:new Date().toISOString(),type,nonce:crypto.randomBytes(24).toString("hex")});try{fs.writeFileSync(fd,JSON.stringify(meta),"utf8");const guard=Object.freeze({fd,meta,file:path.resolve(file)});issued.add(guard);return guard;}catch(error){try{fs.closeSync(fd);}catch{}try{fs.unlinkSync(file);}catch{}throw error;}}
+function busyMessage(file,type){const meta=read(file);return type==="update"?"Une mise à jour est déjà en cours.":meta?.type==="settings"?"Une connexion ou une modification des paramètres est déjà en cours.":"Une synchronisation est déjà en cours.";}
+function ensureAvailable(file,type){if(!fs.existsSync(file))return true;if(removeIfOrphaned(file))return true;throw new Error(busyMessage(file,type));}
+function assertOwned(file,guard,type){const m=read(file);if(!guard||!issued.has(guard)||guard.file!==path.resolve(file)||guard.meta.pid!==process.pid||guard.meta.type!==type||!m||m.pid!==process.pid||m.type!==type||m.nonce!==guard.meta.nonce||m.date!==guard.meta.date)throw new Error(busyMessage(file,type));return true;}
+function release(file,guard){if(guard){try{assertOwned(file,guard,guard.meta.type);}catch{return false;}issued.delete(guard);}try{fs.unlinkSync(file);return true;}catch(e){return e.code==="ENOENT";}}
+module.exports={read,alive,removeIfOrphaned,create,ensureAvailable,assertOwned,busyMessage,release};

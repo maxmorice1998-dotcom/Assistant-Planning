@@ -115,16 +115,19 @@ try {
  $objects=Owned-Objects $app $exe $sid
  if($DeleteData -and $hadData){Verify-Data $data}
  if($DeleteBackup){$confirmedBackup=Verify-Backup $app $j;if(!(Equal $confirmedBackup $plan.backup)){throw 'BACKUP_UNVERIFIED'}}
- $phase='withdraw-program';$moved=$app+'.uninstall-'+$Nonce;Assert-Exact $moved ($app+'.uninstall-'+$Nonce);Assert-Parents $app;if(Test-Path -LiteralPath $moved){throw 'QUARANTINE_EXISTS'};[IO.Directory]::Move($app,$moved)
+  $quarantine=Join-Path (Split-Path $app -Parent) ('.apu-'+$Nonce)
+ if(@($plan.manifest|Where-Object {$quarantine.Length+1+([string]$_.path).Length -gt 250}).Count){throw 'QUARANTINE_PATH_TOO_LONG'}
+ $phase='withdraw-program';$moved=$quarantine;Assert-Exact $moved $quarantine;Assert-Parents $app;if(Test-Path -LiteralPath $moved){throw 'QUARANTINE_EXISTS'};[IO.Directory]::Move($app,$moved)
+ $phase='verify-quarantine';if(!(Test-TreeManifest $moved $plan.manifest)){throw 'PROGRAM_CHANGED'}
  $phase='windows-cleanup';Remove-WindowsObjects $objects
- $phase='remove-program';if(!(Test-TreeManifest $moved $plan.manifest)){throw 'PROGRAM_CHANGED'};Remove-Verified $moved ($app+'.uninstall-'+$Nonce);$moved=''
+ $phase='remove-program';Remove-Verified $moved $quarantine;$moved=''
  if($DeleteBackup){$phase='remove-backup';$backupMoved=$plan.backup;Assert-Exact $backupMoved $confirmedBackup;if(!(Test-TreeManifest $backupMoved $j.oldManifest)){throw 'BACKUP_UNVERIFIED'};Remove-Verified $backupMoved $confirmedBackup;$backupMoved=''}
  if($DeleteData){$phase='remove-data';if($hadData){Verify-Data $data};foreach($f in $locks){Unlock-Owned $f};$locks=@();$dataMoved=$data+'.uninstall-'+$Nonce;Assert-Exact $dataMoved ($data+'.uninstall-'+$Nonce);if(Test-Path -LiteralPath $dataMoved){throw 'QUARANTINE_EXISTS'};[IO.Directory]::Move($data,$dataMoved);Remove-Verified $dataMoved ($data+'.uninstall-'+$Nonce);$dataMoved=''}
  $ok=$true;Status 'done' '';[pscustomobject]@{ok=$true;programRemoved=$true;keptData=![bool]$DeleteData;keptBackup=![bool]$DeleteBackup}|ConvertTo-Json -Compress
 }catch{
  $code=[string]$_.Exception.Message
  if($code -notmatch '^[A-Z_]{3,48}$'){$code='UNINSTALL_FAILED'}
- if($moved -and $phase -in @('withdraw-program','windows-cleanup') -and (Test-Path -LiteralPath $moved) -and !(Test-Path -LiteralPath $app)){try{Assert-Exact $moved ($app+'.uninstall-'+$Nonce);Assert-Parents $moved;[IO.Directory]::Move($moved,$app);$moved='';Undo-WindowsObjects}catch{$code='RECOVERY_REQUIRED'}}
+ if($moved -and $phase -in @('withdraw-program','windows-cleanup','verify-quarantine') -and (Test-Path -LiteralPath $moved) -and !(Test-Path -LiteralPath $app)){try{Assert-Exact $moved $quarantine;Assert-Parents $moved;[IO.Directory]::Move($moved,$app);$moved='';Undo-WindowsObjects}catch{$code='RECOVERY_REQUIRED'}}
  Status 'failed' $code;[pscustomobject]@{ok=$false;code=$code;phase=$phase;programPresent=(Test-Path -LiteralPath $app);dataPresent=(Test-Path -LiteralPath $data)}|ConvertTo-Json -Compress
 }finally{foreach($f in $locks){Unlock-Owned $f}}
 if(!$fixture){Add-Type -AssemblyName System.Windows.Forms;if($ok){[Windows.Forms.MessageBox]::Show("Assistant Planning a été désinstallé. Aucune modification apportée aux agendas en ligne.","Assistant Planning",'OK','Information')|Out-Null}else{[Windows.Forms.MessageBox]::Show("Désinstallation non confirmée. Certains éléments peuvent être conservés. Ne supprimez pas manuellement les sauvegardes. Code : "+$code,"Assistant Planning",'OK','Warning')|Out-Null}}
