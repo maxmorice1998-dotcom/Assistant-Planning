@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -10,13 +10,15 @@ using System.Windows.Forms;
 using System.Collections.Generic;
 using System.Collections;
 using System.Web.Script.Serialization;
-using System.Threading.Tasks;
+using System.Threading.Tasks; using System.Runtime.InteropServices;
 
 internal static class Program {
- static System.Threading.Mutex singleInstance;
+  static System.Threading.Mutex singleInstance;
+ [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr context);
+ [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
  [STAThread] static int Main(string[] args) {
   try {
-   string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning");return 3;}
+   string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0&&Array.IndexOf(args,"--preview-ui")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning");return 3;}
    if(args.Length==1 && args[0]=="--background-sync"){
     var info=new ProcessStartInfo(Path.Combine(root,"runtime","node","node.exe"),"\""+Path.Combine(root,"background-sync.js")+"\""){
      WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden
@@ -24,7 +26,7 @@ internal static class Program {
     info.EnvironmentVariables["SDIS_ASSISTANT_EXE"]=Path.Combine(root,"SDIS-Collegues.exe");
     using(var process=Process.Start(info)){process.WaitForExit();return process.ExitCode;}
    }
-   bool preview=Array.IndexOf(args,"--preview")>=0||Array.IndexOf(args,"--preview-calendar")>=0||Array.IndexOf(args,"--preview-settings")>=0||Array.IndexOf(args,"--preview-google")>=0||Array.IndexOf(args,"--preview-dendreo")>=0; bool created;
+   bool preview=Array.IndexOf(args,"--preview")>=0||Array.IndexOf(args,"--preview-calendar")>=0||Array.IndexOf(args,"--preview-settings")>=0||Array.IndexOf(args,"--preview-google")>=0||Array.IndexOf(args,"--preview-dendreo")>=0||Array.IndexOf(args,"--preview-ui")>=0; bool created;
    singleInstance=new System.Threading.Mutex(true,preview?"Local\\AssistantPlanning.Preview":"Local\\AssistantPlanning.UI",out created);
    if(!created)return 0;
    if(args.Length==1 && (args[0]=="--protect" || args[0]=="--unprotect")){
@@ -40,9 +42,22 @@ internal static class Program {
     }
     return 0;
    }
+      try{SetProcessDpiAwarenessContext(new IntPtr(-4));}catch{try{SetProcessDPIAware();}catch{}}
    Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+   if(args.Length==6&&args[0]=="--preview-ui"){MainForm.SyntheticDpi=true;MainForm.PreviewScale=Math.Max(1f,Math.Min(2f,float.Parse(args[5],System.Globalization.CultureInfo.InvariantCulture)));}
    bool skipUpdate=Array.IndexOf(args,"--skip-update")>=0 || Array.IndexOf(args,"--preview")>=0 || Array.IndexOf(args,"--preview-calendar")>=0;
-   using(MainForm form=new MainForm(skipUpdate,preview)){
+      using(MainForm form=new MainForm(skipUpdate,preview)){
+    if(args.Length==6&&args[0]=="--preview-ui"){
+     form.ClientSize=new Size(Int32.Parse(args[3]),Int32.Parse(args[4]));if(args[2]=="settings"){form.PreviewSettings(args[1]);return 0;}if(args[2]=="history"||args[2]=="notice"||args[2]=="credentials"){form.PreviewSecondary(args[2],args[1]);return 0;}
+     form.PreviewDesign(args[2]);form.Show();form.PerformLayout();Application.DoEvents();
+     var sw=Stopwatch.StartNew();
+     using(Bitmap bitmap=new Bitmap(form.Width,form.Height)){
+      form.DrawToBitmap(bitmap,new Rectangle(0,0,form.Width,form.Height));
+      bitmap.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);
+     }
+     sw.Stop();File.WriteAllText(args[1]+".metrics.txt","capture_ms="+sw.ElapsedMilliseconds+";width="+form.ClientSize.Width+";height="+form.ClientSize.Height+";scale="+MainForm.PreviewScale.ToString(System.Globalization.CultureInfo.InvariantCulture));
+     form.Close();return 0;
+    }
     if(args.Length==2&&args[0]=="--calendar")form.PreviewCalendar(args[1]);
     if(args.Length==2&&args[0]=="--preview-settings"){form.PreviewSettings(args[1]);return 0;} if((args.Length==2 && (args[0]=="--preview"||args[0]=="--preview-google"||args[0]=="--preview-dendreo"))||(args.Length==3 && args[0]=="--preview-calendar")){
      form.ApplyDemo(args[0]=="--preview-google"?"google-only":args[0]=="--preview-dendreo"?"dendreo-only":"google-dendreo");if(args[0]=="--preview-calendar")form.PreviewCalendar(args[2]);
@@ -70,64 +85,185 @@ internal static class Program {
 internal static class VisualShape {
  public static GraphicsPath Round(RectangleF r,float radius){var p=new GraphicsPath();float d=Math.Min(Math.Min(r.Width,r.Height),radius*2);if(d<=0){p.AddRectangle(r);return p;}p.AddArc(r.X,r.Y,d,d,180,90);p.AddArc(r.Right-d,r.Y,d,d,270,90);p.AddArc(r.Right-d,r.Bottom-d,d,d,0,90);p.AddArc(r.X,r.Bottom-d,d,d,90,90);p.CloseFigure();return p;}
 }
-internal sealed class RoundedPanel:Panel {
- public RoundedPanel(){DoubleBuffered=true;ResizeRedraw=true;}
+internal static class PremiumTheme {
+ public static readonly Color Ink=Color.FromArgb(26,39,57),Muted=Color.FromArgb(83,98,118),Canvas=Color.FromArgb(245,247,250),Surface=Color.White,Line=Color.FromArgb(220,227,235),Accent=Color.FromArgb(25,84,189),AccentDeep=Color.FromArgb(18,65,151),Soft=Color.FromArgb(235,242,253),Success=Color.FromArgb(22,108,67),Warning=Color.FromArgb(149,85,0),Error=Color.FromArgb(163,43,43);
+ [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint action,uint param,out int result,uint flags);
+ public static bool AnimationsEnabled{get{if(SystemInformation.HighContrast)return false;try{int value;return !SystemParametersInfo(0x1042,0,out value,0)||value!=0;}catch{return true;}}}
+ public static Color Text(Color normal){return SystemInformation.HighContrast?SystemColors.WindowText:normal;}
+ public static Color Background(Color normal){return SystemInformation.HighContrast?SystemColors.Window:normal;}
+}
+internal class RoundedPanel:Panel {
+ public RoundedPanel(){DoubleBuffered=true;ResizeRedraw=true;Margin=Padding.Empty;}
  protected override void OnPaintBackground(PaintEventArgs e){
   if(SystemInformation.HighContrast){base.OnPaintBackground(e);return;}
-  e.Graphics.Clear(Parent==null?Color.FromArgb(242,243,247):Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
+  e.Graphics.Clear(Parent==null?PremiumTheme.Canvas:Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
   if(Width<3||Height<3)return;
-  using(var shadow=VisualShape.Round(new RectangleF(1,2,Width-2,Height-3),15))using(var b=new SolidBrush(Color.FromArgb(16,44,55,80)))e.Graphics.FillPath(b,shadow);
-  using(var card=VisualShape.Round(new RectangleF(0.5f,0.5f,Width-1.5f,Height-3.5f),15))using(var b=new SolidBrush(BackColor))using(var p=new Pen(Color.FromArgb(224,227,234))) {e.Graphics.FillPath(b,card);e.Graphics.DrawPath(p,card);}
+  float scale=e.Graphics.DpiX/96f;
+  using(var card=VisualShape.Round(new RectangleF(0.7f,0.7f,Width-2,Height-2),14*scale))
+  using(var b=new SolidBrush(BackColor))using(var p=new Pen(PremiumTheme.Line,Math.Max(1,scale))){e.Graphics.FillPath(b,card);e.Graphics.DrawPath(p,card);}
  }
 }
 internal sealed class PillButton:Button {
  public bool Primary;bool over,down;
- public PillButton(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);Cursor=Cursors.Hand;ResizeRedraw=true;}
+ public PillButton(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);Cursor=Cursors.Hand;ResizeRedraw=true;AccessibleRole=AccessibleRole.PushButton;}
  protected override void OnMouseEnter(EventArgs e){over=true;base.OnMouseEnter(e);Invalidate();}
  protected override void OnMouseLeave(EventArgs e){over=false;down=false;base.OnMouseLeave(e);Invalidate();}
- protected override void OnMouseDown(MouseEventArgs e){down=true;base.OnMouseDown(e);Invalidate();}
+ protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left)down=true;base.OnMouseDown(e);Invalidate();}
  protected override void OnMouseUp(MouseEventArgs e){down=false;base.OnMouseUp(e);Invalidate();}
+ protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Space){down=true;Invalidate();}base.OnKeyDown(e);}
+ protected override void OnKeyUp(KeyEventArgs e){down=false;Invalidate();base.OnKeyUp(e);}
  protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
- protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}
- protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Invalidate();}
+ protected override void OnLostFocus(EventArgs e){down=false;base.OnLostFocus(e);Invalidate();}
+ protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Cursor=Enabled?Cursors.Hand:Cursors.Default;Invalidate();}
  protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();}
  protected override void OnPaint(PaintEventArgs e){
   if(SystemInformation.HighContrast){base.OnPaint(e);return;}
-  var g=e.Graphics;g.Clear(Parent==null?Color.White:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+  var g=e.Graphics;g.Clear(Parent==null?PremiumTheme.Surface:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
   if(Width<6||Height<6)return;
-  Color fill=!Enabled?Color.FromArgb(231,233,238):Primary?(down?Color.FromArgb(0,81,184):over?Color.FromArgb(0,94,196):Color.FromArgb(0,100,216)):(down?Color.FromArgb(222,225,232):over?Color.FromArgb(231,235,242):Color.FromArgb(240,242,247));
-  Color fg=!Enabled?Color.FromArgb(119,123,131):Primary?Color.White:Color.FromArgb(0,82,177);
-  var r=new RectangleF(1,1,Width-3,Height-3);
-  using(var path=VisualShape.Round(r,Math.Min(13,Height/2f)))using(var b=new SolidBrush(fill)){g.FillPath(b,path);}
-  if(Focused&&ShowFocusCues)using(var path=VisualShape.Round(r,12))using(var p=new Pen(Color.FromArgb(0,91,210),2))g.DrawPath(p,path);
-  TextRenderer.DrawText(g,Text,Font,new Rectangle(4,2,Width-8,Height-4),fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+  float scale=g.DpiX/96f;
+  Color fill=!Enabled?Color.FromArgb(234,238,244):Primary?(down?PremiumTheme.AccentDeep:over?Color.FromArgb(20,73,170):PremiumTheme.Accent):(down?Color.FromArgb(220,231,247):over?PremiumTheme.Soft:Color.White);
+  Color fg=!Enabled?Color.FromArgb(106,119,135):Primary?Color.White:PremiumTheme.AccentDeep;
+  var r=new RectangleF(2,2,Width-5,Height-5);
+  using(var path=VisualShape.Round(r,Math.Min(10*scale,Height/2f)))using(var b=new SolidBrush(fill)){
+   g.FillPath(b,path);if(!Primary&&Enabled)using(var p=new Pen(PremiumTheme.Line,Math.Max(1,scale)))g.DrawPath(p,path);
+  }
+  if(Focused&&ShowFocusCues)using(var path=VisualShape.Round(new RectangleF(0.8f,0.8f,Width-2,Height-2),11*scale))using(var p=new Pen(PremiumTheme.Accent,Math.Max(2,2*scale)))g.DrawPath(p,path);
+  TextRenderer.DrawText(g,Text,Font,new Rectangle(7,2,Width-14,Height-4),fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
  }
+}
+internal static class ChoiceAppearance {
+ public static void Draw(ButtonBase control,PaintEventArgs e,bool isRadio,bool selected,bool hot,bool down,bool focus){
+  Graphics g=e.Graphics;g.Clear(control.Parent==null?PremiumTheme.Surface:control.Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
+  float k=control.Height/32f;float size=Math.Max(14,Math.Min(21*k,control.Height-8));float left=6*k,top=(control.Height-size)/2;
+  Color ink=PremiumTheme.Text(control.Enabled?PremiumTheme.Ink:Color.FromArgb(106,119,135));Color accent=PremiumTheme.Text(control.Enabled?PremiumTheme.Accent:Color.FromArgb(155,164,177));
+  if(control.Width>6&&control.Height>6&&(hot||down||focus)){using(var path=VisualShape.Round(new RectangleF(1,1,control.Width-3,control.Height-3),6*k))using(var b=new SolidBrush(down?Color.FromArgb(220,231,247):PremiumTheme.Soft)){g.FillPath(b,path);if(focus)using(var pen=new Pen(PremiumTheme.Accent,Math.Max(1,1.5f*k)))g.DrawPath(pen,path);}}
+  RectangleF glyph=new RectangleF(left,top,size,size);
+  using(var fill=new SolidBrush(selected?accent:PremiumTheme.Surface))using(var border=new Pen(selected?accent:Color.FromArgb(141,154,172),Math.Max(1,1.2f*k))){
+   if(isRadio){g.FillEllipse(fill,glyph);g.DrawEllipse(border,glyph);}else using(var path=VisualShape.Round(glyph,4*k)){g.FillPath(fill,path);g.DrawPath(border,path);}
+  }
+  if(selected){if(isRadio){using(var b=new SolidBrush(Color.White))g.FillEllipse(b,left+size*.33f,top+size*.33f,size*.34f,size*.34f);}
+   else using(var p=new Pen(Color.White,Math.Max(1.7f,2*k))){p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;g.DrawLines(p,new PointF[]{new PointF(left+size*.24f,top+size*.52f),new PointF(left+size*.43f,top+size*.7f),new PointF(left+size*.76f,top+size*.31f)});}
+  }
+  int x=(int)Math.Ceiling(left+size+11*k);TextRenderer.DrawText(g,control.Text,control.Font,new Rectangle(x,0,Math.Max(1,control.Width-x-5),control.Height),ink,TextFormatFlags.VerticalCenter|TextFormatFlags.Left|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+ }
+}
+internal sealed class PremiumRadioButton:RadioButton {
+ bool hot,down;public PremiumRadioButton(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);AccessibleRole=AccessibleRole.RadioButton;Cursor=Cursors.Hand;ResizeRedraw=true;}
+ protected override void OnPaint(PaintEventArgs e){if(SystemInformation.HighContrast)base.OnPaint(e);else ChoiceAppearance.Draw(this,e,true,Checked,hot,down,Focused&&ShowFocusCues);}
+ protected override void OnMouseEnter(EventArgs e){hot=true;base.OnMouseEnter(e);Invalidate();}protected override void OnMouseLeave(EventArgs e){hot=false;down=false;base.OnMouseLeave(e);Invalidate();}
+ protected override void OnMouseDown(MouseEventArgs e){down=e.Button==MouseButtons.Left;base.OnMouseDown(e);Invalidate();}protected override void OnMouseUp(MouseEventArgs e){down=false;base.OnMouseUp(e);Invalidate();}
+ protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Cursor=Enabled?Cursors.Hand:Cursors.Default;Invalidate();}
+}
+internal sealed class PremiumCheckBox:CheckBox {
+ bool hot,down;public PremiumCheckBox(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);AccessibleRole=AccessibleRole.CheckButton;Cursor=Cursors.Hand;ResizeRedraw=true;}
+ protected override void OnPaint(PaintEventArgs e){if(SystemInformation.HighContrast)base.OnPaint(e);else ChoiceAppearance.Draw(this,e,false,Checked,hot,down,Focused&&ShowFocusCues);}
+ protected override void OnMouseEnter(EventArgs e){hot=true;base.OnMouseEnter(e);Invalidate();}protected override void OnMouseLeave(EventArgs e){hot=false;down=false;base.OnMouseLeave(e);Invalidate();}
+ protected override void OnMouseDown(MouseEventArgs e){down=e.Button==MouseButtons.Left;base.OnMouseDown(e);Invalidate();}protected override void OnMouseUp(MouseEventArgs e){down=false;base.OnMouseUp(e);Invalidate();}
+ protected override void OnCheckedChanged(EventArgs e){base.OnCheckedChanged(e);Invalidate();}protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Cursor=Enabled?Cursors.Hand:Cursors.Default;Invalidate();}
+}
+internal sealed class PremiumField:RoundedPanel {
+ public PremiumField(){ControlAdded+=(a,b)=>{b.Control.Enter+=(s,e)=>Invalidate();b.Control.Leave+=(s,e)=>Invalidate();b.Control.EnabledChanged+=(s,e)=>{Invalidate();};};}
+ protected override void OnPaintBackground(PaintEventArgs e){base.OnPaintBackground(e);if(SystemInformation.HighContrast||!ContainsFocus||Width<5||Height<5)return;float scale=e.Graphics.DpiX/96f;using(var path=VisualShape.Round(new RectangleF(1,1,Width-3,Height-3),Math.Min(14*scale,Height/2f)))using(var pen=new Pen(PremiumTheme.Accent,Math.Max(1.5f,1.5f*scale)))e.Graphics.DrawPath(pen,path);}
+}
+internal sealed class PremiumToolTip:ToolTip {
+ readonly Font font=new Font("Segoe UI",10);
+ public PremiumToolTip(){InitialDelay=600;ReshowDelay=150;AutoPopDelay=7000;ShowAlways=false;OwnerDraw=!SystemInformation.HighContrast;Popup+=(s,e)=>{if(!OwnerDraw)return;Size size=TextRenderer.MeasureText(GetToolTip(e.AssociatedControl),font,new Size(340,0),TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);e.ToolTipSize=new Size(size.Width+20,size.Height+14);};Draw+=(s,e)=>{using(var brush=new SolidBrush(PremiumTheme.Surface))e.Graphics.FillRectangle(brush,e.Bounds);using(var p=new Pen(PremiumTheme.Line))e.Graphics.DrawRectangle(p,0,0,e.Bounds.Width-1,e.Bounds.Height-1);TextRenderer.DrawText(e.Graphics,e.ToolTipText,font,Rectangle.Inflate(e.Bounds,-10,-7),PremiumTheme.Ink,TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);};}
+ protected override void Dispose(bool disposing){if(disposing)font.Dispose();base.Dispose(disposing);}
+}
+internal sealed class PremiumTimePicker:Panel {
+ readonly RoundedPanel housing;readonly TextBox input;readonly PillButton arrow;readonly ToolTip help=new PremiumToolTip();
+ Form popup;ListBox options;DateTime committed=DateTime.Today.AddHours(7);bool updating;string lastAcceptedText="07:00";bool rejectedEdit;readonly Font menuFont;
+ public PremiumTimePicker(Font valueFont,Font captionFont){
+  BackColor=PremiumTheme.Background(PremiumTheme.Surface);AccessibleName="Heure locale de synchronisation automatique";AccessibleRole=AccessibleRole.Grouping;TabStop=false;
+  menuFont=captionFont;housing=new PremiumField{BackColor=PremiumTheme.Background(PremiumTheme.Canvas)};
+  input=new TextBox{BorderStyle=BorderStyle.None,Font=valueFont,TextAlign=HorizontalAlignment.Center,MaxLength=0,BackColor=PremiumTheme.Background(PremiumTheme.Canvas),ForeColor=PremiumTheme.Text(PremiumTheme.Ink),AccessibleName="Heure de synchronisation au format HH:mm",AccessibleDescription="Saisissez une heure complète, par exemple 07:30. Alt et flèche bas ouvre les horaires proposés."};
+  arrow=new PillButton{Text="⌄",Font=valueFont,AccessibleName="Afficher les horaires proposés"};arrow.AccessibleDescription="Liste des horaires par demi-heure ; vous pouvez saisir une heure précise.";
+  Controls.Add(housing);housing.Controls.AddRange(new Control[]{input,arrow});input.TabIndex=0;arrow.TabIndex=1;help.SetToolTip(arrow,arrow.AccessibleDescription);
+  arrow.Click+=(a,b)=>{if(popup!=null)ClosePopup();else OpenPopup();};
+  input.KeyPress+=(a,b)=>{if(!Char.IsControl(b.KeyChar)&&b.KeyChar!=':'&&(b.KeyChar<'0'||b.KeyChar>'9'))b.Handled=true;};
+  input.KeyDown+=(a,b)=>{if((b.Alt&&b.KeyCode==Keys.Down)||b.KeyCode==Keys.F4){OpenPopup();b.Handled=true;b.SuppressKeyPress=true;}else if(b.KeyCode==Keys.Up||b.KeyCode==Keys.Down){Commit();Value=committed.AddMinutes(b.KeyCode==Keys.Up?15:-15);input.SelectAll();b.Handled=true;b.SuppressKeyPress=true;}};
+  input.TextChanged+=(a,b)=>{if(updating)return;string text=input.Text;if(!Regex.IsMatch(text,@"^(?:[0-2]?|(?:[01][0-9]|2[0-3])(?::(?:[0-5](?:[0-9])?)?)?)$")){int caret=Math.Max(0,input.SelectionStart-1);updating=true;input.Text=lastAcceptedText;input.SelectionStart=Math.Min(caret,input.TextLength);input.SelectionLength=0;updating=false;rejectedEdit=true;}else{lastAcceptedText=text;rejectedEdit=false;}DateTime parsed;bool valid=TryTime(input.Text,out parsed);input.ForeColor=PremiumTheme.Text(valid?PremiumTheme.Ink:PremiumTheme.Error);input.AccessibleDescription=rejectedEdit?"Saisie refusée : seules les heures de 00:00 à 23:59 sont autorisées.":valid?"Heure valide.":"Saisissez une heure complète au format HH:mm.";if(ValidityChanged!=null)ValidityChanged(this,EventArgs.Empty);};
+  input.Leave+=(a,b)=>{if(IsValid)Commit();};input.Enter+=(a,b)=>input.SelectAll();
+  Resize+=(a,b)=>Arrange();EnabledChanged+=(a,b)=>{if(!Enabled){ClosePopup();Commit();}input.BackColor=PremiumTheme.Background(Enabled?PremiumTheme.Canvas:Color.FromArgb(234,238,244));};
+  Value=committed;
+ }
+ static bool TryTime(string text,out DateTime parsed){return DateTime.TryParseExact(text,"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out parsed);}
+ void Arrange(){housing.Bounds=ClientRectangle;int w=Math.Max(30,Math.Min(Width/3,Height));arrow.SetBounds(Width-w-2,2,w,Height-4);input.SetBounds(10,Math.Max(2,(Height-input.PreferredHeight)/2),Math.Max(25,Width-w-18),input.PreferredHeight);}
+ void Commit(){DateTime parsed;if(TryTime(input.Text,out parsed))committed=DateTime.Today.Add(parsed.TimeOfDay);SetValue(committed);}
+ void SetValue(DateTime value){committed=DateTime.Today.Add(value.TimeOfDay);updating=true;input.Text=committed.ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture);lastAcceptedText=input.Text;rejectedEdit=false;input.ForeColor=PremiumTheme.Text(PremiumTheme.Ink);updating=false;if(ValidityChanged!=null)ValidityChanged(this,EventArgs.Empty);}
+ public void SetPreviewText(string text){input.Text=text;} public bool RejectedEdit{get{return rejectedEdit;}} public bool IsValid{get{DateTime parsed;return TryTime(input.Text,out parsed);}} public event EventHandler ValidityChanged;public void FocusInput(){input.Focus();input.SelectAll();} public DateTime Value{get{Commit();return committed;}set{SetValue(value);}}
+ void ClosePopup(){if(popup==null)return;Form old=popup;popup=null;options=null;old.Close();old.Dispose();}
+ public Form OpenPopup(){
+  if(!Enabled)return null;if(popup!=null)return popup;Commit();
+  var values=new List<string>();for(int i=0;i<48;i++)values.Add(DateTime.Today.AddMinutes(i*30).ToString("HH:mm"));string current=committed.ToString("HH:mm");if(!values.Contains(current))values.Add(current);values.Sort(StringComparer.Ordinal);
+  int rowHeight=Math.Max(25,Height*3/4),width=Math.Max(Width,100),height=rowHeight*6+4;
+  popup=new Form{FormBorderStyle=FormBorderStyle.None,ControlBox=false,ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,BackColor=PremiumTheme.Background(PremiumTheme.Line),Padding=new Padding(1),AutoScaleMode=AutoScaleMode.None,ClientSize=new Size(width,height)};
+  options=new ListBox{Dock=DockStyle.Fill,Font=menuFont,DrawMode=DrawMode.OwnerDrawFixed,ItemHeight=rowHeight,BorderStyle=BorderStyle.None,IntegralHeight=false,BackColor=PremiumTheme.Background(PremiumTheme.Surface),ForeColor=PremiumTheme.Text(PremiumTheme.Ink),AccessibleName="Horaires proposés",AccessibleDescription="Utilisez les flèches et Entrée ou cliquez sur un horaire."};
+  options.Items.AddRange(values.ToArray());options.DrawItem+=(a,b)=>{if(b.Index<0)return;bool selected=(b.State&DrawItemState.Selected)!=0;Color bg=SystemInformation.HighContrast?(selected?SystemColors.Highlight:SystemColors.Window):(selected?PremiumTheme.Soft:PremiumTheme.Surface);Color fg=SystemInformation.HighContrast?(selected?SystemColors.HighlightText:SystemColors.WindowText):(selected?PremiumTheme.AccentDeep:PremiumTheme.Ink);using(var brush=new SolidBrush(bg))b.Graphics.FillRectangle(brush,b.Bounds);TextRenderer.DrawText(b.Graphics,Convert.ToString(options.Items[b.Index]),menuFont,b.Bounds,fg,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter);if((b.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(b.Graphics,Rectangle.Inflate(b.Bounds,-2,-2));};
+  Action select=()=>{if(options!=null&&options.SelectedItem!=null){DateTime parsed;if(TryTime(Convert.ToString(options.SelectedItem),out parsed))Value=parsed;ClosePopup();input.Focus();}};
+  options.MouseClick+=(a,b)=>{int i=options.IndexFromPoint(b.Location);if(i>=0){options.SelectedIndex=i;select();}};
+  options.KeyDown+=(a,b)=>{if(b.KeyCode==Keys.Enter){b.Handled=true;b.SuppressKeyPress=true;select();}else if(b.KeyCode==Keys.Escape){b.Handled=true;b.SuppressKeyPress=true;ClosePopup();input.Focus();}};
+  popup.Controls.Add(options);options.SelectedIndex=values.IndexOf(current);options.TopIndex=Math.Max(0,options.SelectedIndex-2);
+  Rectangle work=Screen.FromControl(this).WorkingArea;Point bottom=PointToScreen(new Point(0,Height)),top=PointToScreen(Point.Empty);Form parentForm=FindForm();Rectangle available=parentForm==null?work:Rectangle.Intersect(work,parentForm.RectangleToScreen(parentForm.ClientRectangle));if(parentForm!=null){int footer=Math.Max(64,(int)(Height*1.6));available.Height=Math.Max(1,available.Height-footer);}if(available.Height<popup.Height)available=work;int x=Math.Max(available.Left,Math.Min(bottom.X+Width-popup.Width,available.Right-popup.Width)),y=bottom.Y+3;if(y+popup.Height>available.Bottom&&top.Y-popup.Height-3>=available.Top)y=top.Y-popup.Height-3;y=Math.Max(available.Top,Math.Min(y,available.Bottom-popup.Height));popup.Location=new Point(x,y);
+  popup.Deactivate+=(a,b)=>ClosePopup();Form owner=FindForm();if(owner!=null)popup.Show(owner);else popup.Show();if(popup!=null){int actualX=Math.Max(available.Left,Math.Min(bottom.X+Width-popup.Width,available.Right-popup.Width));popup.Location=new Point(actualX,y);options.Focus();options.TopIndex=Math.Max(0,options.SelectedIndex-2);}return popup;
+ }
+ protected override void Dispose(bool disposing){if(disposing){ClosePopup();help.Dispose();}base.Dispose(disposing);}
 }
 internal sealed class ServiceTile:Control {
  readonly string mark;readonly Color accent;
- public ServiceTile(string value,Color color){mark=value;accent=color;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);TabStop=false;AccessibleRole=AccessibleRole.Graphic;}
+ public ServiceTile(string value,Color color){mark=value;accent=color;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);TabStop=false;AccessibleRole=AccessibleRole.Graphic;AccessibleName=value=="A"?"Planning AGATT":value=="G"?"Google Agenda":"Dendreo";}
  protected override void OnPaint(PaintEventArgs e){
-  var g=e.Graphics;g.Clear(Parent==null?Color.White:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
-  Color bg=SystemInformation.HighContrast?SystemColors.Highlight:Color.FromArgb(235+(accent.R/14),235+(accent.G/14),235+(accent.B/14));
-  using(var p=VisualShape.Round(new RectangleF(0,0,Width-1,Height-1),12))using(var b=new SolidBrush(bg))g.FillPath(b,p);
+  var g=e.Graphics;g.Clear(Parent==null?PremiumTheme.Surface:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;if(Width<4||Height<4)return;
+  Color bg=SystemInformation.HighContrast?SystemColors.Highlight:Color.FromArgb(238,243,250);
+  using(var p=VisualShape.Round(new RectangleF(0,0,Width-1,Height-1),Width*.24f))using(var b=new SolidBrush(bg))g.FillPath(b,p);
   Color fg=SystemInformation.HighContrast?SystemColors.HighlightText:accent;
-  if(mark=="G"||mark=="A"){
-   using(var pen=new Pen(fg,1.8f)){using(var path=VisualShape.Round(new RectangleF(12,13,Width-25,Height-24),4))g.DrawPath(pen,path);g.DrawLine(pen,12,22,Width-13,22);g.DrawLine(pen,18,10,18,18);g.DrawLine(pen,Width-19,10,Width-19,18);}
-   using(var font=new Font("Segoe UI",8,FontStyle.Bold))TextRenderer.DrawText(g,mark=="G"?"31":"A",font,new Rectangle(0,23,Width,Height-23),fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
-  }else using(var font=new Font("Segoe UI",21,FontStyle.Bold))TextRenderer.DrawText(g,"D",font,new Rectangle(0,0,Width,Height),fg,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
+  float k=Width/48f;var state=g.Save();g.ScaleTransform(k,k);
+  using(var p=new Pen(fg,1.9f)){p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;
+   if(mark=="A"){g.DrawEllipse(p,12,12,24,24);g.DrawLine(p,24,24,24,16);g.DrawLine(p,24,24,30,27);g.DrawLine(p,21,8,27,8);}
+   else if(mark=="G"){using(var path=VisualShape.Round(new RectangleF(12,13,24,24),4))g.DrawPath(p,path);g.DrawLine(p,12,21,36,21);g.DrawLine(p,18,10,18,17);g.DrawLine(p,30,10,30,17);g.DrawLine(p,19,28,21,28);g.DrawLine(p,27,28,29,28);g.DrawLine(p,19,32,21,32);}
+   else {using(var path=VisualShape.Round(new RectangleF(13,11,22,28),4))g.DrawPath(p,path);g.DrawLine(p,18,19,30,19);g.DrawLine(p,18,25,30,25);g.DrawLine(p,18,31,26,31);}
+  }g.Restore(state);
  }
+}
+internal sealed class PremiumProgressBar:Control {
+ int value,min,max=100,phase;ProgressBarStyle style=ProgressBarStyle.Continuous;readonly Timer animation=new Timer();
+ public PremiumProgressBar(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);TabStop=false;AccessibleRole=AccessibleRole.ProgressBar;animation.Interval=45;animation.Tick+=(s,e)=>{phase=(phase+3)%100;Invalidate();};}
+ public int Minimum{get{return min;}set{min=value;Invalidate();}}
+ public int Maximum{get{return max;}set{max=value;Invalidate();}}
+ public int Value{get{return value;}set{this.value=Math.Max(min,Math.Min(max,value));Invalidate();AccessibilityNotifyClients(AccessibleEvents.ValueChange,-1);}}
+ public ProgressBarStyle Style{get{return style;}set{style=value;RefreshMotion();Invalidate();}}
+ void RefreshMotion(){animation.Enabled=Visible&&style==ProgressBarStyle.Marquee&&PremiumTheme.AnimationsEnabled;}
+ protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);RefreshMotion();}
+ protected override AccessibleObject CreateAccessibilityInstance(){return new ProgressAccessibility(this);}
+ sealed class ProgressAccessibility:ControlAccessibleObject{
+  readonly PremiumProgressBar bar;public ProgressAccessibility(PremiumProgressBar bar):base(bar){this.bar=bar;}
+  public override AccessibleRole Role{get{return AccessibleRole.ProgressBar;}}
+  public override string Value{get{return bar.style==ProgressBarStyle.Marquee?"En cours":bar.Value+" %";}set{}}
+ }
+ protected override void OnPaint(PaintEventArgs e){
+  var g=e.Graphics;g.Clear(Parent==null?PremiumTheme.Surface:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;if(Width<3||Height<2)return;
+  var track=new RectangleF(0,0,Width,Height);
+  using(var path=VisualShape.Round(track,Height/2f))using(var b=new SolidBrush(PremiumTheme.Background(Color.FromArgb(209,222,244)))){
+   g.FillPath(b,path);var state=g.Save();g.SetClip(path);
+   float fraction=max==min?0:(float)(value-min)/(max-min);float x=0,w=Width*fraction;
+   if(style==ProgressBarStyle.Marquee){w=Width*.24f;x=(Width+w)*phase/100f-w;}
+   using(var fill=new SolidBrush(SystemInformation.HighContrast?SystemColors.Highlight:PremiumTheme.Accent))g.FillRectangle(fill,x,0,w,Height);
+   g.Restore(state);
+  }
+ }
+ protected override void Dispose(bool disposing){if(disposing)animation.Dispose();base.Dispose(disposing);}
 }
 internal sealed class MainForm:Form {
  readonly Label status=new Label(),summary=new Label(),lastCheck=new Label(),buildInfo=new Label(),lastRun=new Label(),upcoming=new Label(); readonly ListBox historyList=new ListBox();
  readonly Label googleBadge=new Label(),agattBadge=new Label(),dendreoBadge=new Label();
  readonly List<Button> buttons=new List<Button>();
- readonly CheckBox reposCheck=new CheckBox();
+ readonly CheckBox reposCheck=new PremiumCheckBox();
  readonly Panel reposCard=new RoundedPanel(); Panel googleCard,agattCard,dendreoCard; Button syncButton; string syncMode="google-dendreo",agattUrl="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",dendreoBaseUrl="https://formation.pompiers-14.org/"; bool profileCompatible=true,setupPrompted,setupPending; string autoSyncMode="daily",autoSyncTime="07:00";
  bool updatingRepos;
  readonly JavaScriptSerializer json=new JavaScriptSerializer();
- readonly Panel busyPanel=new Panel();
+ readonly Panel busyPanel=new RoundedPanel();
  readonly Label busySpinner=new Label(),busyText=new Label(),progressDetail=new Label(),progressCounters=new Label(),progressDuration=new Label();
- readonly ProgressBar syncProgress=new ProgressBar();
+ readonly PremiumProgressBar syncProgress=new PremiumProgressBar();
  readonly Panel calendarPreview=new RoundedPanel();
 
 
@@ -135,15 +271,21 @@ internal sealed class MainForm:Form {
  readonly Timer busyTimer=new Timer();
  readonly Timer progressTimer=new Timer();
  DateTime syncStartedAt;
- bool busy;
+ bool busy; int actionEpoch;
  Process activeRequest;
  bool syncProgressMode;
  bool updateProgressMode;
  int displayedSyncProgress;
  int targetSyncProgress;
- static readonly Color Ink=Color.FromArgb(29,29,31),Muted=Color.FromArgb(82,82,89),Canvas=Color.FromArgb(242,243,247),SurfaceColor=Color.White,Line=Color.FromArgb(218,218,222),Accent=Color.FromArgb(0,94,196);
- Panel header,reportCard; Button settingsButton,historyButton; Label modeCaption,sectionTitle,reportTitle,reportSubtitle; readonly ToolTip help=new ToolTip();
- static Font Ui(float size,FontStyle style=FontStyle.Regular){return new Font("Segoe UI",size,style);}
+ static readonly Color Ink=PremiumTheme.Ink,Muted=PremiumTheme.Muted,Canvas=PremiumTheme.Canvas,SurfaceColor=PremiumTheme.Surface,Line=PremiumTheme.Line,Accent=PremiumTheme.Accent;
+  Panel header,reportCard,heroCard; Button settingsButton,historyButton; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
+ readonly ToolTip help=new PremiumToolTip(); bool layoutInProgress; float layoutScale=1f; public static float PreviewScale=1f; public static bool SyntheticDpi=false;static float fontFactor=1f;
+ int D(float n){return Math.Max(0,(int)Math.Round(n*layoutScale));}
+ int L(int pixels){return (int)Math.Round(pixels/layoutScale);}
+ void B(Control c,int x,int y,int w,int h){c.SetBounds(D(x),D(y),Math.Max(1,D(w)),Math.Max(1,D(h)));}
+ int TextHeight(Label c,int width,int minimum){var size=TextRenderer.MeasureText(c.Text.Length==0?" ":c.Text,c.Font,new Size(Math.Max(10,D(width)),10000),TextFormatFlags.WordBreak|TextFormatFlags.NoPadding);return Math.Max(minimum,L(size.Height)+4);}
+ void FlowText(Label c){c.AutoEllipsis=false;c.TextAlign=ContentAlignment.TopLeft;}
+ static Font Ui(float size,FontStyle style=FontStyle.Regular){return new Font("Segoe UI",size*fontFactor,style);}
  static Color UiInk{get{return SystemInformation.HighContrast?SystemColors.WindowText:Ink;}}
  static Color UiMuted{get{return SystemInformation.HighContrast?SystemColors.WindowText:Muted;}}
  static Color UiCanvas{get{return SystemInformation.HighContrast?SystemColors.Window:Canvas;}}
@@ -161,69 +303,93 @@ internal sealed class MainForm:Form {
   return new Label{Text=text,Font=Ui(size,style),ForeColor=secondary?UiMuted:UiInk,AutoSize=false,AutoEllipsis=true,TextAlign=ContentAlignment.MiddleLeft};
  }
  public MainForm(bool skipUpdate=false,bool previewOnly=false){
-  int availableHeight=Math.Max(540,Screen.PrimaryScreen.WorkingArea.Height-45),targetHeight=Math.Min(700,availableHeight);
-  Text="Assistant Planning";ClientSize=new Size(840,targetHeight);MinimumSize=new Size(650,625);AutoScaleMode=AutoScaleMode.Dpi;AutoScroll=false;
+  using(var g=Graphics.FromHwnd(IntPtr.Zero)){float physical=g.DpiX/96f;layoutScale=SyntheticDpi?PreviewScale:physical;fontFactor=SyntheticDpi?PreviewScale/physical:1f;}int availableHeight=Math.Max(D(520),Screen.PrimaryScreen.WorkingArea.Height-45),targetHeight=Math.Min(D(730),availableHeight);
+  Text="Assistant Planning";AutoScaleMode=AutoScaleMode.None;ClientSize=new Size(Math.Min(D(1040),Screen.PrimaryScreen.WorkingArea.Width-36),targetHeight);MinimumSize=new Size(D(580),D(470));AutoScroll=false;DoubleBuffered=true;
   try{string iconPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","assistant-planning.ico");if(File.Exists(iconPath))Icon=new Icon(iconPath);}catch{}
   StartPosition=FormStartPosition.CenterScreen;Font=Ui(11);BackColor=UiCanvas;ForeColor=UiInk;
   header=new Panel{Bounds=new Rectangle(0,0,840,91),Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right,BackColor=UiSurface};Controls.Add(header);
-  PictureBox logo=new PictureBox{Bounds=new Rectangle(24,22,51,49),SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Transparent,AccessibleName="Flamme UDSP 14 Formation"};
-  try{logo.Image=Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","assistant-planning-flame.png"));}catch{}header.Controls.Add(logo);
-  var title=TextLabel("Assistant Planning",23,FontStyle.Bold);title.SetBounds(93,12,370,42);header.Controls.Add(title);
+  brandLogo=new PictureBox{Bounds=new Rectangle(24,22,51,49),SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Transparent,AccessibleName="Flamme UDSP 14 Formation"};
+  try{brandLogo.Image=Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","assistant-planning-flame.png"));}catch{}header.Controls.Add(brandLogo);
+  headerTitle=TextLabel("Assistant Planning",16,FontStyle.Bold);headerTitle.SetBounds(76,12,370,30);header.Controls.Add(headerTitle);
   modeCaption=TextLabel("UDSP 14 · Service formation",10,FontStyle.Regular,true);modeCaption.SetBounds(95,54,390,23);header.Controls.Add(modeCaption);
   settingsButton=new PillButton{Text="Paramètres",Bounds=new Rectangle(684,28,132,36),Anchor=AnchorStyles.Top|AnchorStyles.Right};StyleButton(settingsButton);settingsButton.Click+=(o,e)=>ShowSettings(false);settingsButton.AccessibleDescription="Modifier les services et adresses enregistrés";help.SetToolTip(settingsButton,"Paramètres (Ctrl+,)");buttons.Add(settingsButton);header.Controls.Add(settingsButton);
     sectionTitle=TextLabel("Connexions",19,FontStyle.Bold);Controls.Add(sectionTitle);
-  summary.Text="Vérification des services";summary.Font=Ui(10);summary.ForeColor=UiMuted;summary.AutoEllipsis=true;Controls.Add(summary);
+    heroCard=new RoundedPanel{BackColor=PremiumTheme.Background(PremiumTheme.Soft),AccessibleName="Votre planning"};Controls.Add(heroCard);
+  heroEyebrow=TextLabel("VOTRE ESPACE PLANNING",9,FontStyle.Bold,true);heroCard.Controls.Add(heroEyebrow);
+  heroTitle=TextLabel("Votre planning",26,FontStyle.Bold);heroCard.Controls.Add(heroTitle);
+  heroCaption=TextLabel("AGATT vers Google Agenda et Dendreo",11,FontStyle.Regular,true);heroCard.Controls.Add(heroCaption);FlowText(heroCaption);
+  summary.Text="Connexions en attente de vérification";summary.Font=Ui(10,FontStyle.Bold);summary.ForeColor=UiMuted;FlowText(summary);heroCard.Controls.Add(summary);
   AddService("AGATT",agattBadge,"Connecter","open-agatt","A",Color.FromArgb(55,64,78),0);
   AddService("Google Agenda",googleBadge,"Connecter","google","G",Color.FromArgb(0,94,196),0);
   AddService("Dendreo",dendreoBadge,"Connecter","open-dendreo","D",Color.FromArgb(171,81,0),0);
   reposCard.BackColor=UiSurface;Controls.Add(reposCard);
   reposCheck.Text="Bloquer le repos après une garde dans Dendreo";reposCheck.Font=Ui(10);reposCheck.AutoEllipsis=true;reposCheck.ForeColor=UiInk;reposCheck.AccessibleName=reposCheck.Text;reposCheck.CheckedChanged+=(s,e)=>{if(!updatingRepos)SaveRepos(reposCheck.Checked);};reposCard.Controls.Add(reposCheck);
-  syncButton=new PillButton{Text="Synchroniser maintenant"};StyleButton(syncButton,true);syncButton.Click+=(s,e)=>Call("synchronize");syncButton.AccessibleDescription="Synchronise les services sélectionnés";buttons.Add(syncButton);Controls.Add(syncButton);
+  syncButton=new PillButton{Text="Synchroniser maintenant"};StyleButton(syncButton,true);syncButton.Click+=(s,e)=>Call("synchronize");syncButton.AccessibleDescription="Synchronise les services sélectionnés";buttons.Add(syncButton);heroCard.Controls.Add(syncButton);syncButton.TabIndex=0;
   historyButton=new PillButton{Text="Historique"};StyleButton(historyButton);historyButton.Click+=(o,e)=>ShowHistory();buttons.Add(historyButton);Controls.Add(historyButton);
   reportCard=new RoundedPanel{BackColor=UiSurface};Controls.Add(reportCard);  reportTitle=TextLabel("Activité récente",16,FontStyle.Bold);reportCard.Controls.Add(reportTitle);
-  reportSubtitle=TextLabel("SYNCHRONISATION",9,FontStyle.Bold,true);reportCard.Controls.Add(reportSubtitle);
-  lastRun.Text="Dernière synchronisation : non vérifiée";lastRun.Font=Ui(12,FontStyle.Bold);lastRun.ForeColor=UiInk;lastRun.AutoEllipsis=true;reportCard.Controls.Add(lastRun);
-  upcoming.Text="Prochaines gardes : en attente du premier rapport.";upcoming.Font=Ui(10);upcoming.ForeColor=UiMuted;upcoming.AutoEllipsis=true;reportCard.Controls.Add(upcoming);
-  lastCheck.Text="Dernière vérification : pas encore effectuée";lastCheck.Font=Ui(9);lastCheck.ForeColor=UiMuted;lastCheck.AutoEllipsis=true;reportCard.Controls.Add(lastCheck);
-  status.Font=Ui(10);status.AutoSize=false;status.ForeColor=UiInk;status.AutoEllipsis=false;status.Text="";reportCard.Controls.Add(status);status.AccessibleName="Résultat de la dernière opération";
+  reportSubtitle=TextLabel("DERNIÈRE SYNCHRONISATION",9,FontStyle.Bold,true);reportCard.Controls.Add(reportSubtitle); upcomingHeading=TextLabel("PROCHAINES OCCUPATIONS",9,FontStyle.Bold,true);reportCard.Controls.Add(upcomingHeading);scheduleHeading=TextLabel("PLANIFICATION AUTOMATIQUE",9,FontStyle.Bold,true);reportCard.Controls.Add(scheduleHeading);detailHeading=TextLabel("DÉTAIL DU RÉSULTAT",9,FontStyle.Bold,true);reportCard.Controls.Add(detailHeading);
+  lastRun.Text="Pas encore de synchronisation";lastRun.Font=Ui(12,FontStyle.Bold);lastRun.ForeColor=UiInk;FlowText(lastRun);reportCard.Controls.Add(lastRun);
+  upcoming.Text="En attente du premier planning.";upcoming.Font=Ui(10);upcoming.ForeColor=UiMuted;FlowText(upcoming);reportCard.Controls.Add(upcoming);
+  lastCheck.Text="07:00 chaque jour\nConnexion à vérifier.";lastCheck.Font=Ui(9);lastCheck.ForeColor=UiMuted;FlowText(lastCheck);reportCard.Controls.Add(lastCheck);
+  status.Font=Ui(10);status.AutoSize=false;status.ForeColor=UiInk;status.AutoEllipsis=false;status.Text="Connectez les services nécessaires pour commencer.";reportCard.Controls.Add(status);status.AccessibleName="Résultat de la dernière opération";FlowText(status);status.TextChanged+=(a,b)=>{if(IsHandleCreated)LayoutDashboard();};
   buildInfo.Text=BuildLabel();buildInfo.ForeColor=UiMuted;buildInfo.Font=Ui(9);buildInfo.AutoEllipsis=true;Controls.Add(buildInfo);
   calendarPreview.BackColor=UiSurface;calendarPreview.Visible=false;Controls.Add(calendarPreview);
-  busyPanel.BackColor=UiSurface;busyPanel.Visible=false;busyPanel.AccessibleName="Progression";
+  busyPanel.BackColor=PremiumTheme.Background(PremiumTheme.Soft);busyPanel.Visible=false;busyPanel.AccessibleName="Progression";
   busySpinner.Font=Ui(24);busySpinner.ForeColor=Accent;busySpinner.TextAlign=ContentAlignment.MiddleCenter;
-  busyText.Font=Ui(15,FontStyle.Bold);busyText.ForeColor=UiInk;busyText.TextAlign=ContentAlignment.MiddleCenter;
+  busyText.Font=Ui(15,FontStyle.Bold);busyText.ForeColor=UiInk;busyText.TextAlign=ContentAlignment.MiddleLeft;
   syncProgress.Minimum=0;syncProgress.Maximum=100;syncProgress.Style=ProgressBarStyle.Continuous;syncProgress.AccessibleName="Progression de la synchronisation";
-  progressDetail.Font=Ui(11);progressDetail.ForeColor=UiInk;progressDetail.TextAlign=ContentAlignment.MiddleCenter;
-  progressCounters.Font=Ui(10);progressCounters.ForeColor=UiMuted;progressCounters.TextAlign=ContentAlignment.MiddleCenter;
-  progressDuration.Font=Ui(10);progressDuration.ForeColor=UiMuted;progressDuration.TextAlign=ContentAlignment.MiddleCenter;
+  progressDetail.Font=Ui(11);progressDetail.ForeColor=UiInk;progressDetail.TextAlign=ContentAlignment.MiddleLeft;
+  progressCounters.Font=Ui(10);progressCounters.ForeColor=UiMuted;progressCounters.TextAlign=ContentAlignment.MiddleLeft;
+  progressDuration.Font=Ui(10);progressDuration.ForeColor=UiMuted;progressDuration.TextAlign=ContentAlignment.MiddleLeft;
   busyPanel.Controls.AddRange(new Control[]{busySpinner,busyText,syncProgress,progressDetail,progressCounters,progressDuration});Controls.Add(busyPanel);busyPanel.BringToFront();
-  Resize+=(s,e)=>LayoutDashboard();
-  KeyPreview=true;KeyDown+=(s,e)=>{if(e.Control&&e.KeyCode==Keys.Oemcomma&&!busy){e.SuppressKeyPress=true;ShowSettings(false);}};
-  LayoutDashboard();  busyTimer.Interval=120;busyTimer.Tick+=(s,e)=>{string[] frames={"|","/","-","\\"};int n=busyTimer.Tag==null?0:(int)busyTimer.Tag;n=(n+1)%frames.Length;busyTimer.Tag=n;busySpinner.Text="";};
-   progressTimer.Interval=150;progressTimer.Tick+=(s,e)=>PollProgress();
+  Resize+=(s,e)=>LayoutDashboard();DpiChanged+=(a,b)=>{if(!SyntheticDpi){layoutScale=b.DeviceDpiNew/96f;LayoutDashboard();}};
+    KeyPreview=true;KeyDown+=(s,e)=>{if(e.Control&&e.KeyCode==Keys.Oemcomma&&!busy){e.SuppressKeyPress=true;ShowSettings(false);}else if(e.Control&&e.KeyCode==Keys.S&&!busy&&syncButton.Enabled){e.SuppressKeyPress=true;Call("synchronize");}else if(e.Control&&e.KeyCode==Keys.H&&!busy){e.SuppressKeyPress=true;ShowHistory();}else if(e.Control&&e.KeyCode==Keys.R&&!busy){e.SuppressKeyPress=true;Call("status");}else if(e.KeyCode==Keys.Escape&&calendarPreview.Visible){e.SuppressKeyPress=true;BackToDashboard();}};
+  header.TabIndex=0;settingsButton.TabIndex=0;heroCard.TabIndex=1;syncButton.TabIndex=0;agattCard.TabIndex=2;googleCard.TabIndex=3;dendreoCard.TabIndex=4;reposCard.TabIndex=5;reposCheck.TabIndex=0;reportCard.TabIndex=6;historyButton.TabIndex=0;help.SetToolTip(syncButton,"Synchroniser (Ctrl+S)");help.SetToolTip(historyButton,"Historique (Ctrl+H)");
+  LayoutDashboard();busyTimer.Interval=160;busyTimer.Tick+=(s,e)=>{if(!syncProgressMode&&busy)progressDuration.Text="Temps écoulé : "+(DateTime.Now-syncStartedAt).TotalSeconds.ToString("0")+" s";};
+   progressTimer.Interval=100;progressTimer.Tick+=(s,e)=>PollProgress();
   // Vérification native au démarrage (aucune action en aperçu).
   Shown+=(s,e)=>{WindowState=FormWindowState.Normal;Show();Activate();BringToFront();if(!previewOnly){if(skipUpdate)RefreshStatusInBackground();else Call("startup");}};
   FormClosing+=(s,e)=>{busy=false;busyTimer.Stop();progressTimer.Stop();try{if(activeRequest!=null&&!activeRequest.HasExited)activeRequest.Kill();}catch{}};
  }
+ [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd,int attr,ref int value,int size);
+ static int ColorRef(Color c){return c.R|(c.G<<8)|(c.B<<16);}
+ protected override void OnHandleCreated(EventArgs e){base.OnHandleCreated(e);if(SystemInformation.HighContrast)return;try{int color=ColorRef(PremiumTheme.Surface),text=ColorRef(PremiumTheme.Ink),border=ColorRef(PremiumTheme.Line);DwmSetWindowAttribute(Handle,35,ref color,4);DwmSetWindowAttribute(Handle,36,ref text,4);DwmSetWindowAttribute(Handle,34,ref border,4);}catch{}}
  void UpdateConnectionAction(Label badge,bool connected){
   foreach(Button b in buttons)if(Object.ReferenceEquals(b.Tag,badge)){
-   b.Text=connected?"Reconnecter":"Connecter";b.AccessibleName=b.Text+" "+(badge==agattBadge?"AGATT":badge==googleBadge?"Google Agenda":"Dendreo");break;
+   b.Text=connected?"Renouveler":badge.Text.IndexOf("expirée",StringComparison.OrdinalIgnoreCase)>=0?"Reconnecter":"Connecter";b.AccessibleDescription=connected?"Renouveler la connexion existante":"Ouvrir la connexion au service";b.AccessibleName=b.Text+" "+(badge==agattBadge?"AGATT":badge==googleBadge?"Google Agenda":"Dendreo");break;
   }
  }
  public void ApplyDemo(string mode){
   ApplyDeployment(new Dictionary<string,object>{{"syncMode",mode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",true}});
   modeCaption.Text="Aperçu · données fictives";
   summary.Text="Une connexion reste à vérifier";
-  googleBadge.Text="Connecté";googleBadge.ForeColor=Color.ForestGreen;
-  agattBadge.Text="Connecté";agattBadge.ForeColor=Color.ForestGreen;
+  googleBadge.Text="Connecté";googleBadge.ForeColor=PremiumTheme.Success;
+  agattBadge.Text="Connecté";agattBadge.ForeColor=PremiumTheme.Success;
   dendreoBadge.Text="Connexion à vérifier";dendreoBadge.ForeColor=UiMuted;
   if(mode=="google-only")summary.Text="Toutes les connexions sont vérifiées";UpdateConnectionAction(googleBadge,true);UpdateConnectionAction(agattBadge,true);UpdateConnectionAction(dendreoBadge,false);
-  lastRun.Text="Dernière synchronisation : réussie · 07:00";lastRun.ForeColor=Color.ForestGreen;
+  lastRun.Text="Dernière synchronisation : réussie · 07:00";lastRun.ForeColor=PremiumTheme.Success;
   upcoming.Text="Prochaines gardes : 12/01 à 08:00 · 16/01 à 08:00";
   lastCheck.Text="Prochaine ex\u00e9cution : "+ScheduleSummary();
   status.Text="18 gardes analysées · 1 ajout · 1 retrait";
   LayoutDashboard();
  }
- string BuildLabel(){
+ public void PreviewDesign(string scenario){
+  ApplyDemo(scenario=="google-only"?"google-only":scenario=="dendreo-only"?"dendreo-only":"google-dendreo");
+  var ok=new Dictionary<string,object>{{"connected",true},{"configured",true}};
+  var expired=new Dictionary<string,object>{{"connected",false},{"reconnect",true}};
+  var off=new Dictionary<string,object>{{"connected",false}};
+  var history=new ArrayList();
+  var data=new Dictionary<string,object>{{"ok",true},{"googleStatus",ok},{"agattStatus",ok},{"dendreoStatus",ok},{"history",history},{"dashboard",new Dictionary<string,object>{{"upcoming",new ArrayList()}}}};
+  var last=new Dictionary<string,object>{{"time",DateTime.Now.AddHours(-2).ToString("o")},{"ok",true},{"status","success"},{"message","18 gardes analysées · 1 ajout · 1 retrait."}};
+  if(scenario=="partial"){data["dendreoStatus"]=expired;last["ok"]=false;last["status"]="partial";last["message"]="Google Agenda : synchronisé (1 ajout, 1 retrait).\nDendreo : session expirée. Reconnectez Dendreo puis relancez. Les événements existants sont conservés.";}
+  else if(scenario=="error"){data["agattStatus"]=expired;last["ok"]=false;last["status"]="error";last["message"]="AGATT : connexion expirée.\nAucun agenda n’a été modifié. Reconnectez AGATT puis relancez.";}
+  else if(scenario=="empty"){data["agattStatus"]=off;data["googleStatus"]=off;data["dendreoStatus"]=off;last=null;}
+  else if(scenario=="disabled"){profileCompatible=false;agattCard.Enabled=false;googleCard.Enabled=false;dendreoCard.Enabled=false;syncButton.Enabled=false;last=null;}
+  if(last!=null){data["lastRun"]=last;history.Add(last);if(scenario=="partial"){last["services"]=new Dictionary<string,object>{{"google",new Dictionary<string,object>{{"status","ok"},{"message","1 ajout, 1 retrait"}}},{"dendreo",new Dictionary<string,object>{{"status","error"},{"message","Session expirée"},{"action","Reconnectez Dendreo puis relancez."}}}};last["changes"]=new ArrayList{new Dictionary<string,object>{{"service","Google Agenda"},{"operation","added"},{"date","2027-01-12"}},new Dictionary<string,object>{{"service","Google Agenda"},{"operation","removed"},{"date","2027-01-16"}}};}}
+  ApplyStatus(data);if(scenario!="empty"&&scenario!="disabled")upcoming.Text="12/01 · Garde 24 h, 08:00\n16/01 · Stage, 09:00";
+  if(scenario=="busy"){SetBusy(true,"Synchronisation en cours",true);syncProgress.Value=62;progressDetail.Text="Contrôle des événements Google Agenda";progressCounters.Text="62 % · 18 gardes analysées";progressDuration.Text="Temps écoulé : 14 s";progressTimer.Stop();busyTimer.Stop();}
+  modeCaption.Text="Aperçu · données fictives";LayoutDashboard();if(scenario=="calendar"){DateTime start=DateTime.Today;var rows=new ArrayList();rows.Add(new Dictionary<string,object>{{"dates",new string[]{start.AddDays(1).ToString("yyyy-MM-dd")}},{"text","Formation PSC · Salle 2"},{"startTime","09:00"},{"endTime","16:30"},{"indispo",false}});rows.Add(new Dictionary<string,object>{{"dates",new string[]{start.AddDays(1).ToString("yyyy-MM-dd"),start.AddDays(5).ToString("yyyy-MM-dd")}},{"text","[SDIS-BOT] Garde SDIS"},{"startTime","08:00"},{"endTime","08:00"},{"indispo",true}});rows.Add(new Dictionary<string,object>{{"dates",new string[]{start.AddDays(10).ToString("yyyy-MM-dd")}},{"text","Formation SST · Réunion pédagogique"},{"startTime","08:30"},{"endTime","17:00"},{"indispo",false}});ShowDendreoCalendarScreen(new Dictionary<string,object>{{"ok",true},{"from",start.ToString("yyyy-MM-dd")},{"to",start.AddDays(27).ToString("yyyy-MM-dd")},{"events",rows}});}
+ } string BuildLabel(){
   string version="1.0.0",stamp="";
   try{
    string file=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"app-version.json");
@@ -238,73 +404,95 @@ internal sealed class MainForm:Form {
  void AddService(string name,Label badge,string caption,string action,string mark,Color accent,int y){
   Panel card=new RoundedPanel{BackColor=UiSurface,AccessibleName=name};Controls.Add(card);
   if(action=="google")googleCard=card;else if(action=="open-agatt")agattCard=card;else if(action=="open-dendreo")dendreoCard=card;
-  var icon=new ServiceTile(mark,accent){Bounds=new Rectangle(15,13,48,48)};card.Controls.Add(icon);
-  var nameLabel=TextLabel(name,11,FontStyle.Bold);nameLabel.SetBounds(76,11,330,25);card.Controls.Add(nameLabel);
-  badge.Text="À connecter";badge.SetBounds(76,37,330,24);badge.Font=Ui(10);badge.ForeColor=UiMuted;badge.AutoEllipsis=true;badge.AccessibleName=name+" : état de connexion";card.Controls.Add(badge);
-  Button button=new PillButton{Text=caption,Bounds=new Rectangle(0,18,124,36),Anchor=AnchorStyles.Top|AnchorStyles.Right};StyleButton(button);button.AccessibleName="Connecter "+name;button.Tag=badge;button.Click+=(s,e)=>Call(action);buttons.Add(button);card.Controls.Add(button);
+  var icon=new ServiceTile(mark,accent){Name="serviceIcon"};card.Controls.Add(icon);
+  var nameLabel=TextLabel(name,12,FontStyle.Bold);nameLabel.Name="serviceName";card.Controls.Add(nameLabel);
+  badge.Text="À connecter";badge.Name="serviceBadge";badge.Font=Ui(10);badge.ForeColor=UiMuted;badge.AutoEllipsis=true;badge.AccessibleName=name+" : état de connexion";card.Controls.Add(badge);
+  Button button=new PillButton{Text=caption,Name="serviceAction"};StyleButton(button);button.AccessibleName="Connecter "+name;button.Tag=badge;button.Click+=(s,e)=>Call(action);buttons.Add(button);card.Controls.Add(button);
   if(action=="open-dendreo"){
-   button.SetBounds(0,7,124,29);
-   var settings=new PillButton{Text="Identifiants",Bounds=new Rectangle(0,39,124,27),Anchor=AnchorStyles.Top|AnchorStyles.Right};StyleButton(settings);settings.Font=Ui(9);settings.AccessibleName="Identifiants Dendreo";
+   var settings=new PillButton{Text="Identifiants",Name="serviceCredentials"};StyleButton(settings);settings.Font=Ui(9);settings.AccessibleName="Identifiants Dendreo";
    settings.Click+=(s,e)=>ConfigureDendreo();buttons.Add(settings);card.Controls.Add(settings);
   }
-  card.Resize+=(s,e)=>{foreach(Control c in card.Controls){if(c is Button)c.Left=card.ClientSize.Width-c.Width-12;}nameLabel.Width=Math.Max(90,card.Width-225);badge.Width=Math.Max(90,card.Width-225);};
+ }
+ void LayoutService(Panel card,int width,int height){
+  B(card.Controls["serviceIcon"],16,(height-48)/2,48,48);
+  int buttonWidth=124,buttonLeft=width-buttonWidth-14;
+  B(card.Controls["serviceName"],76,11,Math.Max(92,buttonLeft-86),28);
+  B(card.Controls["serviceBadge"],76,40,Math.Max(92,buttonLeft-86),26);
+  bool d=card==dendreoCard;
+  B(card.Controls["serviceAction"],buttonLeft,d?7:(height-38)/2,buttonWidth,d?34:38);
+  if(d)B(card.Controls["serviceCredentials"],buttonLeft,45,buttonWidth,32);
  }
  void LayoutDashboard(){
-  if(header==null||syncButton==null||reportCard==null)return;
-  SuspendLayout();
-  int w=ClientSize.Width,h=ClientSize.Height,m=24,cw=Math.Max(440,w-m*2);bool wide=w>=760;
-  header.Width=w;modeCaption.Width=Math.Max(180,w-320);
-  int left=wide?(int)((cw-18)*0.58):cw,right=wide?cw-left-18:0,rx=m+left+18;
-  int y=103;sectionTitle.SetBounds(m,y,left,32);summary.SetBounds(m,y+33,left,23);y+=64;
-  int top=y;
-  foreach(Panel card in new Panel[]{agattCard,googleCard,dendreoCard}){
-   if(card==null)continue;bool active=card==agattCard||(card==googleCard&&syncMode!="dendreo-only")||(card==dendreoCard&&syncMode!="google-only");
-   if(active){card.SetBounds(m,y,left,74);y+=82;}
-   if(!calendarPreview.Visible)card.Visible=active;
-  }
-  if(syncMode!="google-only"){reposCard.SetBounds(m,y,left,40);reposCheck.SetBounds(15,6,left-30,28);y+=48;}
-  if(!calendarPreview.Visible)reposCard.Visible=!busy&&syncMode!="google-only";
-  int reportBottom;
-  if(wide){
-   int bottom=Math.Max(y+50,top+350),rheight=Math.Max(300,bottom-top);
-   reportCard.SetBounds(rx,top,right,rheight);
-   reportTitle.SetBounds(18,14,right-36,30);reportSubtitle.SetBounds(19,54,right-38,19);
-   lastRun.SetBounds(18,77,right-36,53);upcoming.SetBounds(18,143,right-36,53);lastCheck.SetBounds(18,201,right-36,40);status.SetBounds(18,244,right-36,Math.Max(42,rheight-305));
-   syncButton.SetBounds(m,bottom-45,left,44);if(historyButton.Parent!=reportCard)reportCard.Controls.Add(historyButton);historyButton.SetBounds(18,rheight-51,right-36,35);historyButton.BringToFront();
-   reportBottom=bottom;
-  }else{
-   syncButton.SetBounds(m,y,left-146,42);if(historyButton.Parent!=this)Controls.Add(historyButton);historyButton.SetBounds(w-m-134,y,134,42);historyButton.BringToFront();y+=51;
-   int reportHeight=168;reportCard.SetBounds(m,y,left,reportHeight);
-   reportTitle.SetBounds(16,8,left-32,29);reportSubtitle.SetBounds(16,39,left-32,18);
-   lastRun.SetBounds(16,60,left-32,25);upcoming.SetBounds(16,88,left-32,24);lastCheck.SetBounds(16,114,left-32,20);status.SetBounds(16,135,left-32,27);
-   reportBottom=y+reportHeight;
-  }
-  buildInfo.SetBounds(m,Math.Max(reportBottom+8,h-26),cw,22);
-  AutoScrollMinSize=new Size(0,reportBottom+34);AutoScroll=!calendarPreview.Visible&&(reportBottom+34>h);
-  int bw=cw-12;busyPanel.SetBounds(m+6,150,bw,Math.Min(310,Math.Max(240,h-165)));
-  busySpinner.SetBounds((bw-60)/2,14,60,45);busyText.SetBounds(16,66,bw-32,44);syncProgress.SetBounds(32,122,bw-64,16);progressDetail.SetBounds(16,150,bw-32,52);progressCounters.SetBounds(16,208,bw-32,36);progressDuration.SetBounds(16,248,bw-32,34);
-  ResumeLayout(false);
+  if(header==null||syncButton==null||reportCard==null||heroCard==null||layoutInProgress)return;
+  layoutInProgress=true;SuspendLayout();
+  try{
+   int oldScroll=-AutoScrollPosition.Y;AutoScrollPosition=new Point(0,0);
+   int w=L(ClientSize.Width),h=L(ClientSize.Height),m=w<700?20:28;
+   // Reserve scroll-bar width at smaller heights, preventing horizontal jitter.
+   int cw=Math.Max(400,Math.Min(1180,w-m*2-18)); int x=Math.Max(m,(w-cw)/2);bool wide=cw>=780;
+   B(header,0,0,w,66);B(brandLogo,x,14,34,34);B(headerTitle,x+46,7,Math.Max(160,cw-230),27);B(modeCaption,x+46,35,Math.Max(160,cw-230),20);B(settingsButton,x+cw-136,15,136,36);
+   int heroY=82,heroH=wide?113:161;
+   B(heroCard,x,heroY,cw,heroH);
+   int heroTextW=wide?cw-290:cw-48;
+   heroEyebrow.Visible=false;B(heroTitle,22,10,heroTextW,39);B(heroCaption,23,52,heroTextW,28);B(summary,23,82,heroTextW,25);
+   B(syncButton,wide?cw-250:22,wide?35:113,wide?226:cw-44,42);
+   int y=heroY+heroH+17;
+   if(!calendarPreview.Visible){heroCard.Visible=!busy;busyPanel.Visible=busy;}
+   if(busy){B(busyPanel,x,heroY,cw,heroH);B(busySpinner,0,0,1,1);B(busyText,22,10,cw-44,29);B(progressDetail,22,42,cw-44,25);B(syncProgress,22,70,cw-44,10);B(progressCounters,22,86,(cw-44)/2,23);B(progressDuration,22+(cw-44)/2,86,(cw-44)/2,23);busyPanel.BringToFront();}
+   int left=wide?(int)((cw-20)*.50):cw,right=wide?cw-left-20:cw,rx=wide?x+left+20:x;
+   B(sectionTitle,x,y,left,30);sectionTitle.Text="Connexions";
+   int top=y+34,cy=top;
+   foreach(Panel card in new Panel[]{agattCard,googleCard,dendreoCard}){
+    if(card==null)continue;bool active=card==agattCard||(card==googleCard&&syncMode!="dendreo-only")||(card==dendreoCard&&syncMode!="google-only");
+    if(active){int ch=card==dendreoCard?86:78;B(card,x,cy,left,ch);LayoutService(card,left,ch);cy+=ch+10;}
+    if(!calendarPreview.Visible)card.Visible=active;
+   }
+   if(syncMode!="google-only"){B(reposCard,x,cy,left,56);B(reposCheck,16,8,left-32,40);cy+=66;}
+   if(!calendarPreview.Visible)reposCard.Visible=!busy&&syncMode!="google-only";
+   int ry=wide?top:cy+18;
+   int inner=right-36,py=13;
+   B(reportTitle,18,py,inner,28);py+=32;
+   B(reportSubtitle,20,py,inner,18);py+=20;
+   int lh=TextHeight(lastRun,inner,24);B(lastRun,18,py,inner,lh);py+=lh+8;
+   B(upcomingHeading,20,py,inner,18);py+=20;
+   int uh=TextHeight(upcoming,inner,25);B(upcoming,18,py,inner,uh);py+=uh+8;
+   B(scheduleHeading,20,py,inner,18);py+=20;
+   int sh=TextHeight(lastCheck,inner,25);B(lastCheck,18,py,inner,sh);py+=sh+8;
+   B(detailHeading,20,py,inner,18);py+=20;
+   int dh=TextHeight(status,inner,28);B(status,18,py,inner,dh);py+=dh+8;
+   if(historyButton.Parent!=reportCard)reportCard.Controls.Add(historyButton);
+   B(historyButton,18,py,inner,36);py+=48;historyButton.BringToFront();
+   B(reportCard,rx,ry,right,py);
+   int reportBottom=Math.Max(cy,ry+py);
+   B(buildInfo,x,reportBottom+14,cw,22);
+   AutoScrollMinSize=new Size(0,D(reportBottom+48));AutoScroll=!calendarPreview.Visible&&D(reportBottom+48)>ClientSize.Height;
+   if(AutoScroll&&oldScroll>0)AutoScrollPosition=new Point(0,Math.Min(oldScroll,Math.Max(0,D(reportBottom+48)-ClientSize.Height)));
+   if(calendarPreview.Visible)B(calendarPreview,x,92,cw,Math.Max(350,h-112));
+  }finally{ResumeLayout(false);layoutInProgress=false;}
  }
- void ConfigureDendreo(){
+ async void ConfigureDendreo(string previewPath=null){
   if(busy)return;
-  using(var form=new Form{Text="Assistant Planning - Dendreo UDSP14",ClientSize=new Size(400,200),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,Font=new Font("Segoe UI",10)}){
-   var user=new TextBox{Bounds=new Rectangle(16,54,368,27),AccessibleName="Adresse e-mail Dendreo"};
-   var pass=new TextBox{Bounds=new Rectangle(16,111,368,27),UseSystemPasswordChar=true,MaxLength=2048,AccessibleName="Mot de passe Dendreo"};
-   var save=new Button{Text="Enregistrer",Bounds=new Rectangle(185,153,95,31)};
-   var cancel=new Button{Text="Annuler",Bounds=new Rectangle(288,153,95,31),DialogResult=DialogResult.Cancel};
-   form.Controls.AddRange(new Control[]{new Label{Text="Adresse e-mail de l'extranet formateur UDSP14",Bounds=new Rectangle(16,24,368,24)},user,new Label{Text="Mot de passe",Bounds=new Rectangle(16,85,368,23)},pass,save,cancel});
-   form.AcceptButton=save;form.CancelButton=cancel;
-   save.Click+=(s,e)=>{if(!Regex.IsMatch(user.Text.Trim(),@"^[^\s@]+@[^\s@]+$")||pass.Text.Length==0){MessageBox.Show(form,"Saisissez une adresse e-mail et un mot de passe.","Dendreo UDSP14");return;}form.DialogResult=DialogResult.OK;};
+  using(var form=new Form{Text="Identifiants Dendreo",ClientSize=new Size(D(510),D(334)),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,Font=Ui(10),BackColor=UiCanvas,AutoScaleMode=AutoScaleMode.None,Icon=Icon}){
+   var title=TextLabel("Connexion à Dendreo",19,FontStyle.Bold);var info=TextLabel("Identifiants conservés chiffrés sur ce compte Windows.",10,FontStyle.Regular,true);
+   var panel=new RoundedPanel{BackColor=UiSurface};var ul=TextLabel("Adresse e-mail de votre extranet formateur",10,FontStyle.Bold);var pl=TextLabel("Mot de passe",10,FontStyle.Bold);
+   var user=new TextBox{Font=Ui(11),BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk,AccessibleName="Adresse e-mail Dendreo"};
+   var pass=new TextBox{Font=Ui(11),BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk,UseSystemPasswordChar=true,MaxLength=2048,AccessibleName="Mot de passe Dendreo"};
+   var save=new PillButton{Text="Enregistrer"};StyleButton(save,true);
+   var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel};StyleButton(cancel);
+   var validation=TextLabel("Saisissez les deux informations pour continuer.",10,FontStyle.Regular,true);form.Controls.AddRange(new Control[]{title,info,panel,validation,cancel,save});var userBox=new PremiumField{BackColor=UiCanvas};var passBox=new PremiumField{BackColor=UiCanvas};userBox.Controls.Add(user);passBox.Controls.Add(pass);panel.Controls.AddRange(new Control[]{ul,userBox,pl,passBox});B(user,9,5,414,21);B(pass,9,5,414,21);
+   B(title,22,17,466,32);B(info,22,53,466,26);B(panel,22,88,466,151);B(ul,16,12,434,23);B(userBox,16,39,434,30);B(pl,16,80,434,22);B(passBox,16,106,434,30);
+   B(validation,23,244,464,27);B(cancel,248,280,110,38);B(save,370,280,118,38);form.AcceptButton=save;form.CancelButton=cancel;
+   Action validate=()=>{bool emailValid=Regex.IsMatch(user.Text.Trim(),@"^[^\s@]+@[^\s@]+$");bool complete=emailValid&&pass.Text.Length>0;save.Enabled=complete;validation.Text=complete?"Informations prêtes à être enregistrées.":user.Text.Length>0&&!emailValid?"Adresse e-mail incorrecte.": "Saisissez les deux informations pour continuer.";validation.ForeColor=PremiumTheme.Text(complete?PremiumTheme.Success:user.Text.Length>0&&!emailValid?PremiumTheme.Error:UiMuted);};user.TextChanged+=(s,e)=>validate();pass.TextChanged+=(s,e)=>validate();validate();save.Click+=(s,e)=>{if(save.Enabled)form.DialogResult=DialogResult.OK;};
+   if(previewPath!=null){user.Text="formateur@example.test";form.Show();save.Focus();user.SelectionLength=0;Application.DoEvents();using(Bitmap preview=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(preview,new Rectangle(0,0,form.Width,form.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}form.Close();return;}
    if(form.ShowDialog(this)!=DialogResult.OK)return;
    try{
-    var response=Request(new Dictionary<string,object>{{"action","save-dendreo-login"},{"username",user.Text.Trim()},{"password",pass.Text}});
-    MessageBox.Show(this,Flag(response,"ok")?"Identifiants conserves et chiffres sur ce compte Windows.":"Les identifiants n'ont pas ete enregistres.","Dendreo UDSP14");
-   }catch{MessageBox.Show(this,"Les identifiants n'ont pas ete enregistres.","Dendreo UDSP14");}
-   finally{pass.Clear();}
+    string account=user.Text.Trim(),password=pass.Text;SetBusy(true,"Enregistrement sécurisé",false);var response=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-dendreo-login"},{"username",account},{"password",password}}));
+    ShowNotice(Flag(response,"ok")?"Identifiants enregistrés":"Enregistrement impossible",Flag(response,"ok")?"Vos identifiants sont conservés chiffrés sur ce compte Windows.":"Les identifiants n'ont pas été enregistrés. Vérifiez vos informations.",Flag(response,"ok")?PremiumTheme.Success:PremiumTheme.Error);
+   }catch{ShowNotice("Enregistrement impossible","Les identifiants n'ont pas été enregistrés. Réessayez.",PremiumTheme.Error);}
+   finally{pass.Clear();SetBusy(false,"",false);}
   }
  }
-
- Dictionary<string,object> Request(Dictionary<string,object> request){
+  Dictionary<string,object> Request(Dictionary<string,object> request){
   string root=AppDomain.CurrentDomain.BaseDirectory;
   ProcessStartInfo info=new ProcessStartInfo{
    FileName=Path.Combine(root,"runtime","node","node.exe"),
@@ -347,7 +535,7 @@ internal sealed class MainForm:Form {
  }
 
  async void Call(string action){
-  if(busy)return;SetBusy(true,action=="startup"||action=="update-check"?"Recherche de mise \u00e0 jour...":BusyMessage(action),action=="synchronize",action=="startup"||action=="update-check"||action=="update-install");
+  if(busy)return;actionEpoch++;SetBusy(true,action=="startup"||action=="update-check"?"Recherche de mise \u00e0 jour...":BusyMessage(action),action=="synchronize",action=="startup"||action=="update-check"||action=="update-install");
   status.ForeColor=UiInk;
   status.Text=action=="startup"?"Recherche de mise a jour...":(action=="google"?"Ouverture de Google... Terminez la connexion dans votre navigateur.":(action=="synchronize"?"Synchronisation en cours...":"Verification en cours..."));
   try{
@@ -361,8 +549,8 @@ internal sealed class MainForm:Form {
     }
     if(action=="synchronize"){
      string detail=FormatSyncResult(response);
-     status.Text=detail;status.ForeColor=response.ContainsKey("status")&&Convert.ToString(response["status"])=="partial"?Color.DarkOrange:Color.Firebrick;
-     MessageBox.Show(this,detail,"Assistant Planning",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+     status.Text=detail;status.ForeColor=PremiumTheme.Text(response.ContainsKey("status")&&Convert.ToString(response["status"])=="partial"?PremiumTheme.Warning:PremiumTheme.Error);
+     ShowNotice(response.ContainsKey("status")&&Convert.ToString(response["status"])=="partial"?"Synchronisation partielle":"Synchronisation interrompue",detail,PremiumTheme.Warning);
      RefreshStatusInBackground();return;
     }
     ShowError(Convert.ToString(response["message"]));
@@ -379,13 +567,13 @@ internal sealed class MainForm:Form {
     else status.Text=Convert.ToString(response["message"]);
    }
    else if(action=="google"||action=="simulate"||action=="synchronize"||action=="open-agatt"||action=="open-dendreo"){
-    if(action=="google"){googleBadge.Text="\u2705 Google connect\u00E9";googleBadge.ForeColor=Color.ForestGreen;status.Text="\u2705 Google connect\u00E9";}
-    if(action=="open-agatt"){agattBadge.Text="\u2705 AGATT connect\u00E9";agattBadge.ForeColor=Color.ForestGreen;}
-    if(action=="open-dendreo"){dendreoBadge.Text="\u2705 Dendreo connect\u00E9";dendreoBadge.ForeColor=Color.ForestGreen;status.Text="\u2705 Dendreo connect\u00E9";}
+    if(action=="google"){googleBadge.Text="Connecté et vérifié";googleBadge.ForeColor=PremiumTheme.Success;status.Text="\u2705 Google connect\u00E9";}
+    if(action=="open-agatt"){agattBadge.Text="Connecté et vérifié";agattBadge.ForeColor=PremiumTheme.Success;}
+    if(action=="open-dendreo"){dendreoBadge.Text="Connecté et vérifié";dendreoBadge.ForeColor=PremiumTheme.Success;status.Text="\u2705 Dendreo connect\u00E9";}
     if(action=="google"||action=="open-agatt"||action=="open-dendreo"){
      // La connexion vient d'être vérifiée par l'action elle-même. Un nouveau
      // contrôle global rétrograderait inutilement l'autre session sauvegardée.
-     summary.Text=(syncMode=="dendreo-only"||googleBadge.ForeColor==Color.ForestGreen)&&agattBadge.ForeColor==Color.ForestGreen&&(syncMode=="google-only"||dendreoBadge.ForeColor==Color.ForestGreen)?"Connexions nécessaires vérifiées":"Une connexion reste à vérifier";
+     summary.Text=(syncMode=="dendreo-only"||googleBadge.ForeColor==PremiumTheme.Success)&&agattBadge.ForeColor==PremiumTheme.Success&&(syncMode=="google-only"||dendreoBadge.ForeColor==PremiumTheme.Success)?"Connexions nécessaires vérifiées":"Une connexion reste à vérifier";
      UpdateConnectionAction(action=="open-agatt"?agattBadge:action=="google"?googleBadge:dendreoBadge,true);SetBusy(false,"",false);return;
     }
     if(action=="synchronize")RefreshStatusInBackground();
@@ -408,10 +596,10 @@ internal sealed class MainForm:Form {
  }catch(Exception error){ReportClientException(action,error.Message);ShowError(action=="google"?"Connexion impossible : verifiez votre connexion Internet puis reessayez.":((action=="open-agatt"||action=="open-dendreo")?"Connexion impossible : la fenetre de connexion n'a pas pu etre verifiee. Reessayez.":"La verification est indisponible. Relancez Assistant Planning puis reessayez."));}
   finally{SetBusy(false,"",false);}
  }
-void RefreshStatusInBackground(){
+void RefreshStatusInBackground(){int epoch=actionEpoch;
    Task.Run(()=>Request(new Dictionary<string,object>{{"action","status"}})).ContinueWith(t=>{
     if(t.Status!=TaskStatus.RanToCompletion||IsDisposed||!IsHandleCreated)return;
-    try{BeginInvoke((Action)(()=>{if(Flag(t.Result,"ok"))ApplyStatus(t.Result);}));}catch{}
+    try{BeginInvoke((Action)(()=>{if(epoch==actionEpoch&&Flag(t.Result,"ok"))ApplyStatus(t.Result);}));}catch{}
    },TaskScheduler.Default);
    }
    void SaveRepos(bool value){
@@ -433,21 +621,23 @@ void RefreshStatusInBackground(){
    },TaskScheduler.Default);
  }
  void ShowDendreoCalendarScreen(Dictionary<string,object> response){
-  calendarPreview.SuspendLayout();
-  if(!calendarPreview.Visible){foreach(Control control in Controls){if(control!=calendarPreview&&control.Top!=0)control.Visible=false;}}
+  AutoScrollPosition=new Point(0,0);calendarPreview.SuspendLayout();
+  if(!calendarPreview.Visible){foreach(Control control in Controls){if(control!=calendarPreview&&control!=header)control.Visible=false;}}
   while(calendarPreview.Controls.Count>0)calendarPreview.Controls[0].Dispose();
-  AutoScroll=false;calendarPreview.Bounds=new Rectangle(24,101,ClientSize.Width-48,ClientSize.Height-119);
+  AutoScroll=false;B(calendarPreview,20,83,L(ClientSize.Width)-40,L(ClientSize.Height)-98);
   calendarPreview.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
-  calendarPreview.Padding=new Padding(12);
-  Panel heading=new Panel{Dock=DockStyle.Top,Height=94};
-  var backButton=new PillButton{Text="Retour",Bounds=new Rectangle(0,0,100,30),FlatStyle=FlatStyle.Flat};StyleButton(backButton);backButton.AccessibleName="Retour au tableau de bord";backButton.Click+=(o,e)=>BackToDashboard();heading.Controls.Add(backButton); heading.Resize+=(o,e)=>{backButton.Left=Math.Max(0,heading.ClientSize.Width-backButton.Width-8);}; heading.Controls.Add(new Label{Text="Dendreo • 28 prochains jours",AutoSize=true,Font=new Font("Segoe UI",14,FontStyle.Bold),ForeColor=UiInk,Location=new Point(0,0)});
+  calendarPreview.Padding=new Padding(D(12));
+  Panel heading=new Panel{Dock=DockStyle.Top,Height=D(82),BackColor=UiSurface};
+  var backButton=new PillButton{Text="Retour"};StyleButton(backButton);backButton.AccessibleName="Retour au tableau de bord";backButton.Click+=(o,e)=>BackToDashboard();heading.Controls.Add(backButton);
+  var title=TextLabel("Dendreo · 28 prochains jours",15,FontStyle.Bold);heading.Controls.Add(title);
   DateTime first=DateTime.ParseExact(Convert.ToString(response["from"]),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
   DateTime last=DateTime.ParseExact(Convert.ToString(response["to"]),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-  heading.Controls.Add(new Label{Text=first.ToString("dd/MM/yyyy")+" au "+last.ToString("dd/MM/yyyy"),AutoSize=true,Location=new Point(0,34),Font=new Font("Segoe UI",10),ForeColor=Color.DimGray});
-  heading.Controls.Add(new Label{Text="Cliquez sur une date ou utilisez les flèches du clavier pour les détails.",AutoSize=true,Location=new Point(0,61),Font=new Font("Segoe UI",9),ForeColor=Color.DimGray});
-  Planning28Agenda agenda=new Planning28Agenda(response);
+  var date=TextLabel(first.ToString("dd/MM/yyyy")+" au "+last.ToString("dd/MM/yyyy"),10,FontStyle.Regular,true);heading.Controls.Add(date);
+  var hint=TextLabel("Sélectionnez un jour pour les détails · Flèches du clavier · Échap pour revenir",9,FontStyle.Regular,true);heading.Controls.Add(hint);
+  heading.Resize+=(o,e)=>{int width=L(heading.ClientSize.Width);B(title,2,0,Math.Max(180,width-118),28);B(backButton,width-104,0,100,34);B(date,2,31,width-8,20);B(hint,2,54,width-8,22);};
+  Planning28Agenda agenda=new Planning28Agenda(response,layoutScale,fontFactor);
   agenda.Dock=DockStyle.Fill;
-  heading.Height=78;
+  heading.Height=D(82);
   calendarPreview.Controls.Add(agenda);
   calendarPreview.Controls.Add(heading);
   calendarPreview.Visible=true;settingsButton.Visible=false;calendarPreview.BringToFront();
@@ -483,12 +673,12 @@ void RefreshStatusInBackground(){
  }
  string BusyMessage(string action){if(action=="startup")return "Recherche de mise a jour...";if(action=="google")return "Connexion a Google...";if(action=="open-agatt")return "Connexion a AGATT...";if(action=="open-dendreo")return "Connexion a Dendreo...";if(action=="synchronize")return "Synchronisation en cours...";return "Verification en cours...";}
  void PollUpdateProgress(){try{string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues","update-progress.json");if(!File.Exists(file))return;var p=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));DateTime updated;if(p==null||!p.ContainsKey("updatedAt")||!DateTime.TryParse(Convert.ToString(p["updatedAt"]),out updated)||updated.ToUniversalTime()<syncStartedAt.ToUniversalTime().AddSeconds(-1))return;busyText.Text="Mise \u00e0 jour en cours"+(p.ContainsKey("version")?" \u2014 v"+Convert.ToString(p["version"]):"");if(p.ContainsKey("stage"))progressDetail.Text=Convert.ToString(p["stage"]);double downloaded=p.ContainsKey("downloaded")&&p["downloaded"]!=null?Convert.ToDouble(p["downloaded"]):0,total=p.ContainsKey("total")&&p["total"]!=null?Convert.ToDouble(p["total"]):0;if(total>0){syncProgress.Style=ProgressBarStyle.Continuous;syncProgress.Value=(int)Math.Max(0,Math.Min(100,downloaded*100/total));progressCounters.Text=(downloaded/1048576).ToString("0.0")+" Mo / "+(total/1048576).ToString("0.0")+" Mo \u2014 "+syncProgress.Value+" %";}else{syncProgress.Style=ProgressBarStyle.Marquee;progressCounters.Text=downloaded>0?(downloaded/1048576).ToString("0.0")+" Mo t\u00e9l\u00e9charg\u00e9s":"";}progressDuration.Text="Merci de patienter. Ne fermez pas Assistant Planning.";}catch{}}
- void PollProgress(){if(updateProgressMode){PollUpdateProgress();return;}if(!syncProgressMode)return;try{string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues","sync-progress.json");if(File.Exists(file)){var p=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));DateTime written;if(p!=null&&String.Equals(Convert.ToString(p.ContainsKey("mode")?p["mode"]:""),"sync",StringComparison.OrdinalIgnoreCase)&&p.ContainsKey("at")&&DateTime.TryParse(Convert.ToString(p["at"]),out written)&&written.ToUniversalTime()>=syncStartedAt.ToUniversalTime().AddSeconds(-1)){if(p.ContainsKey("percent")){int n=Math.Max(0,Math.Min(100,Convert.ToInt32(p["percent"])));targetSyncProgress=Math.Max(targetSyncProgress,n);}if(p.ContainsKey("message")&&!String.IsNullOrWhiteSpace(Convert.ToString(p["message"])))progressDetail.Text=Convert.ToString(p["message"]);if(p.ContainsKey("detail"))progressCounters.Text=Convert.ToString(p["detail"]);}}if(displayedSyncProgress<targetSyncProgress)displayedSyncProgress++;syncProgress.Value=displayedSyncProgress;busyText.Text="Synchronisation en cours — "+displayedSyncProgress+" %";if(syncStartedAt!=DateTime.MinValue)progressDuration.Text="Durée : "+(DateTime.Now-syncStartedAt).TotalSeconds.ToString("0.0")+" secondes";}catch{}}
- void SetBusy(bool value,string message,bool showProgress,bool update=false){busy=value;updateProgressMode=value&&update;syncProgressMode=value&&(showProgress||update);syncProgress.Style=update?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;busyText.Text=message;busyPanel.Visible=syncProgressMode;syncProgress.Visible=syncProgressMode;progressDetail.Visible=syncProgressMode;progressCounters.Visible=syncProgressMode;progressDuration.Visible=syncProgressMode;if(value){syncStartedAt=DateTime.Now;displayedSyncProgress=0;targetSyncProgress=0;syncProgress.Value=0;progressDetail.Text="";progressCounters.Text="";progressDuration.Text="";busyTimer.Tag=0;busySpinner.Text="";busyTimer.Start();if(syncProgressMode){progressTimer.Start();busyPanel.BringToFront();}}else{busyTimer.Stop();progressTimer.Stop();busyPanel.Visible=false;}foreach(Button b in buttons){b.Visible=!calendarPreview.Visible;b.Enabled=!value;}reposCard.Visible=!value&&!calendarPreview.Visible&&syncMode!="google-only";reposCheck.Visible=!calendarPreview.Visible&&syncMode!="google-only";reposCheck.Enabled=!value; if(syncButton!=null)syncButton.Enabled=!value&&profileCompatible;if(!value){LayoutDashboard();MaybeShowSetup();}}
+ void PollProgress(){if(updateProgressMode){PollUpdateProgress();return;}if(!syncProgressMode)return;try{string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues","sync-progress.json");if(File.Exists(file)){var p=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));DateTime written;if(p!=null&&String.Equals(Convert.ToString(p.ContainsKey("mode")?p["mode"]:""),"sync",StringComparison.OrdinalIgnoreCase)&&p.ContainsKey("at")&&DateTime.TryParse(Convert.ToString(p["at"]),out written)&&written.ToUniversalTime()>=syncStartedAt.ToUniversalTime().AddSeconds(-1)){if(p.ContainsKey("percent")){int n=Math.Max(0,Math.Min(100,Convert.ToInt32(p["percent"])));targetSyncProgress=Math.Max(targetSyncProgress,n);}if(p.ContainsKey("message")&&!String.IsNullOrWhiteSpace(Convert.ToString(p["message"])))progressDetail.Text=Convert.ToString(p["message"]);if(p.ContainsKey("detail"))progressCounters.Text=Convert.ToString(p["detail"]);}}if(displayedSyncProgress<targetSyncProgress)displayedSyncProgress=!PremiumTheme.AnimationsEnabled?targetSyncProgress:Math.Min(targetSyncProgress,displayedSyncProgress+Math.Max(1,(targetSyncProgress-displayedSyncProgress+3)/4));syncProgress.Value=displayedSyncProgress;busyText.Text="Synchronisation en cours — "+displayedSyncProgress+" %";if(syncStartedAt!=DateTime.MinValue)progressDuration.Text="Durée : "+(DateTime.Now-syncStartedAt).TotalSeconds.ToString("0.0")+" secondes";}catch{}}
+ void SetBusy(bool value,string message,bool showProgress,bool update=false){busy=value;updateProgressMode=value&&update;syncProgressMode=value&&(showProgress||update);syncProgress.Style=update&&PremiumTheme.AnimationsEnabled?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;busyText.Text=message;busyPanel.Visible=value;syncProgress.Visible=value;progressDetail.Visible=value;progressCounters.Visible=value;progressDuration.Visible=value;if(value){if(!syncProgressMode)syncProgress.Style=PremiumTheme.AnimationsEnabled?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;syncStartedAt=DateTime.Now;displayedSyncProgress=0;targetSyncProgress=0;syncProgress.Value=0;progressDetail.Text=showProgress?"Lecture du planning et contrôle des services.":"Cette opération peut prendre quelques instants.";progressCounters.Text="";progressDuration.Text="";busyTimer.Tag=0;busySpinner.Text="";busyTimer.Start();if(syncProgressMode){progressTimer.Start();busyPanel.BringToFront();}}else{busyTimer.Stop();progressTimer.Stop();busyPanel.Visible=false;}foreach(Button b in buttons){b.Visible=!calendarPreview.Visible;b.Enabled=!value;}reposCard.Visible=!value&&!calendarPreview.Visible&&syncMode!="google-only";reposCheck.Visible=!calendarPreview.Visible&&syncMode!="google-only";reposCheck.Enabled=!value; if(syncButton!=null)syncButton.Enabled=!value&&profileCompatible;syncButton.Text=value?(showProgress?"Synchronisation…":"Patientez…"):"Synchroniser maintenant";LayoutDashboard();if(!value)MaybeShowSetup();}
  static string OperationLabel(string op){return op=="added"?"Ajout":op=="updated"?"Modification":op=="removed"?"Retrait":op=="conflict"?"Conflit":op;}
  string ScheduleSummary(){if(autoSyncMode=="manual")return "Manuelle";if(autoSyncMode=="startup")return "Ouverture de session";if(autoSyncMode=="both")return autoSyncTime+" + ouverture de session";return autoSyncTime+" chaque jour";} void ApplyDeployment(Dictionary<string,object> data){
   if(data==null)return;
-  syncMode=Convert.ToString(data["syncMode"]);agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);
+  syncMode=Convert.ToString(data["syncMode"]);if(heroCaption!=null)heroCaption.Text=syncMode=="google-only"?"AGATT vers Google Agenda":syncMode=="dendreo-only"?"AGATT vers Dendreo":"AGATT vers Google Agenda et Dendreo";agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);
   if(!calendarPreview.Visible){
    googleCard.Visible=syncMode!="dendreo-only";dendreoCard.Visible=syncMode!="google-only";reposCard.Visible=syncMode!="google-only";
    LayoutDashboard();
@@ -496,100 +686,151 @@ void RefreshStatusInBackground(){
   googleCard.Enabled=profileCompatible;agattCard.Enabled=profileCompatible;dendreoCard.Enabled=profileCompatible;
   if(syncButton!=null)syncButton.Enabled=!busy&&profileCompatible;
  }
- public void PreviewSettings(string output){ShowSettings(true,output);} async void ShowSettings(bool first,string previewPath=null){
+ public void PreviewSettings(string output){ShowSettings(true,output);} 
+ async void ShowSettings(bool first,string previewPath=null){
   if(busy)return;
-  using(Form dialog=new Form{Text=first?"Configuration initiale":"Param\u00e8tres Assistant Planning",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(650,594),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=UiCanvas,Font=Ui(10)}){
+  using(Form dialog=new Form{Text=first?"Configuration initiale":"Paramètres Assistant Planning",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Math.Min(D(720),Screen.PrimaryScreen.WorkingArea.Width-36),Math.Min(D(610),Screen.PrimaryScreen.WorkingArea.Height-50)),MinimumSize=new Size(D(510),D(420)),FormBorderStyle=FormBorderStyle.Sizable,MaximizeBox=true,MinimizeBox=false,BackColor=UiCanvas,Font=Ui(10),AutoScaleMode=AutoScaleMode.None,ShowInTaskbar=false}){
    dialog.Icon=Icon;
-   var title=new Label{Text="Choisissez les services \u00e0 synchroniser",Font=Ui(15,FontStyle.Bold),Location=new Point(24,18),AutoSize=true,ForeColor=UiInk};dialog.Controls.Add(title);
-   var googleMode=new RadioButton{Text="AGATT \u2192 Google Agenda uniquement",Bounds=new Rectangle(15,6,570,27),Font=Ui(11)};
-   var dendreoMode=new RadioButton{Text="AGATT \u2192 Dendreo uniquement (sans Gmail)",Bounds=new Rectangle(15,37,570,27),Font=Ui(11)};
-   var bothMode=new RadioButton{Text="AGATT \u2192 Google Agenda + Dendreo",Bounds=new Rectangle(15,68,570,27),Font=Ui(11)};
-   var modeGroup=new RoundedPanel{Bounds=new Rectangle(20,54,610,108),BackColor=UiSurface};dialog.Controls.Add(modeGroup);
-   foreach(var rb in new RadioButton[]{googleMode,dendreoMode,bothMode})modeGroup.Controls.Add(rb);
+   Panel top=new Panel{Dock=DockStyle.Top,Height=D(76),BackColor=UiSurface};
+   var title=TextLabel(first?"Bienvenue dans Assistant Planning":"Paramètres",20,FontStyle.Bold);var subtitle=TextLabel("Choisissez vos services et le moment de la synchronisation.",10,FontStyle.Regular,true);
+   top.Controls.Add(title);top.Controls.Add(subtitle);
+   top.Resize+=(a,b)=>{B(title,22,10,L(top.ClientSize.Width)-44,31);B(subtitle,23,43,L(top.ClientSize.Width)-46,23);};
+   Panel footer=new Panel{Dock=DockStyle.Bottom,Height=D(66),BackColor=UiSurface};
+   var defaults=new PillButton{Text="Liens par défaut"};StyleButton(defaults);defaults.AccessibleDescription="Rétablir les adresses SDIS14 et UDSP14";
+   var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel};StyleButton(cancel);
+   var save=new PillButton{Text="Enregistrer",DialogResult=DialogResult.OK};StyleButton(save,true);
+   footer.Controls.AddRange(new Control[]{defaults,cancel,save});
+   footer.Resize+=(a,b)=>{int width=L(footer.ClientSize.Width);B(defaults,17,13,142,38);B(cancel,width-244,13,100,38);B(save,width-134,13,117,38);};
+   var tabs=new TabControl{Dock=DockStyle.Fill,Font=Ui(10,FontStyle.Bold),Padding=new Point(D(18),D(7)),DrawMode=TabDrawMode.OwnerDrawFixed,AccessibleName="Sections des paramètres"};tabs.DrawItem+=(a,b)=>{bool activeTab=b.Index==tabs.SelectedIndex;var r=b.Bounds;using(var brush=new SolidBrush(activeTab?UiSurface:UiCanvas))b.Graphics.FillRectangle(brush,r);TextRenderer.DrawText(b.Graphics,tabs.TabPages[b.Index].Text,tabs.Font,r,activeTab?Accent:UiMuted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);if(activeTab){using(var pen=new Pen(Accent,Math.Max(2,D(2))))b.Graphics.DrawLine(pen,r.Left+D(9),r.Bottom-D(2),r.Right-D(9),r.Bottom-D(2));}if((b.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(b.Graphics,Rectangle.Inflate(r,-D(4),-D(4)));};
+   var servicesPage=new TabPage("Services"){BackColor=UiCanvas};var timingPage=new TabPage("Planification"){BackColor=UiCanvas};
+   tabs.TabPages.Add(servicesPage);tabs.TabPages.Add(timingPage);tabs.SelectedIndexChanged+=(a,b)=>defaults.Visible=tabs.SelectedIndex==0;
+   var servicesScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};servicesPage.Controls.Add(servicesScroll);
+   var serviceHeading=TextLabel("Services à synchroniser",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);
+   var modeGroup=new RoundedPanel{BackColor=UiSurface,AccessibleName="Mode de synchronisation"};servicesScroll.Controls.Add(modeGroup);
+   var googleMode=new PremiumRadioButton{Text="Google Agenda uniquement",Font=Ui(11),AccessibleDescription="AGATT vers Google Agenda, sans Dendreo"};
+   var dendreoMode=new PremiumRadioButton{Text="Dendreo uniquement",Font=Ui(11),AccessibleDescription="AGATT vers Dendreo, sans compte Gmail"};
+   var bothMode=new PremiumRadioButton{Text="Google Agenda et Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers les deux agendas"};
+   modeGroup.Controls.AddRange(new Control[]{googleMode,dendreoMode,bothMode});
+   var subMode=TextLabel("La source AGATT reste commune dans les trois modes.",10,FontStyle.Regular,true);modeGroup.Controls.Add(subMode);FlowText(subMode);
    googleMode.Checked=syncMode=="google-only";dendreoMode.Checked=syncMode=="dendreo-only";bothMode.Checked=!googleMode.Checked&&!dendreoMode.Checked;
-   dialog.Controls.Add(new Label{Text="Adresse AGATT du SDIS (SDIS14 par d\u00e9faut)",Location=new Point(26,171),AutoSize=true,Font=Ui(10,FontStyle.Bold)});
-   var ag=new TextBox{AccessibleName="Adresse AGATT du SDIS",Text=agattUrl,Bounds=new Rectangle(26,194,584,28),Font=Ui(10)};dialog.Controls.Add(ag);
-   dialog.Controls.Add(new Label{Text="Adresse Dendreo (UDSP14 par d\u00e9faut)",Location=new Point(26,231),AutoSize=true,Font=Ui(10,FontStyle.Bold)});
-   var de=new TextBox{AccessibleName="Adresse Dendreo",Text=dendreoBaseUrl,Bounds=new Rectangle(26,254,584,28),Font=Ui(10)};de.Enabled=!googleMode.Checked;dialog.Controls.Add(de);
-   googleMode.CheckedChanged+=(a,b)=>{de.Enabled=!googleMode.Checked;};
-   var note=new Label{Text="Les autres portails doivent \u00eatre valid\u00e9s avant leur premi\u00e8re connexion.",Bounds=new Rectangle(26,291,584,35),ForeColor=UiMuted,Font=Ui(10)};dialog.Controls.Add(note);
-   var scheduleTitle=TextLabel("Synchronisation automatique",14,FontStyle.Bold);scheduleTitle.SetBounds(24,332,602,28);dialog.Controls.Add(scheduleTitle);
-   var schedulePanel=new RoundedPanel{Bounds=new Rectangle(20,364,610,155),BackColor=UiSurface};dialog.Controls.Add(schedulePanel);
-   var daily=new RadioButton{Text="Tous les jours \u00e0",AccessibleName="Tous les jours \u00e0 une heure pr\u00e9cise",Font=Ui(11),Bounds=new Rectangle(15,9,175,29)};
-   var startup=new RadioButton{Text="Au d\u00e9marrage de Windows",AccessibleName="Au d\u00e9marrage de Windows, ouverture de session",Font=Ui(11),Bounds=new Rectangle(15,41,300,29)};
-   var both=new RadioButton{Text="D\u00e9marrage + heure choisie",AccessibleName="Au d\u00e9marrage et \u00e0 une heure pr\u00e9cise",Font=Ui(11),Bounds=new Rectangle(321,9,275,29)};
-   var manual=new RadioButton{Text="Manuellement uniquement",Font=Ui(11),Bounds=new Rectangle(321,41,275,29)};
-   foreach(var rb in new RadioButton[]{daily,startup,both,manual})schedulePanel.Controls.Add(rb);
-   var hour=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Font=Ui(11),Bounds=new Rectangle(191,10,109,31),AccessibleName="Heure locale de synchronisation automatique"};
-   DateTime parsed;hour.Value=DateTime.Today.Add(DateTime.TryParseExact(autoSyncTime,"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out parsed)?parsed.TimeOfDay:TimeSpan.FromHours(7));schedulePanel.Controls.Add(hour);
-   var scheduleNote=TextLabel("",10,FontStyle.Regular,true);scheduleNote.AutoEllipsis=false;scheduleNote.SetBounds(15,74,566,63);schedulePanel.Controls.Add(scheduleNote);
-   Action updateSchedule=()=>{hour.Enabled=daily.Checked||both.Checked;if(startup.Checked){
-     scheduleNote.Text="Une synchronisation en arri\u00e8re-plan \u00e0 chaque ouverture de session Windows, pas au d\u00e9verrouillage.";
-    }else if(both.Checked){
-     scheduleNote.Text="Au d\u00e9marrage de Windows (ouverture de session) et une fois par jour. Les d\u00e9clenchements rapproch\u00e9s sont regroup\u00e9s.";
-    }else if(manual.Checked){
-     scheduleNote.Text="Aucun d\u00e9clenchement automatique. Lancez la synchronisation quand vous le souhaitez depuis l'accueil.";
-    }else{
-     scheduleNote.Text="Une synchronisation quotidienne en arri\u00e8re-plan. Si le PC est indisponible, elle pourra d\u00e9marrer \u00e0 son retour.";
-   }};
+   var addressHeading=TextLabel("Adresses des portails",15,FontStyle.Bold);servicesScroll.Controls.Add(addressHeading);
+   var addresses=new RoundedPanel{BackColor=UiSurface,AccessibleName="Adresses des portails"};servicesScroll.Controls.Add(addresses);
+   var agLabel=TextLabel("AGATT · SDIS",11,FontStyle.Bold);var deLabel=TextLabel("Dendreo · organisme de formation",11,FontStyle.Bold);
+   var ag=new TextBox{AccessibleName="Adresse AGATT du SDIS",Text=agattUrl,Font=Ui(10),BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk};
+   var de=new TextBox{AccessibleName="Adresse Dendreo",Text=dendreoBaseUrl,Font=Ui(10),BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk,Enabled=!googleMode.Checked};
+   var note=TextLabel("Les autres portails doivent être validés avant leur première connexion.",10,FontStyle.Regular,true);FlowText(note);
+   var agBox=new PremiumField{BackColor=UiCanvas};var deBox=new PremiumField{BackColor=UiCanvas};agBox.Controls.Add(ag);deBox.Controls.Add(de);addresses.Controls.AddRange(new Control[]{agLabel,agBox,deLabel,deBox,note});agBox.Resize+=(a,b)=>B(ag,9,6,L(agBox.ClientSize.Width)-18,20);deBox.Resize+=(a,b)=>B(de,9,6,L(deBox.ClientSize.Width)-18,20);
+   googleMode.CheckedChanged+=(a,b)=>de.Enabled=!googleMode.Checked;
+   defaults.Click+=(a,b)=>{ag.Text="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";de.Text="https://formation.pompiers-14.org/";};
+   Action layoutServices=()=>{int w=Math.Max(390,L(servicesScroll.ClientSize.Width)-56);int m=20;int y=-L(servicesScroll.AutoScrollPosition.Y);B(serviceHeading,m,12-y,w,27);B(modeGroup,m,46-y,w,146);B(googleMode,16,10,w-32,30);B(dendreoMode,16,44,w-32,30);B(bothMode,16,78,w-32,30);B(subMode,18,114,w-36,25);B(addressHeading,m,208-y,w,28);B(addresses,m,243-y,w,174);B(agLabel,16,11,w-32,23);B(agBox,16,38,w-32,30);B(deLabel,16,77,w-32,23);B(deBox,16,104,w-32,30);B(note,16,141,w-32,29);servicesScroll.AutoScrollMinSize=new Size(0,D(432));};
+   servicesScroll.Resize+=(a,b)=>layoutServices();
+   var timingScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};timingPage.Controls.Add(timingScroll);
+   var timingHeading=TextLabel("Synchronisation automatique",15,FontStyle.Bold);timingScroll.Controls.Add(timingHeading);
+   var schedulePanel=new RoundedPanel{BackColor=UiSurface,AccessibleName="Fréquence de synchronisation"};timingScroll.Controls.Add(schedulePanel);
+   var daily=new PremiumRadioButton{Text="Tous les jours",AccessibleName="Tous les jours à une heure précise",Font=Ui(11)};
+   var startup=new PremiumRadioButton{Text="À l’ouverture de session Windows",AccessibleName="À chaque ouverture de session Windows",Font=Ui(11)};
+   var both=new PremiumRadioButton{Text="Ouverture de session + heure choisie",Font=Ui(11)};
+   var manual=new PremiumRadioButton{Text="Manuellement uniquement",Font=Ui(11)};
+   schedulePanel.Controls.AddRange(new Control[]{daily,startup,both,manual});
+   var hour=new PremiumTimePicker(Ui(14,FontStyle.Bold),Ui(10,FontStyle.Regular));
+   DateTime parsed;hour.Value=DateTime.Today.Add(DateTime.TryParseExact(autoSyncTime,"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out parsed)?parsed.TimeOfDay:TimeSpan.FromHours(7));
+   schedulePanel.Controls.Add(hour);
+   var hourLabel=TextLabel("Heure locale",10,FontStyle.Bold,true);schedulePanel.Controls.Add(hourLabel);var hourHelp=TextLabel("Saisie libre · HH:mm",9,FontStyle.Regular,true);schedulePanel.Controls.Add(hourHelp);Action timeValidity=()=>{bool valid=!hour.Enabled||hour.IsValid;hourHelp.Text=hour.RejectedEdit?"Saisie refusée · 00:00 à 23:59":valid?"Saisie libre · HH:mm":"Complétez au format HH:mm";hourHelp.ForeColor=valid&&!hour.RejectedEdit?UiMuted:PremiumTheme.Text(PremiumTheme.Error);save.Enabled=valid;};hour.ValidityChanged+=(a,b)=>timeValidity();hour.EnabledChanged+=(a,b)=>timeValidity();
+   var timingNote=new RoundedPanel{BackColor=PremiumTheme.Background(PremiumTheme.Soft),AccessibleName="Conditions de lancement"};timingScroll.Controls.Add(timingNote);
+   var conditionsTitle=TextLabel("À savoir",12,FontStyle.Bold);timingNote.Controls.Add(conditionsTitle);
+   var scheduleNote=TextLabel("",10,FontStyle.Regular,true);FlowText(scheduleNote);timingNote.Controls.Add(scheduleNote);
+   var windowsNote=TextLabel("Le PC doit être actif et une session Windows ouverte. Un réveil depuis la veille n’est pas garanti. Vos réglages sont mémorisés pour ce compte.",10,FontStyle.Regular,true);FlowText(windowsNote);timingNote.Controls.Add(windowsNote);
+   Action updateSchedule=()=>{hour.Enabled=daily.Checked||both.Checked;if(startup.Checked)scheduleNote.Text="Lancement à chaque ouverture de session, pas au déverrouillage.";
+    else if(both.Checked)scheduleNote.Text="Deux déclencheurs. Les synchronisations rapprochées sont regroupées.";
+    else if(manual.Checked)scheduleNote.Text="Aucun déclenchement automatique : lancez depuis le tableau de bord.";
+    else scheduleNote.Text="Une synchronisation quotidienne. Un lancement manqué peut être rattrapé.";}
+   ;
    foreach(var rb in new RadioButton[]{daily,startup,both,manual})rb.CheckedChanged+=(a,b)=>{if(((RadioButton)a).Checked)updateSchedule();};
    daily.Checked=autoSyncMode=="daily";startup.Checked=autoSyncMode=="startup";both.Checked=autoSyncMode=="both";manual.Checked=autoSyncMode=="manual";if(!startup.Checked&&!both.Checked&&!manual.Checked)daily.Checked=true;updateSchedule();
-   dialog.Controls.Add(new Label{Text="Vos choix sont m\u00e9moris\u00e9s pour ce compte Windows.",Bounds=new Rectangle(26,527,584,23),ForeColor=UiMuted,Font=Ui(10)});
-   var defaults=new PillButton{Text="Liens SDIS14 / UDSP14",Bounds=new Rectangle(26,552,220,36),FlatStyle=FlatStyle.Flat};defaults.Click+=(a,b)=>{ag.Text="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";de.Text="https://formation.pompiers-14.org/";};StyleButton(defaults);dialog.Controls.Add(defaults);
-   var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(268,552,140,36)};StyleButton(cancel);dialog.Controls.Add(cancel);
-   var save=new PillButton{Text="Enregistrer",Bounds=new Rectangle(426,552,184,36),DialogResult=DialogResult.OK,FlatStyle=FlatStyle.Flat};StyleButton(save,true);dialog.Controls.Add(save);dialog.AcceptButton=save;dialog.CancelButton=cancel;
-   if(previewPath!=null){dialog.Show();Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;} if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+   Action layoutTiming=()=>{int w=Math.Max(390,L(timingScroll.ClientSize.Width)-56),m=20,y=-L(timingScroll.AutoScrollPosition.Y);B(timingHeading,m,12-y,w,27);B(schedulePanel,m,46-y,w,226);B(daily,16,12,w-32,30);B(startup,16,49,w-32,30);B(both,16,86,w-32,30);B(manual,16,123,w-32,30);B(hourLabel,18,167,w-180,25);B(hourHelp,18,194,w-180,21);B(hour,w-160,165,142,46);B(timingNote,m,287-y,w,141);B(conditionsTitle,16,10,w-32,27);B(scheduleNote,16,42,w-32,43);B(windowsNote,16,87,w-32,48);timingScroll.AutoScrollMinSize=new Size(0,D(446));};
+   timingScroll.Resize+=(a,b)=>layoutTiming();
+   dialog.Controls.Add(tabs);dialog.Controls.Add(footer);dialog.Controls.Add(top);
+   dialog.AcceptButton=save;dialog.CancelButton=cancel;
+   dialog.Shown+=(a,b)=>{layoutServices();layoutTiming();defaults.Visible=tabs.SelectedIndex==0;};
+   if(previewPath!=null){if(previewPath.IndexOf("planification",StringComparison.OrdinalIgnoreCase)>=0){tabs.SelectedIndex=1;if(previewPath.IndexOf("disabled",StringComparison.OrdinalIgnoreCase)>=0)manual.Checked=true;if(previewPath.IndexOf("custom",StringComparison.OrdinalIgnoreCase)>=0)hour.Value=DateTime.Today.AddHours(18).AddMinutes(35);if(previewPath.IndexOf("invalid",StringComparison.OrdinalIgnoreCase)>=0)hour.SetPreviewText("25:80");}dialog.Show();Application.DoEvents();Form menu=previewPath.IndexOf("open",StringComparison.OrdinalIgnoreCase)>=0?hour.OpenPopup():null;Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));if(menu!=null){using(Bitmap m=new Bitmap(menu.Width,menu.Height)){menu.DrawToBitmap(m,new Rectangle(0,0,m.Width,m.Height));using(Graphics g=Graphics.FromImage(preview))g.DrawImageUnscaled(m,menu.Left-dialog.Left,menu.Top-dialog.Top);}}preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;}
+   if(dialog.ShowDialog(this)!=DialogResult.OK)return;
    string selected=googleMode.Checked?"google-only":dendreoMode.Checked?"dendreo-only":"google-dendreo";
    string selectedSchedule=startup.Checked?"startup":both.Checked?"both":manual.Checked?"manual":"daily";
    string selectedTime=hour.Value.ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture);
-   SetBusy(true,"Enregistrement des param\u00e8tres...",false);
-   try{var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",selected},{"agattUrl",ag.Text.Trim()},{"dendreoBaseUrl",de.Text.Trim()},{"autoSyncMode",selectedSchedule},{"autoSyncTime",selectedTime}}));if(!Flag(result,"ok")){ShowError(Convert.ToString(result["message"]));return;}if(result.ContainsKey("profile"))ApplyDeployment(result["profile"] as Dictionary<string,object>);status.Text=Convert.ToString(result["message"]);setupPrompted=true;RefreshStatusInBackground();}catch(Exception){ShowError("Impossible d'enregistrer les param\u00e8tres.");}finally{SetBusy(false,"",false);}
+   SetBusy(true,"Enregistrement des paramètres...",false);
+   try{var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",selected},{"agattUrl",ag.Text.Trim()},{"dendreoBaseUrl",de.Text.Trim()},{"autoSyncMode",selectedSchedule},{"autoSyncTime",selectedTime}}));if(!Flag(result,"ok")){ShowError(Convert.ToString(result["message"]));return;}if(result.ContainsKey("profile"))ApplyDeployment(result["profile"] as Dictionary<string,object>);status.Text=Convert.ToString(result["message"]);setupPrompted=true;RefreshStatusInBackground();}catch(Exception){ShowError("Impossible d’enregistrer les paramètres.");}finally{SetBusy(false,"",false);}
   }
  }
- void MaybeShowSetup(){if(setupPending&&!setupPrompted&&!busy&&!IsDisposed){setupPending=false;setupPrompted=true;BeginInvoke((Action)(()=>ShowSettings(true)));}} void ShowHistory(){
-  using(Form dialog=new Form{Text="Historique des synchronisations",StartPosition=FormStartPosition.CenterParent,Size=new Size(650,480),MinimumSize=new Size(480,350),BackColor=UiSurface}){
-   var list=new ListBox{Dock=DockStyle.Fill,Font=Ui(11),IntegralHeight=false,BorderStyle=BorderStyle.None,ForeColor=UiInk,BackColor=UiSurface};
-   foreach(var row in historyList.Items)list.Items.Add(row);
-   if(list.Items.Count==0)list.Items.Add("Aucune synchronisation enregistrée dans cette version.");
-   dialog.Controls.Add(list);dialog.ShowDialog(this);
+ void MaybeShowSetup(){if(setupPending&&!setupPrompted&&!busy&&!IsDisposed){setupPending=false;setupPrompted=true;BeginInvoke((Action)(()=>ShowSettings(true)));}} void ShowHistory(string previewPath=null){
+  using(Form dialog=new Form{Text="Historique des synchronisations",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Math.Min(D(720),Screen.PrimaryScreen.WorkingArea.Width-36),Math.Min(D(540),Screen.PrimaryScreen.WorkingArea.Height-50)),MinimumSize=new Size(D(460),D(320)),BackColor=UiCanvas,Font=Ui(10),AutoScaleMode=AutoScaleMode.None,ShowInTaskbar=false}){
+   dialog.Icon=Icon;
+   var top=new Panel{Dock=DockStyle.Top,Height=D(76),BackColor=UiSurface};var title=TextLabel("Historique",19,FontStyle.Bold);var desc=TextLabel("Synchronisations, changements confirmés et actions à effectuer.",10,FontStyle.Regular,true);top.Controls.Add(title);top.Controls.Add(desc);
+   top.Resize+=(a,b)=>{B(title,20,10,L(top.ClientSize.Width)-40,31);B(desc,21,43,L(top.ClientSize.Width)-42,26);};
+   var content=new TextBox{Dock=DockStyle.Fill,Multiline=true,ReadOnly=true,BorderStyle=BorderStyle.None,Font=Ui(11),BackColor=UiCanvas,ForeColor=UiInk,WordWrap=true,AccessibleName="Historique détaillé des synchronisations",ScrollBars=ScrollBars.Vertical};
+   var lines=new List<string>();
+   if(historyList.Items.Count<=1)lines.Add("Aucune synchronisation enregistrée. Les prochains résultats apparaîtront ici.");
+   else foreach(var row in historyList.Items){
+    string line=Convert.ToString(row).Replace("\a","·");
+    if(!line.StartsWith(" ")&&lines.Count>0)lines.Add("");
+    lines.Add(line);
+   }
+   content.Lines=lines.ToArray();content.SelectionStart=0;content.SelectionLength=0;
+   var contentHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(D(22),D(18),D(18),D(12)),BackColor=UiCanvas};contentHost.Controls.Add(content);
+      var bottom=new Panel{Dock=DockStyle.Bottom,Height=D(62),BackColor=UiSurface};var close=new PillButton{Text="Fermer",DialogResult=DialogResult.OK};StyleButton(close,true);bottom.Controls.Add(close);bottom.Resize+=(a,b)=>B(close,L(bottom.ClientSize.Width)-136,12,116,38);
+   dialog.Controls.Add(contentHost);dialog.Controls.Add(bottom);dialog.Controls.Add(top);dialog.AcceptButton=close;dialog.CancelButton=close;
+   if(previewPath!=null){dialog.Show();Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;}
+   dialog.ShowDialog(this);
+  }
+ }
+ void ShowNotice(string title,string message,Color tone,string previewPath=null){
+  using(Form dialog=new Form{Text="Assistant Planning",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Math.Min(D(550),Screen.PrimaryScreen.WorkingArea.Width-32),Math.Min(D(340),Screen.PrimaryScreen.WorkingArea.Height-48)),MinimumSize=new Size(D(400),D(250)),BackColor=UiCanvas,Font=Ui(10),AutoScaleMode=AutoScaleMode.None,ShowInTaskbar=false}){
+   dialog.Icon=Icon;var headerPanel=new Panel{Dock=DockStyle.Top,Height=D(67),BackColor=UiSurface};
+   var label=TextLabel(title,16,FontStyle.Bold);label.ForeColor=PremiumTheme.Text(tone);headerPanel.Controls.Add(label);headerPanel.Resize+=(a,b)=>B(label,20,12,L(headerPanel.ClientSize.Width)-40,42);
+   var detailBox=new TextBox{Dock=DockStyle.Fill,Multiline=true,ScrollBars=ScrollBars.Vertical,ReadOnly=true,BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk,Font=Ui(11),WordWrap=true,Text=message.Replace("\r\n","\n").Replace("\n",Environment.NewLine),AccessibleName="Détails et prochaine action"};
+   var bottom=new Panel{Dock=DockStyle.Bottom,Height=D(62),BackColor=UiSurface};var close=new PillButton{Text="Compris",DialogResult=DialogResult.OK};StyleButton(close,true);bottom.Controls.Add(close);bottom.Resize+=(a,b)=>B(close,L(bottom.ClientSize.Width)-136,12,116,38);
+   var detailHost=new Panel{Dock=DockStyle.Fill,Padding=new Padding(D(22),D(18),D(18),D(12)),BackColor=UiCanvas};detailHost.Controls.Add(detailBox);dialog.Controls.Add(detailHost);dialog.Controls.Add(bottom);dialog.Controls.Add(headerPanel);dialog.AcceptButton=close;dialog.CancelButton=close;dialog.Shown+=(a,b)=>{close.Focus();detailBox.SelectionLength=0;detailBox.SelectionStart=0;};
+   if(previewPath!=null){dialog.Show();Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;}
+   dialog.ShowDialog(this);
   }
  }
  void ShowError(string message){
-  status.ForeColor=Color.Firebrick;status.Text=message;
-  MessageBox.Show(this,message,"Assistant Planning",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+  status.ForeColor=PremiumTheme.Text(PremiumTheme.Error);status.Text=message;
+  ShowNotice("Action à vérifier",message,PremiumTheme.Error);
+ }
+ public void PreviewSecondary(string name,string output){
+  PreviewDesign("partial");if(name=="history")ShowHistory(output);else if(name=="credentials")ConfigureDendreo(output);else ShowNotice("Synchronisation partielle","Google Agenda : synchronisé (1 ajout, 1 retrait).\n\nDendreo : connexion expirée. Reconnectez Dendreo depuis l’accueil puis relancez. Les événements existants sont conservés.",PremiumTheme.Warning,output);
  }
  static bool Flag(Dictionary<string,object> value,string key){return value!=null&&value.ContainsKey(key)&&Convert.ToBoolean(value[key]);}
  bool Badge(Label label,string name,Dictionary<string,object> state){
   bool connected=Flag(state,"connected")&&!Flag(state,"temporary");
-  label.Text=connected?"\u2705 "+name+" connect\u00E9":(Flag(state,"temporary")?name+" : connexion a verifier":(Flag(state,"reconnect")?name+" : reconnexion necessaire":name+" : a connecter"));
-  bool gmailMissing=state!=null&&state.ContainsKey("reason")&&Convert.ToString(state["reason"])=="gmail_scope_required";if(gmailMissing)label.Text="Google Agenda OK - Gmail a reconnecter";label.ForeColor=SystemInformation.HighContrast?SystemColors.WindowText:(gmailMissing?Color.DarkOrange:(connected?Color.ForestGreen:UiMuted));label.AccessibleDescription=label.Text;UpdateConnectionAction(label,connected);return connected;
+  label.Text=connected?"Connecté et vérifié":(Flag(state,"temporary")?"Service à vérifier":(Flag(state,"reconnect")?"Session expirée · Reconnecter":"Connexion nécessaire"));
+  bool gmailMissing=state!=null&&state.ContainsKey("reason")&&Convert.ToString(state["reason"])=="gmail_scope_required";if(gmailMissing)label.Text="Agenda OK · Gmail à reconnecter";label.ForeColor=PremiumTheme.Text(gmailMissing||Flag(state,"reconnect")?PremiumTheme.Warning:connected?PremiumTheme.Success:UiMuted);label.AccessibleDescription=label.Text;UpdateConnectionAction(label,connected);return connected;
  }
  void ApplyStatus(Dictionary<string,object> response){
   if(response.ContainsKey("profile"))ApplyDeployment(response["profile"] as Dictionary<string,object>); bool google=syncMode=="dendreo-only"||Badge(googleBadge,"Google",response["googleStatus"] as Dictionary<string,object>);
   bool agatt=Badge(agattBadge,"AGATT",response["agattStatus"] as Dictionary<string,object>);
   bool dendreo=syncMode=="google-only"||Badge(dendreoBadge,"Dendreo",response["dendreoStatus"] as Dictionary<string,object>);
-  summary.Text=!profileCompatible?"Adresse à valider avant connexion":google&&agatt&&dendreo?"Connexions nécessaires vérifiées":"Une connexion reste à vérifier";
-  lastCheck.Text="V\u00e9rification : "+DateTime.Now.ToString("dd/MM HH:mm")+"  |  Auto : "+ScheduleSummary();
+  int connectedCount=(agatt?1:0)+(syncMode!="dendreo-only"&&google?1:0)+(syncMode!="google-only"&&dendreo?1:0),total=syncMode=="google-dendreo"?3:2;summary.Text=!profileCompatible?"Adresse à valider avant connexion":connectedCount+" / "+total+" connexions vérifiées";summary.ForeColor=PremiumTheme.Text(connectedCount==total&&profileCompatible?PremiumTheme.Success:PremiumTheme.Warning);if(!profileCompatible){agattBadge.Text="Adresse à valider";googleBadge.Text="Non vérifié";dendreoBadge.Text="Non vérifié";reposCard.Enabled=false;}else reposCard.Enabled=true;
+  lastCheck.Text=ScheduleSummary()+"\nVérifié le "+DateTime.Now.ToString("dd/MM à HH:mm");
   status.Text="";
   var last=response.ContainsKey("lastRun")?response["lastRun"] as Dictionary<string,object>:null;
   if(last!=null){
    DateTimeOffset dt;string when=DateTimeOffset.TryParse(Convert.ToString(last["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"inconnue";
    bool partial=last.ContainsKey("status")&&Convert.ToString(last["status"])=="partial";
-   lastRun.Text="Derni\u00e8re synchronisation : "+(Flag(last,"ok")?"r\u00e9ussie":partial?"partielle":"interrompue")+" \u2022 "+when;
-   lastRun.ForeColor=Flag(last,"ok")?Color.ForestGreen:partial?Color.DarkOrange:Color.Firebrick;
+   lastRun.Text=(Flag(last,"ok")?"Réussie":partial?"Partielle":"Interrompue")+" · "+when;
+   lastRun.ForeColor=PremiumTheme.Text(Flag(last,"ok")?PremiumTheme.Success:partial?PremiumTheme.Warning:PremiumTheme.Error);
    if(last.ContainsKey("message")&&!String.IsNullOrWhiteSpace(Convert.ToString(last["message"])))status.Text=Convert.ToString(last["message"]);
    else if(!Flag(last,"ok")&&last.ContainsKey("error"))status.Text="Blocage : "+Convert.ToString(last["error"]);
    else if(last.ContainsKey("summary")){var m=last["summary"] as Dictionary<string,object>;if(m!=null&&m.ContainsKey("guardsAnalyzed"))status.Text=Convert.ToString(m["guardsAnalyzed"])+" gardes analys\u00e9es";}
    status.ForeColor=lastRun.ForeColor;
   }
-  var dashboard=response.ContainsKey("dashboard")?response["dashboard"] as Dictionary<string,object>:null;
-  if(dashboard!=null&&dashboard.ContainsKey("upcoming")){var rows=dashboard["upcoming"] as IEnumerable; var lines=new List<string>(); if(rows!=null)foreach(var row in rows){var d=row as Dictionary<string,object>;if(d==null)continue;DateTime day;if(!DateTime.TryParse(Convert.ToString(d["date"]),out day)||day.Date<DateTime.Today)continue;lines.Add(day.ToString("dd/MM")+" "+Convert.ToString(d["code"])+" "+Convert.ToString(d["start"]));if(lines.Count==3)break;}upcoming.Text=lines.Count>0?"Prochaines occupations : "+String.Join("  •  ",lines.ToArray()):"Aucune prochaine occupation dans le dernier rapport.";}
+  if(last==null){lastRun.Text="Pas encore de synchronisation";lastRun.ForeColor=UiMuted;status.Text=profileCompatible?"Connectez les services nécessaires, puis lancez votre première synchronisation.":"Ouvrez Paramètres et corrigez le portail avant toute synchronisation.";} var dashboard=response.ContainsKey("dashboard")?response["dashboard"] as Dictionary<string,object>:null;
+  if(dashboard!=null&&dashboard.ContainsKey("upcoming")){var rows=dashboard["upcoming"] as IEnumerable; var lines=new List<string>(); if(rows!=null)foreach(var row in rows){var d=row as Dictionary<string,object>;if(d==null)continue;DateTime day;if(!DateTime.TryParse(Convert.ToString(d["date"]),out day)||day.Date<DateTime.Today)continue;lines.Add(day.ToString("dd/MM")+" "+Convert.ToString(d["code"])+" "+Convert.ToString(d["start"]));if(lines.Count==3)break;}upcoming.Text=lines.Count>0?String.Join("  ·  ",lines.ToArray()):last==null?"En attente du premier planning.":"Aucune occupation dans le dernier rapport.";}
   historyList.Items.Clear(); if(dashboard!=null&&dashboard.ContainsKey("monthly")){var rows=dashboard["monthly"] as IEnumerable; if(rows!=null){historyList.Items.Add("BILAN DES GARDES PLANIFIÉES (période synchronisée)");foreach(var m in rows){var d=m as Dictionary<string,object>;if(d!=null)historyList.Items.Add("   "+Convert.ToString(d["month"])+" : "+Convert.ToString(d["guards"])+" gardes • "+(Convert.ToDouble(d["plannedMinutes"])/60).ToString("0.#")+" h prévues");}}} if(dashboard!=null&&dashboard.ContainsKey("uncertainDates")){var uncertain=dashboard["uncertainDates"] as IEnumerable;if(uncertain!=null){int count=0;foreach(var x in uncertain){if(count==0)historyList.Items.Add("OCCUPATIONS NON IMPORTÉES (codes ou horaires non confirmés)");historyList.Items.Add("   "+Convert.ToString(x));count++;}}} historyList.Items.Add("HISTORIQUE");var records=response.ContainsKey("history")?response["history"] as IEnumerable:null;
   if(records!=null)foreach(var row in records){var h=row as Dictionary<string,object>;if(h==null)continue;DateTimeOffset dt;var when=DateTimeOffset.TryParse(Convert.ToString(h["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"Date inconnue";historyList.Items.Add(when+" \u2022 "+(Flag(h,"ok")?"R\u00e9ussie":h.ContainsKey("status")&&Convert.ToString(h["status"])=="partial"?"Partielle":"Interrompue"));var serviceRows=h.ContainsKey("services")?h["services"] as Dictionary<string,object>:null;if(serviceRows!=null)foreach(var pair in serviceRows){var val=pair.Value as Dictionary<string,object>;if(val!=null&&val.ContainsKey("status")&&Convert.ToString(val["status"])!="disabled"){historyList.Items.Add("   "+ServiceName(pair.Key)+" : "+ServiceState(Convert.ToString(val["status"]))+(val.ContainsKey("message")?" - "+Convert.ToString(val["message"]):""));if(val.ContainsKey("action"))historyList.Items.Add("       "+Convert.ToString(val["action"]));}}var changes=h.ContainsKey("changes")?h["changes"] as IEnumerable:null;if(changes!=null)foreach(var change in changes){var c=change as Dictionary<string,object>;if(c!=null)historyList.Items.Add("   "+Convert.ToString(c["service"])+" : "+OperationLabel(Convert.ToString(c["operation"]))+" • "+Convert.ToString(c["date"]));}}
-  updatingRepos=true;reposCheck.Checked=Flag(response,"reposCompensatoire");updatingRepos=false; if(Flag(response,"setupRequired")&&!setupPrompted)setupPending=true; MaybeShowSetup();
+  updatingRepos=true;reposCheck.Checked=Flag(response,"reposCompensatoire");updatingRepos=false; if(Flag(response,"setupRequired")&&!setupPrompted)setupPending=true;MaybeShowSetup();LayoutDashboard();
  }
 }
-
 internal sealed class Planning28Agenda:UserControl {
  sealed class Entry {public DateTime Day;public string Title,Hours,Start;public bool Unavailable;public Rectangle Bounds;}
   sealed class Surface:Panel {
@@ -598,14 +839,14 @@ internal sealed class Planning28Agenda:UserControl {
  }
  readonly Surface canvas=new Surface();
  readonly TextBox detail=new TextBox();
- readonly ToolTip tooltip=new ToolTip();
+ readonly ToolTip tooltip=new PremiumToolTip();
  readonly List<Entry> entries=new List<Entry>();
- readonly Rectangle[] days=new Rectangle[28];
+ readonly Rectangle[] days=new Rectangle[28];readonly Dictionary<DateTime,List<Entry>> dayEntries=new Dictionary<DateTime,List<Entry>>();readonly List<Entry> noEntries=new List<Entry>();
  readonly System.Globalization.CultureInfo french=System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
- readonly DateTime first;
+ readonly DateTime first;readonly float scale,fonts;int P(float n){return Math.Max(1,(int)Math.Round(n*scale));}Font F(float n,FontStyle style=FontStyle.Regular){return new Font("Segoe UI",n*fonts,style);}
  Entry selected;DateTime selectedDay=DateTime.MinValue;
- public Planning28Agenda(Dictionary<string,object> response){
-  Font=new Font("Segoe UI",10);BackColor=Color.White;
+ public Planning28Agenda(Dictionary<string,object> response):this(response,1f,1f){} public Planning28Agenda(Dictionary<string,object> response,float dpi,float fontScale){scale=dpi;fonts=fontScale;
+  Font=F(10);BackColor=PremiumTheme.Background(PremiumTheme.Surface);
   first=DateTime.ParseExact(Value(response,"from"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
   foreach(object item in Items(response.ContainsKey("events")?response["events"]:null)){
    var ev=item as Dictionary<string,object>;if(ev==null)continue;
@@ -616,10 +857,10 @@ internal sealed class Planning28Agenda:UserControl {
     entries.Add(new Entry{Day=day,Title=String.IsNullOrWhiteSpace(title)?"Événement sans intitulé":title,Start=start,Hours=start=="00:00"&&end=="00:00"?"Toute la journée":start+" – "+end,Unavailable=ev.ContainsKey("indispo")&&Convert.ToBoolean(ev["indispo"])});
    }
   }
-  entries.Sort((a,b)=>{int day=a.Day.CompareTo(b.Day);return day!=0?day:String.CompareOrdinal(a.Start,b.Start);});
-  detail.Dock=DockStyle.Bottom;detail.Height=86;detail.Multiline=true;detail.ReadOnly=true;detail.ScrollBars=ScrollBars.Vertical;detail.BackColor=Color.FromArgb(248,249,252);detail.BorderStyle=BorderStyle.FixedSingle;detail.Font=new Font("Segoe UI",10);
+  entries.Sort((a,b)=>{int day=a.Day.CompareTo(b.Day);return day!=0?day:String.CompareOrdinal(a.Start,b.Start);});foreach(var e in entries){List<Entry> list;if(!dayEntries.TryGetValue(e.Day,out list)){list=new List<Entry>();dayEntries.Add(e.Day,list);}list.Add(e);}
+  detail.Dock=DockStyle.Bottom;detail.Height=P(86);detail.Multiline=true;detail.ReadOnly=true;detail.ScrollBars=ScrollBars.Vertical;detail.BackColor=PremiumTheme.Background(PremiumTheme.Canvas);detail.BorderStyle=BorderStyle.FixedSingle;detail.Font=F(10);
   detail.Text="Cliquez sur un événement pour lire son intitulé complet, ou sur une date pour voir tout ce qui est prévu ce jour-là.";
-  canvas.Dock=DockStyle.Fill;canvas.BackColor=Color.White;canvas.Paint+=PaintPlanning;canvas.MouseClick+=SelectEntry;canvas.MouseMove+=HoverEntry;
+  canvas.Dock=DockStyle.Fill;canvas.BackColor=PremiumTheme.Background(PremiumTheme.Surface);canvas.Paint+=PaintPlanning;canvas.MouseClick+=SelectEntry;canvas.MouseMove+=HoverEntry;
   Controls.Add(canvas);Controls.Add(detail);
     canvas.Resize+=(s,e)=>LayoutPlanning();
   canvas.Enter+=(s,e)=>{if(selectedDay==DateTime.MinValue)SelectDay(first);canvas.Invalidate();};
@@ -633,7 +874,7 @@ internal sealed class Planning28Agenda:UserControl {
  }
  static string Value(Dictionary<string,object> data,string key){return data.ContainsKey(key)?Convert.ToString(data[key]):"";}
  static IEnumerable Items(object value){return value as IEnumerable??new object[0];}
- List<Entry> ForDay(DateTime day){return entries.FindAll(entry=>entry.Day==day);}
+ List<Entry> ForDay(DateTime day){List<Entry> list;return dayEntries.TryGetValue(day,out list)?list:noEntries;}
  bool HasConflict(DateTime day){var events=ForDay(day);return events.Exists(entry=>entry.Unavailable)&&events.Exists(entry=>!entry.Unavailable);}
  string ConflictText(DateTime day){return HasConflict(day)?"CONFLIT : indisponibilité (rouge) et événement prévu (bleu) sur cette journée."+Environment.NewLine:"";}
  void LayoutPlanning(){
@@ -644,44 +885,44 @@ internal sealed class Planning28Agenda:UserControl {
    int right=(col+1)*canvas.ClientSize.Width/7,bottom=(row+1)*canvas.ClientSize.Height/4;
    Rectangle cell=new Rectangle(x+2,y+2,Math.Max(1,right-x-4),Math.Max(1,bottom-y-4));days[index]=cell;
    var events=ForDay(first.AddDays(index));
-   int contentTop=HasConflict(first.AddDays(index))?48:32;
-   int available=Math.Max(0,cell.Height-contentTop-3),count=Math.Min(events.Count,available/36);
-   int reserved=count<events.Count?20:0;
-   int cardHeight=count>0?Math.Min(100,(available-reserved)/count):0;
+   int contentTop=HasConflict(first.AddDays(index))?P(44):P(29);
+   int available=Math.Max(0,cell.Height-contentTop-3),count=Math.Min(events.Count,available/P(35));
+   int reserved=count<events.Count?P(18):0;while(count>0&&(available-reserved)/count<P(31)){count--;reserved=P(18);}
+   int cardHeight=count>0?Math.Min(P(100),(available-reserved)/count):0;
    for(int i=0;i<count;i++)events[i].Bounds=new Rectangle(cell.X+4,cell.Y+contentTop+i*cardHeight,Math.Max(1,cell.Width-8),Math.Max(1,cardHeight-3));
   }
   canvas.Invalidate();
  }
  void PaintPlanning(object sender,PaintEventArgs args){
-  Graphics g=args.Graphics;g.Clear(Color.White);
-  using(Font dayFont=new Font("Segoe UI",9,FontStyle.Bold))using(Font eventFont=new Font("Segoe UI",9)){
+  Graphics g=args.Graphics;g.Clear(PremiumTheme.Background(PremiumTheme.Surface));
+  using(Font dayFont=F(9,FontStyle.Bold))using(Font eventFont=F(9))using(Font badgeFont=F(8,FontStyle.Bold))using(Font hoursFont=F(8)){
    for(int index=0;index<28;index++){
     Rectangle cell=days[index];DateTime date=first.AddDays(index);bool conflict=HasConflict(date);
     bool weekend=date.DayOfWeek==DayOfWeek.Saturday||date.DayOfWeek==DayOfWeek.Sunday;
-    using(var brush=new SolidBrush(conflict?Color.FromArgb(255,248,235):(weekend?Color.FromArgb(248,249,250):Color.White)))g.FillRectangle(brush,cell);
+    using(var brush=new SolidBrush(PremiumTheme.Background(conflict?Color.FromArgb(255,248,235):(weekend?PremiumTheme.Canvas:PremiumTheme.Surface))))g.FillRectangle(brush,cell);
     using(var outline=VisualShape.Round(new RectangleF(cell.X,cell.Y,cell.Width,cell.Height),6))using(var border=new Pen(Color.FromArgb(224,227,234)))g.DrawPath(border,outline);
-    Rectangle heading=new Rectangle(cell.X+1,cell.Y+1,cell.Width-2,27);
+    Rectangle heading=new Rectangle(cell.X+1,cell.Y+1,cell.Width-2,Math.Min(P(27),cell.Height-2));
     using(var brush=new SolidBrush(date==DateTime.Today?Color.FromArgb(232,240,254):Color.FromArgb(245,247,249)))g.FillRectangle(brush,heading);
-    TextRenderer.DrawText(g,date.ToString("ddd dd/MM",french),dayFont,new Rectangle(heading.X+5,heading.Y+3,heading.Width-8,24),date==DateTime.Today?Color.FromArgb(26,115,232):Color.FromArgb(60,64,67),TextFormatFlags.NoPrefix);
+    TextRenderer.DrawText(g,date.ToString("ddd dd/MM",french),dayFont,new Rectangle(heading.X+P(4),heading.Y+P(2),Math.Max(1,heading.Width-P(8)),P(24)),date==DateTime.Today?Color.FromArgb(26,115,232):Color.FromArgb(60,64,67),TextFormatFlags.NoPrefix);
     if(conflict){
-     using(Font badge=new Font("Segoe UI",8,FontStyle.Bold))TextRenderer.DrawText(g,"! CONFLIT",badge,new Rectangle(cell.X+3,cell.Y+28,cell.Width-6,18),Color.FromArgb(164,71,0),TextFormatFlags.NoPrefix|TextFormatFlags.HorizontalCenter);
+     TextRenderer.DrawText(g,"! CONFLIT",badgeFont,new Rectangle(cell.X+P(3),cell.Y+P(27),Math.Max(1,cell.Width-P(6)),P(17)),PremiumTheme.Text(PremiumTheme.Warning),TextFormatFlags.NoPrefix|TextFormatFlags.HorizontalCenter);
     }
     if(date==selectedDay)using(Pen pen=new Pen(Color.FromArgb(0,94,196),canvas.Focused?2:1)){Rectangle outline=cell;outline.Inflate(-3,-3);g.DrawRectangle(pen,outline);}
     var events=ForDay(date);int visible=0;
     foreach(var entry in events){
      if(entry.Bounds.IsEmpty)continue;visible++;
-     Color color=entry.Unavailable?Color.FromArgb(252,232,230):Color.FromArgb(210,227,252);
+     Color color=PremiumTheme.Background(entry.Unavailable?Color.FromArgb(252,232,230):PremiumTheme.Soft);
      using(var brush=new SolidBrush(color))using(var shape=VisualShape.Round(entry.Bounds,5))g.FillPath(brush,shape);
      using(var brush=new SolidBrush(entry.Unavailable?Color.FromArgb(217,48,37):Color.FromArgb(26,115,232)))g.FillRectangle(brush,entry.Bounds.X,entry.Bounds.Y,3,entry.Bounds.Height);
      if(entry==selected)using(Pen pen=new Pen(Color.FromArgb(26,115,232),2))g.DrawRectangle(pen,entry.Bounds);
-     Rectangle text=new Rectangle(entry.Bounds.X+6,entry.Bounds.Y+3,Math.Max(1,entry.Bounds.Width-10),Math.Max(1,entry.Bounds.Height-6));
-          using(Font hoursFont=new Font("Segoe UI",8))TextRenderer.DrawText(g,entry.Hours.Replace(" – ","–"),hoursFont,new Rectangle(text.X,text.Y,text.Width,16),Color.FromArgb(32,33,36),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+     Rectangle text=new Rectangle(entry.Bounds.X+P(5),entry.Bounds.Y+P(2),Math.Max(1,entry.Bounds.Width-P(9)),Math.Max(1,entry.Bounds.Height-P(4)));
+          TextRenderer.DrawText(g,entry.Hours.Replace(" – ","–"),hoursFont,new Rectangle(text.X,text.Y,text.Width,P(15)),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
      string visual=Regex.Replace(entry.Title.Replace("[SDIS-BOT]","").Replace("📅","").Replace("❌",""),@"\s+"," ").Trim();
-     TextRenderer.DrawText(g,visual,eventFont,new Rectangle(text.X,text.Y+16,text.Width,Math.Max(1,text.Height-16)),Color.FromArgb(32,33,36),TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+     TextRenderer.DrawText(g,visual,eventFont,new Rectangle(text.X,text.Y+P(15),text.Width,Math.Max(1,text.Height-P(15))),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
     }
-    if(events.Count==0)TextRenderer.DrawText(g,"Libre",eventFont,new Rectangle(cell.X+6,cell.Y+37,cell.Width-10,22),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
+    if(events.Count==0&&cell.Height>=P(54))TextRenderer.DrawText(g,"Libre",eventFont,new Rectangle(cell.X+P(5),cell.Y+P(34),Math.Max(1,cell.Width-P(10)),P(20)),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
     if(conflict)using(Pen pen=new Pen(Color.FromArgb(234,134,0),2))g.DrawRectangle(pen,cell);
-    if(visible<events.Count)TextRenderer.DrawText(g,"+ "+(events.Count-visible)+" événement(s) • cliquer",eventFont,new Rectangle(cell.X+5,cell.Bottom-22,cell.Width-8,20),Color.FromArgb(26,115,232),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+    if(visible<events.Count&&cell.Height>=P(45))TextRenderer.DrawText(g,"+ "+(events.Count-visible)+" événement(s) • cliquer",eventFont,new Rectangle(cell.X+P(4),Math.Max(cell.Y+P(27),cell.Bottom-P(20)),Math.Max(1,cell.Width-P(8)),P(18)),Color.FromArgb(26,115,232),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    }
   }
  }

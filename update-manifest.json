@@ -1,9 +1,9 @@
 {
   "app": {
-    "sha256": "f55d7f124ae3d7a6e07c998e839d895e079b51fabaa63a87d9da9b40fdc4ac2f",
-    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.65/AssistantPlanning-app.zip",
-    "size": 253584524
+    "sha256": "9dc5298a95a898f4ce378f9016a5288f276215ad48bf4b310a085d08d0d18ae5",
+    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.66/AssistantPlanning-app.zip",
+    "size": 253600618
   },
-  "version": "1.0.65",
+  "version": "1.0.66",
   "channel": "stable"
 }

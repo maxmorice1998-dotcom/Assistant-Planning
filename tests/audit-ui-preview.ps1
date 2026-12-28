@@ -16,7 +16,7 @@ try{
  if($detail -notmatch 'Google : 1' -or $detail -notmatch 'Dendreo : 0' -or $detail -notmatch 'partielle'){throw 'Confirmed partial result counts missing'}
  $type.GetMethod('ApplyStatus',$flags).Invoke($form,[object[]]@($data))|Out-Null
  $last=$type.GetField('lastRun',$flags).GetValue($form)
- if($last.Text -notmatch 'partielle' -or $last.ForeColor -ne [Drawing.Color]::DarkOrange){throw 'Partial status not visible'}
+ if($last.Text -notmatch 'partielle' -or $last.ForeColor -ne [Drawing.Color]::FromArgb(149,85,0)){throw 'Partial status not visible'}
  $history=$type.GetField('historyList',$flags).GetValue($form)
  if(-not(($history.Items|Out-String) -match 'Reconnectez Dendreo')){throw 'Recovery action not visible'}
  $form.Opacity=0;$form.Show();[Windows.Forms.Application]::DoEvents()
