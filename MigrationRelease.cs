@@ -1,1 +1,1 @@
-[assembly:System.Reflection.AssemblyFileVersion("1.0.69.0")] internal static class MigrationRelease { public const string Version="1.0.69"; public const string PackageSha256="38f8f04d9247aca7240af965819ad92f93ae13df991c2be5a1c8036a02ca8239"; public const long PackageSize=261242152L; }
+[assembly:System.Reflection.AssemblyFileVersion("1.0.69.0")] internal static class MigrationRelease { public const string Version="1.0.69"; public const string PackageSha256="bd91e8b384357ca7b6306a08df3f7a6cfad19059db66d0c7159da6bc7a7dfc93"; public const long PackageSize=261242893L; }

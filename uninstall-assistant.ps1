@@ -1,7 +1,7 @@
 ﻿param(
  [ValidateSet('Execute','FixturePlan','FixtureExecute')][string]$Mode='Execute',
  [string]$InstallRoot,[string]$WorkRoot,[string]$Nonce,[int]$ParentId,
- [switch]$DeleteData,[switch]$DeleteBackup,[string]$FixtureRoot,[switch]$Cancel
+ [switch]$DeleteData,[switch]$DeleteBackup,[string]$FixtureRoot,[switch]$Cancel,[switch]$RequireDecision,[int]$DecisionTimeoutSeconds=30
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'recover-update.ps1') -Library
@@ -68,7 +68,9 @@ function Lock-Both([string]$data){$created=@();try{foreach($n in @('sync.lock','
 function Unlock-Owned([string]$file){try{$m=Read-Json $file;if($m.pid -eq $PID -and $m.nonce -eq $Nonce -and $m.type -eq 'uninstall'){[IO.File]::Delete($file)}}catch{}}
 function Remove-Verified([string]$path,[string]$expected){Assert-Exact $path $expected;Assert-Parents $path;Assert-PlainTree $path;[IO.Directory]::Delete($path,$true)}
 function Preflight([int]$allowed){Assert-Parents $app;Assert-Parents $data;Check-Locks $data;$j=Read-Recovery $data $app;$manifest=Verify-Program $app $j;if($DeleteData){Verify-Data $data};$backup=if($DeleteBackup){Verify-Backup $app $j}else{''};Check-Processes $app $allowed;$objects=Owned-Objects $app $exe $sid;return [pscustomobject]@{manifest=$manifest;backup=$backup;objects=$objects}}
-function Status([string]$state,[string]$code){if($fixture){return};$p=Join-Path $work 'status.json';Write-AtomicJson $p @{state=$state;code=$code}}
+function Status([string]$state,[string]$code){if($fixture -and !$RequireDecision){return};$p=Join-Path $work 'status.json';Write-AtomicJson $p @{state=$state;code=$code}}
+function Read-Decision([string]$work,[string]$nonce,[int]$parentId){$file=Join-Path $work 'decision.json';if(!(Test-Path -LiteralPath $file)){return ''};Assert-PlainTree $file;try{$d=Read-Json $file}catch{throw 'DECISION_INVALID'};if($d.nonce -cne $nonce -or $d.parentPid -ne $parentId -or $d.decision -cnotin @('proceed','cancel')){throw 'DECISION_INVALID'};return [string]$d.decision}
+function Wait-Decision([string]$work,[string]$nonce,[int]$parentId,$start,[int]$timeout){$until=(Get-Date).AddSeconds($timeout);do{$decision=Read-Decision $work $nonce $parentId;if($decision -eq 'cancel'){throw 'USER_CANCELLED'};if($decision -eq 'proceed'){return};$p=Get-Process -Id $parentId -ErrorAction SilentlyContinue;if(!$p -or $p.StartTime -ne $start){throw 'CONFIRMATION_MISSING'};Start-Sleep -Milliseconds 100}while((Get-Date) -lt $until);throw 'CONFIRMATION_MISSING'}
 $script:undo=$null
 function Remove-WindowsObjects($current){
  if($fixture){$st=Read-Json (Join-Path $FixtureRoot 'windows-state.json');$script:undo=@{fixture=($st|ConvertTo-Json -Depth 10 -Compress)};$st.task=$null;Write-AtomicJson (Join-Path $FixtureRoot 'windows-state.json') $st;if($st.failCleanup){throw 'WINDOWS_CLEANUP_FAILED'};$st.links=@();$st.registry=$null;Write-AtomicJson (Join-Path $FixtureRoot 'windows-state.json') $st;return}
@@ -92,8 +94,9 @@ if($fixture){
  $FixtureRoot=Full $FixtureRoot;$dev=Full $PSScriptRoot
  if($FixtureRoot -notmatch ('^'+[regex]::Escape($dev)+'\\\.uninstall-fixture-[0-9a-f]{32}$') -or !(Test-Path -LiteralPath (Join-Path $FixtureRoot 'FIXTURE_ONLY'))){throw 'FIXTURE_PATH'}
  Assert-Parents $FixtureRoot
- $app=Join-Path $FixtureRoot 'Assistant Planning';$data=Join-Path $FixtureRoot 'SDIS-Bot-Collegues';$sid='S-1-5-21-FAKE';$work=$FixtureRoot;$Nonce=[guid]::NewGuid().ToString('N')
+ $app=Join-Path $FixtureRoot 'Assistant Planning';$data=Join-Path $FixtureRoot 'SDIS-Bot-Collegues';$sid='S-1-5-21-FAKE';$work=$FixtureRoot;if($RequireDecision){if($Nonce -notmatch '^[0-9a-f]{32}$' -or $DecisionTimeoutSeconds -lt 1 -or $DecisionTimeoutSeconds -gt 10 -or $ParentId -le 0){throw 'FIXTURE_ONLY'};$parent=Get-Process -Id $ParentId -ErrorAction Stop;$parentStart=$parent.StartTime}else{$Nonce=[guid]::NewGuid().ToString('N')}
 }else{
+ if($RequireDecision -or $DecisionTimeoutSeconds -ne 30){throw 'FIXTURE_ONLY'}
  if($env:SDIS_COLLEAGUES_TEST_DIR -or (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'DEV_ONLY'))){throw 'DEV_ONLY'}
  $local=[Environment]::GetFolderPath('LocalApplicationData');if(!$local){throw 'PATH_INVALID'}
  $app=Join-Path $local 'Assistant Planning';$data=Join-Path $local 'SDIS-Bot-Collegues';$sid=[Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -106,11 +109,11 @@ $exe=Join-Path $app 'SDIS-Collegues.exe'
 if($Cancel){[pscustomobject]@{ok=$true;cancelled=$true}|ConvertTo-Json -Compress;return}
 $locks=@();$moved='';$dataMoved='';$backupMoved='';$phase='preflight';$ok=$false
 try {
- $plan=Preflight $ParentId;$hadData=Test-Path -LiteralPath $data
- if($Mode -eq 'FixturePlan'){[pscustomobject]@{ok=$true;keepData=![bool]$DeleteData;keepBackup=![bool]$DeleteBackup}|ConvertTo-Json -Compress;return}
+ $preflightWatch=[Diagnostics.Stopwatch]::StartNew();$plan=Preflight $ParentId;$preflightWatch.Stop();$preflightMs=$preflightWatch.ElapsedMilliseconds;$hadData=Test-Path -LiteralPath $data
+ if($Mode -eq 'FixturePlan'){[pscustomobject]@{ok=$true;keepData=![bool]$DeleteData;keepBackup=![bool]$DeleteBackup;preflightMs=$preflightMs}|ConvertTo-Json -Compress;return}
  if(!(Test-Path -LiteralPath $data)){New-Item -ItemType Directory -Path $data|Out-Null}
  $locks=Lock-Both $data
- if(!$fixture){Status 'ready' ''; $until=(Get-Date).AddSeconds(30);while((Get-Date) -lt $until){$p=Get-Process -Id $ParentId -ErrorAction SilentlyContinue;if(!$p -or $p.StartTime -ne $parentStart){break};Start-Sleep -Milliseconds 200};$p=Get-Process -Id $ParentId -ErrorAction SilentlyContinue;if($p -and $p.StartTime -eq $parentStart){throw 'PARENT_ACTIVE'}}
+ if(!$fixture -or $RequireDecision){Status 'ready' '';Wait-Decision $work $Nonce $ParentId $parentStart $DecisionTimeoutSeconds;$until=(Get-Date).AddSeconds(30);while((Get-Date) -lt $until){$p=Get-Process -Id $ParentId -ErrorAction SilentlyContinue;if(!$p -or $p.StartTime -ne $parentStart){break};Start-Sleep -Milliseconds 200};$p=Get-Process -Id $ParentId -ErrorAction SilentlyContinue;if($p -and $p.StartTime -eq $parentStart){throw 'PARENT_ACTIVE'};if((Read-Decision $work $Nonce $ParentId) -ne 'proceed'){throw 'CONFIRMATION_MISSING'}}
  Check-Processes $app 0;foreach($n in @("support-send.lock","support-data.lock","diagnostic-send.lock","sync-error-mail.lock")){if(Test-Path -LiteralPath (Join-Path $data $n)){throw "OPERATION_ACTIVE"}};$j=Read-Recovery $data $app;if(!(Test-TreeManifest $app $plan.manifest)){throw 'PROGRAM_CHANGED'}
  $objects=Owned-Objects $app $exe $sid
  if($DeleteData -and $hadData){Verify-Data $data}
@@ -123,12 +126,12 @@ try {
  $phase='remove-program';Remove-Verified $moved $quarantine;$moved=''
  if($DeleteBackup){$phase='remove-backup';$backupMoved=$plan.backup;Assert-Exact $backupMoved $confirmedBackup;if(!(Test-TreeManifest $backupMoved $j.oldManifest)){throw 'BACKUP_UNVERIFIED'};Remove-Verified $backupMoved $confirmedBackup;$backupMoved=''}
  if($DeleteData){$phase='remove-data';if($hadData){Verify-Data $data};foreach($f in $locks){Unlock-Owned $f};$locks=@();$dataMoved=$data+'.uninstall-'+$Nonce;Assert-Exact $dataMoved ($data+'.uninstall-'+$Nonce);if(Test-Path -LiteralPath $dataMoved){throw 'QUARANTINE_EXISTS'};[IO.Directory]::Move($data,$dataMoved);Remove-Verified $dataMoved ($data+'.uninstall-'+$Nonce);$dataMoved=''}
- $ok=$true;Status 'done' '';[pscustomobject]@{ok=$true;programRemoved=$true;keptData=![bool]$DeleteData;keptBackup=![bool]$DeleteBackup}|ConvertTo-Json -Compress
+ $ok=$true;Status 'done' '';[pscustomobject]@{ok=$true;programRemoved=$true;keptData=![bool]$DeleteData;keptBackup=![bool]$DeleteBackup;preflightMs=$preflightMs}|ConvertTo-Json -Compress
 }catch{
  $code=[string]$_.Exception.Message
  if($code -notmatch '^[A-Z_]{3,48}$'){$code='UNINSTALL_FAILED'}
  if($moved -and $phase -in @('withdraw-program','windows-cleanup','verify-quarantine') -and (Test-Path -LiteralPath $moved) -and !(Test-Path -LiteralPath $app)){try{Assert-Exact $moved $quarantine;Assert-Parents $moved;[IO.Directory]::Move($moved,$app);$moved='';Undo-WindowsObjects}catch{$code='RECOVERY_REQUIRED'}}
- Status 'failed' $code;[pscustomobject]@{ok=$false;code=$code;phase=$phase;programPresent=(Test-Path -LiteralPath $app);dataPresent=(Test-Path -LiteralPath $data)}|ConvertTo-Json -Compress
+ Status 'failed' $code;[pscustomobject]@{ok=$false;code=$code;phase=$phase;programPresent=(Test-Path -LiteralPath $app);dataPresent=(Test-Path -LiteralPath $data);preflightMs=$preflightMs}|ConvertTo-Json -Compress
 }finally{foreach($f in $locks){Unlock-Owned $f}}
 if(!$fixture){Add-Type -AssemblyName System.Windows.Forms;if($ok){[Windows.Forms.MessageBox]::Show("Assistant Planning a été désinstallé. Aucune modification apportée aux agendas en ligne.","Assistant Planning",'OK','Information')|Out-Null}else{[Windows.Forms.MessageBox]::Show("Désinstallation non confirmée. Certains éléments peuvent être conservés. Ne supprimez pas manuellement les sauvegardes. Code : "+$code,"Assistant Planning",'OK','Warning')|Out-Null}}
 if(!$ok){exit 1}

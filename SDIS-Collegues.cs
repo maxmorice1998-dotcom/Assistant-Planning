@@ -839,6 +839,9 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    return LaunchUninstall(remove.Checked,backup.Checked);
   }
  }
+ bool WriteUninstallDecision(string work,string nonce,string decision){
+  try{string final=Path.Combine(work,"decision.json"),temp=Path.Combine(work,"decision-"+nonce+".tmp");byte[] bytes=Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string,object>{{"nonce",nonce},{"parentPid",Process.GetCurrentProcess().Id},{"decision",decision}}));using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}File.Move(temp,final);return true;}catch{return false;}
+ }
  bool LaunchUninstall(bool deleteData,bool deleteBackup){
   string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);string expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Assistant Planning");
   if(File.Exists(Path.Combine(root,"DEV_ONLY"))||!String.Equals(root,expected,StringComparison.OrdinalIgnoreCase)){ShowNotice("Désinstallation indisponible","Cette copie de test ne peut pas désinstaller un logiciel.",PremiumTheme.Error);return false;}
@@ -851,7 +854,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    worker=Process.Start(new ProcessStartInfo(ps,args){WorkingDirectory=work,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
    using(var wait=new Form{Text="Vérification de la désinstallation",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(D(440),D(126)),BackColor=UiSurface,Font=Ui(10),ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.FixedDialog,ControlBox=false}){
     var note=TextLabel("Vérification des fichiers et opérations en cours…",11,FontStyle.Bold);var bar=new ProgressBar{Style=ProgressBarStyle.Marquee,MarqueeAnimationSpeed=24};B(note,20,20,400,40);B(bar,20,72,400,14);wait.Controls.AddRange(new Control[]{note,bar});
-    var watch=Stopwatch.StartNew();var timer=new Timer{Interval=200};timer.Tick+=(a,b)=>{try{string statusFile=Path.Combine(work,"status.json");if(File.Exists(statusFile)){var response=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(statusFile,Encoding.UTF8));string state=Convert.ToString(response["state"]);if(state=="ready"||state=="failed"){ready=state=="ready";timer.Stop();wait.Close();return;}}if(worker.HasExited||watch.ElapsedMilliseconds>180000){timer.Stop();wait.Close();}}catch{}};
+    var watch=Stopwatch.StartNew();var timer=new Timer{Interval=200};timer.Tick+=(a,b)=>{try{if(worker.HasExited||watch.ElapsedMilliseconds>=180000){WriteUninstallDecision(work,nonce,"cancel");timer.Stop();wait.Close();return;}string statusFile=Path.Combine(work,"status.json");if(File.Exists(statusFile)){var response=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(statusFile,Encoding.UTF8));string state=Convert.ToString(response["state"]);if(state=="ready"||state=="failed"){ready=state=="ready"&&WriteUninstallDecision(work,nonce,"proceed");if(!ready)WriteUninstallDecision(work,nonce,"cancel");timer.Stop();wait.Close();return;}}}catch{}};
     wait.Shown+=(a,b)=>timer.Start();wait.ShowDialog(this);timer.Dispose();
    }
    if(!ready){ShowNotice("Désinstallation interrompue","La vérification n'a pas confirmé une désinstallation sûre. Le logiciel est conservé. Vérifiez les opérations en cours ou contactez l'assistance.",PremiumTheme.Warning);return false;}
