@@ -386,7 +386,7 @@ internal sealed class MainForm:Form {
   googleBadge.Text="Connecté";googleBadge.ForeColor=PremiumTheme.Success;
   agattBadge.Text="Connecté";agattBadge.ForeColor=PremiumTheme.Success;
   dendreoBadge.Text="Connexion à vérifier";dendreoBadge.ForeColor=UiMuted;
-  if(mode=="google-only")summary.Text="Toutes les connexions sont vérifiées";UpdateConnectionAction(googleBadge,true);UpdateConnectionAction(agattBadge,true);UpdateConnectionAction(dendreoBadge,false);
+  SetConnectionState(googleBadge,ConnectionVisualState.Verified);SetConnectionState(agattBadge,ConnectionVisualState.Verified);SetConnectionState(dendreoBadge,ConnectionVisualState.Pending);UpdateConnectionSummary();UpdateConnectionAction(googleBadge,true);UpdateConnectionAction(agattBadge,true);UpdateConnectionAction(dendreoBadge,false);
   lastRun.Text="Dernière synchronisation : réussie · 07:00";lastRun.ForeColor=PremiumTheme.Success;
   upcoming.Text="Prochaines gardes : 12/01 à 08:00 · 16/01 à 08:00";
   lastCheck.Text="Prochaine ex\u00e9cution : "+ScheduleSummary();
@@ -544,6 +544,25 @@ internal sealed class MainForm:Form {
    if(control.HasChildren)ScaleVertical(control.Controls,factor);
   }
  }
+ enum ConnectionVisualState { Pending, Verified, Attention, Error }
+ readonly Dictionary<Label,ConnectionVisualState> connectionStates=new Dictionary<Label,ConnectionVisualState>();
+ ConnectionVisualState ConnectionState(Label label){ConnectionVisualState value;return connectionStates.TryGetValue(label,out value)?value:ConnectionVisualState.Pending;}
+ void SetConnectionState(Label label,ConnectionVisualState state){connectionStates[label]=state;}
+ void UpdateConnectionSummary(){
+  Label[] required=syncMode=="google-only"?new[]{agattBadge,googleBadge}:syncMode=="dendreo-only"?new[]{agattBadge,dendreoBadge}:new[]{agattBadge,googleBadge,dendreoBadge};
+  int connected=0;bool attention=false,error=false;
+  foreach(Label badge in required){ConnectionVisualState state=ConnectionState(badge);if(state==ConnectionVisualState.Verified)connected++;else if(state==ConnectionVisualState.Error)error=true;else if(state==ConnectionVisualState.Attention)attention=true;}
+  if(!profileCompatible){summary.Text="Adresse à valider avant connexion";summary.ForeColor=PremiumTheme.Text(PremiumTheme.Error);}
+  else if(connected==required.Length){summary.Text="Connexions nécessaires vérifiées";summary.ForeColor=PremiumTheme.Text(PremiumTheme.Success);}
+  else if(error){summary.Text="Connexion à corriger";summary.ForeColor=PremiumTheme.Text(PremiumTheme.Error);}
+  else if(connected>0||attention){summary.Text=connected+" / "+required.Length+" connexions vérifiées";summary.ForeColor=PremiumTheme.Text(PremiumTheme.Warning);}
+  else{summary.Text="Connexions en attente de vérification";summary.ForeColor=PremiumTheme.Text(UiMuted);}
+  summary.AccessibleDescription=summary.Text;
+ }
+ Label ConnectionLabel(string action){return action=="open-agatt"?agattBadge:action=="google"?googleBadge:dendreoBadge;}
+ void MarkConnectionVerified(string action){Label label=ConnectionLabel(action);label.Text="Connecté et vérifié";label.ForeColor=PremiumTheme.Text(PremiumTheme.Success);label.AccessibleDescription=label.Text;SetConnectionState(label,ConnectionVisualState.Verified);UpdateConnectionAction(label,true);UpdateConnectionSummary();}
+ void MarkConnectionUnverified(string action,Dictionary<string,object> response){Label label=ConnectionLabel(action);var state=Child(response,"status");if(state!=null){Badge(label,action,state);}else{label.Text="Connexion à vérifier";label.ForeColor=PremiumTheme.Text(UiMuted);label.AccessibleDescription=label.Text;SetConnectionState(label,ConnectionVisualState.Pending);UpdateConnectionAction(label,false);}UpdateConnectionSummary();}
+ Dictionary<string,object> LoginWindowBounds(){Rectangle parent=Bounds,work=Screen.FromControl(this).WorkingArea;return new Dictionary<string,object>{{"x",parent.X},{"y",parent.Y},{"width",parent.Width},{"height",parent.Height},{"scale",DeviceDpi/96.0},{"work",new Dictionary<string,object>{{"x",work.X},{"y",work.Y},{"width",work.Width},{"height",work.Height}}}};}
  void ReportClientException(string action,string message){
   try{
    string root=AppDomain.CurrentDomain.BaseDirectory; 
@@ -560,7 +579,7 @@ internal sealed class MainForm:Form {
   status.Text=action=="startup"?"Recherche de mise à jour…":(action=="google"?"Ouverture de Google... Terminez la connexion dans votre navigateur.":(action=="synchronize"?"Synchronisation en cours...":"Vérification en cours…"));
   try{
    var request=new Dictionary<string,object>{{"action",action}};
-   if(action=="google"||action=="open-agatt"||action=="open-dendreo")request["windowBounds"]=new Dictionary<string,object>{{"x",Left},{"y",Top},{"width",Width},{"height",Height}};
+   if(action=="google"||action=="open-agatt"||action=="open-dendreo")request["windowBounds"]=LoginWindowBounds();
    var response=await Task.Run(()=>Request(request));if(IsDisposed||Disposing)return;
     if(!Flag(response,"ok")){
     if(action=="simulate"){
@@ -573,6 +592,7 @@ internal sealed class MainForm:Form {
      ShowNotice(notice.Item1,notice.Item2,PremiumTheme.Warning,null,detail);
      RefreshStatusInBackground();return;
     }
+    if(action=="google"||action=="open-agatt"||action=="open-dendreo")MarkConnectionUnverified(action,response);
     ShowError(Convert.ToString(response["message"]));
     return;
    }
@@ -587,15 +607,7 @@ internal sealed class MainForm:Form {
     else status.Text=Convert.ToString(response["message"]);
    }
    else if(action=="google"||action=="simulate"||action=="synchronize"||action=="open-agatt"||action=="open-dendreo"){
-    if(action=="google"){googleBadge.Text="Connecté et vérifié";googleBadge.ForeColor=PremiumTheme.Success;status.Text="\u2705 Google connect\u00E9";}
-    if(action=="open-agatt"){agattBadge.Text="Connecté et vérifié";agattBadge.ForeColor=PremiumTheme.Success;}
-    if(action=="open-dendreo"){dendreoBadge.Text="Connecté et vérifié";dendreoBadge.ForeColor=PremiumTheme.Success;status.Text="\u2705 Dendreo connect\u00E9";}
-    if(action=="google"||action=="open-agatt"||action=="open-dendreo"){
-     // La connexion vient d'être vérifiée par l'action elle-même. Un nouveau
-     // contrôle global rétrograderait inutilement l'autre session sauvegardée.
-     summary.Text=(syncMode=="dendreo-only"||googleBadge.ForeColor==PremiumTheme.Success)&&agattBadge.ForeColor==PremiumTheme.Success&&(syncMode=="google-only"||dendreoBadge.ForeColor==PremiumTheme.Success)?"Connexions nécessaires vérifiées":"Une connexion reste à vérifier";
-     UpdateConnectionAction(action=="open-agatt"?agattBadge:action=="google"?googleBadge:dendreoBadge,true);SetBusy(false,"",false);return;
-    }
+    if(action=="google"||action=="open-agatt"||action=="open-dendreo"){MarkConnectionVerified(action);status.Text=Convert.ToString(response["message"]);status.ForeColor=PremiumTheme.Text(PremiumTheme.Success);SetBusy(false,"",false);return;}
     if(action=="synchronize")RefreshStatusInBackground();
     else{
     var refreshed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","status"}}));
@@ -683,6 +695,15 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  static Dictionary<string,object> Child(Dictionary<string,object> d,string key){return d!=null&&d.ContainsKey(key)?d[key] as Dictionary<string,object>:null;}
  static string Field(Dictionary<string,object> d,string key){return d!=null&&d.ContainsKey(key)?Convert.ToString(d[key]):"";}
  static string Fold(string value){var text=new StringBuilder();foreach(char c in (value??"").Normalize(NormalizationForm.FormD)){if(System.Globalization.CharUnicodeInfo.GetUnicodeCategory(c)!=System.Globalization.UnicodeCategory.NonSpacingMark)text.Append(Char.ToLowerInvariant(c));}return text.ToString();}
+ static void AddConflictDates(Dictionary<string,object> report,SortedSet<DateTime> dates){
+  if(report==null||!report.ContainsKey("changes"))return;var changes=report["changes"] as IEnumerable;if(changes==null)return;
+  foreach(var item in changes){var change=item as Dictionary<string,object>;DateTime day;if(Field(change,"service")=="Dendreo"&&Field(change,"operation")=="conflict"&&DateTime.TryParseExact(Field(change,"date"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out day))dates.Add(day);}
+ }
+ static string DendreoConflictDates(Dictionary<string,object> report){
+  var dates=new SortedSet<DateTime>();AddConflictDates(report,dates);if(report!=null&&report.ContainsKey("results")){var rows=report["results"] as IEnumerable;if(rows!=null)foreach(var row in rows)AddConflictDates(row as Dictionary<string,object>,dates);}
+  var labels=new List<string>();foreach(DateTime day in dates)labels.Add(day.ToString("dd/MM/yyyy"));
+  return String.Join(", ",labels.ToArray());
+ }
  Tuple<string,string> BuildSyncNotice(Dictionary<string,object> response){
   var services=Child(response,"services");var raw=Field(response,"message");bool partial=Field(response,"status")=="partial";var lines=new List<string>();string title=partial?"Synchronisation partielle":"Synchronisation interrompue";
   if(services==null||services.Count==0){string plain=Fold(raw);if(plain.Contains("synchronisation")&&plain.Contains("deja en cours"))return Tuple.Create("Action à vérifier","Une synchronisation est déjà en cours. Attendez sa fin avant de réessayer.");if(plain.Contains("parametres")&&plain.Contains("en cours"))return Tuple.Create("Action à vérifier","Une connexion ou un réglage est en cours. Attendez sa fin avant de relancer.");return Tuple.Create(title,"La synchronisation n’a pas pu démarrer ou son résultat n’a pas été confirmé. Consultez les détails avant de réessayer.");}
@@ -694,7 +715,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   foreach(string key in new[]{"google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),name=key=="google"?"Google Agenda":"Dendreo";if(state=="disabled"||state=="")continue;
    if(state=="blocked"){blocked.Add(name);continue;}
    if(state=="ok"){string counts="";if(m!=null){string a=key=="google"?"googleAdded":"added",u=key=="google"?"googleUpdated":"",d=key=="google"?"googleRemoved":"removed";if(m.ContainsKey(a)&&m.ContainsKey(d)){counts=" ("+Metric(m,a)+" ajout(s)"+(u.Length>0&&m.ContainsKey(u)?", "+Metric(m,u)+" modification(s)":"")+", "+Metric(m,d)+" retrait(s))";}}lines.Add(name+" : synchronisation terminée"+counts+".");}
-   else if(state=="partial"||state=="error"){string reason=Fold(Field(service,"message"));bool reconnect=reason.Contains("session expiree")||reason.Contains("connexion requise")||reason.Contains("connexion a preparer")||reason.Contains("non connecte")||reason.Contains("reconnexion necessaire");lines.Add(name+" : "+(state=="partial"?"synchronisation partielle.":"synchronisation non confirmée.")+(reconnect?" Reconnectez-vous à "+name+", puis relancez.":" Consultez les détails avant de relancer."));if(reason.Contains("sans confirmation")||reason.Contains("ecriture manuelle"))lines.Add("Des modifications peuvent avoir été reçues sans confirmation. Ne les refaites pas manuellement.");}
+   else if(state=="partial"||state=="error"){string reason=Fold(Field(service,"message"));string conflicts=key=="dendreo"?DendreoConflictDates(response):"";if(conflicts.Length>0){lines.Add("Dendreo : conflit de planning le "+conflicts+". Les créneaux concernés ont été conservés et le nettoyage a été reporté. Vérifiez la formation et la garde avant de relancer.");continue;}bool reconnect=reason.Contains("session expiree")||reason.Contains("connexion requise")||reason.Contains("connexion a preparer")||reason.Contains("non connecte")||reason.Contains("reconnexion necessaire");lines.Add(name+" : "+(state=="partial"?"synchronisation partielle.":"synchronisation non confirmée.")+(reconnect?" Reconnectez-vous à "+name+", puis relancez.":" Consultez les détails avant de relancer."));if(reason.Contains("sans confirmation")||reason.Contains("ecriture manuelle"))lines.Add("Des modifications peuvent avoir été reçues sans confirmation. Ne les refaites pas manuellement.");}
    else if(state=="pending")lines.Add(name+" : résultat non confirmé.");
   }
   if(blocked.Count>0)lines.Add(String.Join(" et ",blocked.ToArray())+(blocked.Count==1?" n’a pas été modifié.":" n’ont pas été modifiés."));
@@ -914,15 +935,21 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  }
  static bool Flag(Dictionary<string,object> value,string key){return value!=null&&value.ContainsKey(key)&&Convert.ToBoolean(value[key]);}
  bool Badge(Label label,string name,Dictionary<string,object> state){
-  bool connected=Flag(state,"connected")&&!Flag(state,"temporary");
-  label.Text=connected?"Connecté et vérifié":(Flag(state,"temporary")?"Service à vérifier":(Flag(state,"reconnect")?"Session expirée · Reconnecter":"Connexion nécessaire"));
-  bool gmailMissing=state!=null&&state.ContainsKey("reason")&&Convert.ToString(state["reason"])=="gmail_scope_required";if(gmailMissing)label.Text="Agenda OK · Gmail à reconnecter";label.ForeColor=PremiumTheme.Text(gmailMissing||Flag(state,"reconnect")?PremiumTheme.Warning:connected?PremiumTheme.Success:UiMuted);label.AccessibleDescription=label.Text;UpdateConnectionAction(label,connected);return connected;
+  bool gmailMissing=state!=null&&state.ContainsKey("reason")&&Convert.ToString(state["reason"])=="gmail_scope_required";
+  bool connected=Flag(state,"connected")&&!Flag(state,"temporary")&&!gmailMissing;
+  bool badConfiguration=state!=null&&state.ContainsKey("configured")&&!Flag(state,"configured");
+  string reason=state!=null&&state.ContainsKey("reason")?Convert.ToString(state["reason"]):"";
+  bool reconnect=Flag(state,"reconnect")&&!String.IsNullOrEmpty(reason);
+  ConnectionVisualState visual=badConfiguration?ConnectionVisualState.Error:connected?ConnectionVisualState.Verified:gmailMissing||reconnect?ConnectionVisualState.Attention:ConnectionVisualState.Pending;
+  label.Text=badConfiguration?"Configuration indisponible":connected?"Connecté et vérifié":gmailMissing?"Agenda OK – Gmail à reconnecter":Flag(state,"temporary")?"Service à vérifier":reconnect?"Session à reconnecter":"Connexion nécessaire";
+  label.ForeColor=PremiumTheme.Text(visual==ConnectionVisualState.Error?PremiumTheme.Error:visual==ConnectionVisualState.Verified?PremiumTheme.Success:visual==ConnectionVisualState.Attention?PremiumTheme.Warning:UiMuted);
+  SetConnectionState(label,visual);label.AccessibleDescription=label.Text;UpdateConnectionAction(label,connected);return connected;
  }
  void ApplyStatus(Dictionary<string,object> response){
   if(response.ContainsKey("profile"))ApplyDeployment(response["profile"] as Dictionary<string,object>); bool google=syncMode=="dendreo-only"||Badge(googleBadge,"Google",response["googleStatus"] as Dictionary<string,object>);
   bool agatt=Badge(agattBadge,"AGATT",response["agattStatus"] as Dictionary<string,object>);
   bool dendreo=syncMode=="google-only"||Badge(dendreoBadge,"Dendreo",response["dendreoStatus"] as Dictionary<string,object>);
-  int connectedCount=(agatt?1:0)+(syncMode!="dendreo-only"&&google?1:0)+(syncMode!="google-only"&&dendreo?1:0),total=syncMode=="google-dendreo"?3:2;summary.Text=!profileCompatible?"Adresse à valider avant connexion":connectedCount+" / "+total+" connexions vérifiées";summary.ForeColor=PremiumTheme.Text(connectedCount==total&&profileCompatible?PremiumTheme.Success:PremiumTheme.Warning);if(!profileCompatible){agattBadge.Text="Adresse à valider";googleBadge.Text="Non vérifié";dendreoBadge.Text="Non vérifié";reposCard.Enabled=false;}else reposCard.Enabled=true;
+  UpdateConnectionSummary();if(!profileCompatible){agattBadge.Text="Adresse à valider";googleBadge.Text="Non vérifié";dendreoBadge.Text="Non vérifié";reposCard.Enabled=false;}else reposCard.Enabled=true;
   lastCheck.Text=ScheduleSummary()+"\nVérifié le "+DateTime.Now.ToString("dd/MM à HH:mm");
   status.Text="";
   var last=response.ContainsKey("lastRun")?response["lastRun"] as Dictionary<string,object>:null;

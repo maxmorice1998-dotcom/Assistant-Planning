@@ -176,7 +176,8 @@ function buildEvent(item) {
   const startDay = `${d.year}-${d.month}-${d.day}`;
   const shift = item.shift || classifyShift(item.hours,item.text);
   if (!shift) throw new Error(`Horaires AGATT absents pour ${item.id}.`);
-  const times = safety.eventTimes(startDay, shift);
+  // A 24-hour guard is displayed on its starting day only; metadata retains actual hours.
+  const times = shift.kind === "24h" ? {start:{date:startDay},end:{date:safety.nextDay(startDay)}} : safety.eventTimes(startDay, shift);
 
   let colorId = "1";
 

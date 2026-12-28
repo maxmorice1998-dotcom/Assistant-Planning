@@ -41,65 +41,115 @@ async function waitForClosedPort(port,timeoutMs=8000){
 function psQuote(value){return "'"+String(value).replace(/'/g,"''")+"'";}
 function normalizeWindowBounds(value){
  const b=value&&typeof value==='object'?value:{};
- const n=(x,f)=>Number.isFinite(Number(x))?Math.trunc(Number(x)):f;
- return {x:n(b.x,0),y:n(b.y,0),width:Math.max(320,n(b.width,640)),height:Math.max(240,n(b.height,700))};
+ const n=(x,f)=>Number.isFinite(Number(x))?Math.max(-32768,Math.min(32768,Math.trunc(Number(x)))):f;
+ const range=(x,f)=>Math.max(1,n(x,f));
+ const parent={x:n(b.x,0),y:n(b.y,0),width:range(b.width,640),height:range(b.height,700)};
+ const work=b.work&&typeof b.work==='object'?{x:n(b.work.x,0),y:n(b.work.y,0),width:range(b.work.width,640),height:range(b.work.height,700)}:null;
+ const scale=Math.max(0.5,Math.min(4,Number(b.scale)||1));
+ return {...parent,work,scale};
 }
-function windowArguments(bounds){const b=normalizeWindowBounds(bounds);return [`--window-position=${b.x},${b.y}`,`--window-size=${b.width},${b.height}`];}
-function focusDedicatedWindow(kind,bounds){
- const port=rt.ports[kind];
- const profile=rt.profile(kind);
+function clampWindowBounds(value,area){
+ const b=normalizeWindowBounds(value),w=area||b.work;
+ if(!w)return {x:b.x,y:b.y,width:b.width,height:b.height};
+ const width=Math.min(w.width,b.width),height=Math.min(w.height,b.height);
+ return {x:Math.max(w.x,Math.min(b.x,w.x+w.width-width)),y:Math.max(w.y,Math.min(b.y,w.y+w.height-height)),width,height};
+}
+function windowArguments(bounds){
+ const b=normalizeWindowBounds(bounds),c=clampWindowBounds(b,b.work);
+ // Chromium's initial command-line size uses DIPs, not WinForms physical pixels.
+ // Native placement below is authoritative, especially across mixed-DPI displays.
+ return [`--window-position=${Math.round(c.x/b.scale)},${Math.round(c.y/b.scale)}`,`--window-size=${Math.max(1,Math.floor(c.width/b.scale))},${Math.max(1,Math.floor(c.height/b.scale))}`];
+}
+function focusProfileWindow(profile,port,bounds,wait=false){
  const powershell=process.env.SystemRoot
   ? require("path").join(process.env.SystemRoot,"System32","WindowsPowerShell","v1.0","powershell.exe")
   : "powershell.exe";
  const script=`$ErrorActionPreference='SilentlyContinue'
-$port=${Number(port)}
+$port=${Number(port)||0}
 $profile=${psQuote(profile)}
-$portNeedle='--remote-debugging-port='+$port
-$profileNeedle='--user-data-dir='+$profile
+$profilePattern='(?i)(?:^|[\\s"])--user-data-dir="?'+[regex]::Escape($profile)+'(?:"|\\s|$)'
+$portPattern='(?:^|[\\s"])--remote-debugging-port='+$port+'(?:"|\\s|$)'
 $windowBounds=ConvertFrom-Json '${JSON.stringify(normalizeWindowBounds(bounds))}'
-$boundsX=[int]$windowBounds.x
-$boundsY=[int]$windowBounds.y
-$boundsW=[int]$windowBounds.width
-$boundsH=[int]$windowBounds.height
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class AssistantPlanningWindow {
-  [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
-  [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left,Top,Right,Bottom; }
+  [StructLayout(LayoutKind.Sequential)] public struct MonitorInfo { public int Size; public Rect Monitor,Work; public int Flags; }
+  [DllImport("user32.dll")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref Rect rect,uint flags);
+  [DllImport("user32.dll",CharSet=CharSet.Auto)] static extern bool GetMonitorInfo(IntPtr monitor,ref MonitorInfo info);
+  [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd,out Rect rect);
+  [DllImport("user32.dll")] static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+  [DllImport("user32.dll")] static extern bool BringWindowToTop(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr hWnd);
+  [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr hWnd,IntPtr insertAfter,int x,int y,int cx,int cy,uint flags);
+  public static Rect Clamp(Rect desired,Rect work) {
+    int width=Math.Max(1,Math.Min(desired.Right-desired.Left,work.Right-work.Left));
+    int height=Math.Max(1,Math.Min(desired.Bottom-desired.Top,work.Bottom-work.Top));
+    int x=Math.Max(work.Left,Math.Min(desired.Left,work.Right-width));
+    int y=Math.Max(work.Top,Math.Min(desired.Top,work.Bottom-height));
+    return new Rect {Left=x,Top=y,Right=x+width,Bottom=y+height};
+  }
+  public static bool Place(IntPtr handle,int x,int y,int width,int height) {
+    IntPtr previous=IntPtr.Zero;
+    try{previous=SetThreadDpiAwarenessContext(new IntPtr(-4));}catch(EntryPointNotFoundException){try{SetProcessDPIAware();}catch{}}
+    try {
+      Rect desired=new Rect{Left=x,Top=y,Right=x+width,Bottom=y+height};
+      IntPtr monitor=MonitorFromRect(ref desired,2);
+      MonitorInfo info=new MonitorInfo{Size=Marshal.SizeOf(typeof(MonitorInfo))};
+      if(monitor==IntPtr.Zero||!GetMonitorInfo(monitor,ref info))return false;
+      Rect target=Clamp(desired,info.Work);
+      ShowWindowAsync(handle,9);
+      for(int attempt=0;attempt<3;attempt++){
+        if(!SetWindowPos(handle,IntPtr.Zero,target.Left,target.Top,target.Right-target.Left,target.Bottom-target.Top,0x0054))return false;
+        System.Threading.Thread.Sleep(120);
+        Rect actual;
+        if(GetWindowRect(handle,out actual)&&actual.Left>=info.Work.Left&&actual.Top>=info.Work.Top&&actual.Right<=info.Work.Right&&actual.Bottom<=info.Work.Bottom){
+          BringWindowToTop(handle);SetForegroundWindow(handle);return true;
+        }
+      }
+      return false;
+    }finally{if(previous!=IntPtr.Zero)SetThreadDpiAwarenessContext(previous);}
+  }
 }
 '@
-$owners=Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"
-$found=$false
-foreach($owner in $owners){
+$deadline=[DateTime]::UtcNow.AddMilliseconds(${wait?3500:0})
+do{
+ $owners=Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"
+ $found=$false
+ foreach($owner in $owners){
   $commandLine=[string]$owner.CommandLine
-  if($commandLine.IndexOf($portNeedle,[StringComparison]::OrdinalIgnoreCase) -lt 0 -or
-     $commandLine.IndexOf($profileNeedle,[StringComparison]::OrdinalIgnoreCase) -lt 0){continue}
+  if($commandLine -notmatch $profilePattern -or ($port -ne 0 -and $commandLine -notmatch $portPattern) -or $commandLine -match '(?:^|\\s)--type='){continue}
   $found=$true
   $process=Get-Process -Id ([int]$owner.ProcessId) -ErrorAction SilentlyContinue
   if($null -eq $process){continue}
   $handle=[IntPtr]$process.MainWindowHandle
   if($handle -eq [IntPtr]::Zero){continue}
-  [AssistantPlanningWindow]::ShowWindowAsync($handle,9) | Out-Null
-  [AssistantPlanningWindow]::SetWindowPos($handle,[IntPtr]::Zero,$boundsX,$boundsY,$boundsW,$boundsH,0x0040) | Out-Null
-  [AssistantPlanningWindow]::BringWindowToTop($handle) | Out-Null
-  [AssistantPlanningWindow]::SetForegroundWindow($handle) | Out-Null
-  exit 0
-}
+  if([AssistantPlanningWindow]::Place($handle,[int]$windowBounds.x,[int]$windowBounds.y,[int]$windowBounds.width,[int]$windowBounds.height)){exit 0}
+  # A visible existing window is not a headless browser. Never close it because placement failed.
+  exit 3
+ }
+ if([DateTime]::UtcNow -lt $deadline){Start-Sleep -Milliseconds 150}
+}while([DateTime]::UtcNow -lt $deadline)
 if($found){exit 2}
 exit 1`;
  try{
   const result=spawnSync(powershell,["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",script],
-   {encoding:"utf8",windowsHide:true,timeout:5000,stdio:["ignore","ignore","ignore"]});
+   {encoding:"utf8",windowsHide:true,timeout:wait?10000:5000,stdio:["ignore","ignore","ignore"]});
   if(result.error)return 1;
-  return result.status===0?0:(result.status===2?2:1);
+  return [0,2,3].includes(result.status)?result.status:1;
  }catch{return 1;}
 }
+function focusDedicatedWindow(kind,bounds){return focusProfileWindow(rt.profile(kind),rt.ports[kind],bounds);}
 function focusDedicatedWindowSoon(kind,bounds){
- Promise.resolve().then(()=>focusDedicatedWindow(kind,bounds)).catch(()=>{});
+ Promise.resolve().then(()=>focusProfileWindow(rt.profile(kind),rt.ports[kind],bounds,true)).catch(()=>{});
 }
+function focusGoogleWindowSoon(profile,bounds){
+ return Promise.resolve().then(()=>focusProfileWindow(profile,0,bounds,true)).catch(()=>1);
+}
+
  async function open(kind,options={}){
   const background=options&&options.background===true;
  if(!urls[kind])throw new Error("Connexion inconnue.");rt.initialize();
@@ -272,4 +322,4 @@ async function reconnectDendreo(reason){
  }catch{return false;}
  finally{await browser.disconnect();}
 }
-module.exports={open,inspect,status,closeDedicated,reconnectAgatt,reconnectDendreo,captureManualAgatt,normalizeWindowBounds,windowArguments};
+module.exports={open,inspect,status,closeDedicated,reconnectAgatt,reconnectDendreo,captureManualAgatt,normalizeWindowBounds,clampWindowBounds,windowArguments,focusGoogleWindowSoon};

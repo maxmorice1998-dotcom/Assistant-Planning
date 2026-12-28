@@ -25,7 +25,7 @@ function openBrowser(url,options={}){return new Promise((resolve,reject)=>{
  catch{reject(new Error("Impossible d\u2019ouvrir le navigateur d Assistant Planning."));return;}
  let p;
  const bounds=options&&options.windowBounds&&typeof options.windowBounds==='object'?options.windowBounds:null;
- const windowArgs=bounds?[`--window-position=${Math.trunc(Number(bounds.x)||0)},${Math.trunc(Number(bounds.y)||0)}`,`--window-size=${Math.max(320,Math.trunc(Number(bounds.width)||640))},${Math.max(240,Math.trunc(Number(bounds.height)||700))}`]:[];
+ const placement=require("./browser-manager");const windowArgs=bounds?placement.windowArguments(bounds):[];
  try{p=spawn(executable,["--app="+url,...windowArgs,"--user-data-dir="+profile,"--no-first-run","--no-default-browser-check","--disable-background-networking"],{windowsHide:false,stdio:"ignore"});}
  catch{reject(new Error("Impossible d\u2019ouvrir le navigateur embarque."));return;}
  // Détacher le handle Node : l'interface ne doit pas attendre la fermeture de Chromium.
@@ -33,7 +33,7 @@ function openBrowser(url,options={}){return new Promise((resolve,reject)=>{
  let settled=false;
  p.once("error",()=>{if(!settled){settled=true;reject(new Error("Impossible d\u2019ouvrir le navigateur embarque."));}});
  p.once("exit",code=>{if(!settled&&code!==0){settled=true;reject(new Error("Impossible d\u2019ouvrir le navigateur embarque."));}});
- setImmediate(()=>{if(!settled){settled=true;resolve({pid:p.pid,child:p,profile,executable});}});
+ setImmediate(()=>{if(!settled){settled=true;if(bounds)placement.focusGoogleWindowSoon(profile,bounds);resolve({pid:p.pid,child:p,profile,executable});}});
  });}
 function closeLaunchedBrowser(opened){
  if(!opened||!opened.child)return;
