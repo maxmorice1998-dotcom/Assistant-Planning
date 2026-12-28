@@ -33,8 +33,8 @@ if(![GeometryProof]::GetMonitorInfo([GeometryProof]::MonitorFromWindow($h,2),[re
 }
 async function available(port){return new Promise((resolve,reject)=>{const s=net.connect({host:"127.0.0.1",port});s.on("connect",()=>{s.destroy();reject(Error("Fixture port in use"));});s.on("error",()=>resolve());});}
 async function run(){
- let nextPort=21354;
- for(const scale of [1,1.25,1.5,2]){const port=nextPort++;await available(port);
+ let nextPort=Number(process.env.AP_GEOMETRY_PORT||21354);
+ for(const scale of (process.env.AP_GEOMETRY_SCALES||"1,1.25,1.5,2").split(",").map(Number)){const port=nextPort++;await available(port);
   const dir=fs.mkdtempSync(path.join(root,".geometry-fixture-"));fs.writeFileSync(path.join(dir,"FIXTURE_ONLY"),"Synthetic browser only");
   const login=path.join(dir,"login.html"),url=require("url").pathToFileURL(login).href;fs.writeFileSync(login,'<html><meta name="viewport" content="width=device-width, initial-scale=1"><h1>Connexion fictive</h1><form><label>Identifiant <input type="email"></label><label>Mot de passe <input type="password"></label><button>Connexion</button></form></html>');const child=cp.spawn(chrome,["--app="+url,"--remote-debugging-address=127.0.0.1","--remote-debugging-port="+port,"--user-data-dir="+dir,"--host-resolver-rules=MAP * ~NOTFOUND","--disable-background-networking","--disable-component-update","--disable-sync","--no-proxy-server","--no-first-run","--force-device-scale-factor="+scale],{stdio:"ignore",windowsHide:false});
   let browser;
