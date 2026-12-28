@@ -563,7 +563,7 @@ async function main(){
     if (allItems.length === 0) console.log("AGATT — planning valide mais aucune garde sur la période");
 
     const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id)&&!tmjOnlyIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
-    if (!observedIds.size || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
+    if ((!observedIds.size && !tmjOnlyIds.size) || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
     writeExecutionSnapshot({
       agentId:AGENT_ID,observedIds:[...observedIds].filter(id=>dateInActiveWindow(getRawDateFromAgattId(id),window)),planning: {
         entries: planning.entries,

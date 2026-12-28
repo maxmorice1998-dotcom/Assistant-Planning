@@ -241,7 +241,7 @@ async function run(options={}){
    if(!Array.isArray(source.observedDates)||!source.observedDates.length||!Array.isArray(source.planning.entries)||source.agentId!==rt.config().agentId)throw new Error("AGATT : snapshot incomplet ou agent different. Aucune destination modifiee.");
    const uncertain=(source.uncertainDates||[]).length,tmj=(source.tmjOnlyDates||[]).length;
    const ignored=tmj?" "+tmj+" journee(s) TMJ ignoree(s), evenements existants conserves.":"";
-   services.agatt=uncertain?{status:"partial",message:uncertain+" occupation(s) non confirmees. Les dates incertaines sont conservees."+ignored,action:"Verifiez les occupations signalees dans Historique."}:{status:"ok",message:"Planning verifie."+ignored};
+   services.agatt=uncertain?{status:"partial",tmjIgnored:tmj,message:uncertain+" occupation(s) non confirmees. Les dates incertaines sont conservees."+ignored,action:"Verifiez les occupations signalees dans Historique."}:{status:"ok",tmjIgnored:tmj,message:"Planning verifie."+ignored};
   }catch(error){fail("agatt",error);source=null;block("google","Lecture AGATT non verifiee : aucun changement.");block("dendreo","Lecture AGATT non verifiee : aucun changement.");}
   if(source&&useGoogle){
    try{

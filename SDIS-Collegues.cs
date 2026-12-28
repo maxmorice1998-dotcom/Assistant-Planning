@@ -711,6 +711,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   if(expired){title="Connexion AGATT à rétablir";lines.Add("Votre session AGATT n’est plus connectée. Reconnectez-vous à AGATT dans Assistant Planning, puis cliquez sur Synchroniser maintenant.");}
   else if(agattState=="error"){if(agattReason.Contains("autre agent"))lines.Add("Le planning affiché ne correspond pas à votre compte. Ouvrez votre planning personnel AGATT, puis relancez.");else if(agattReason.Contains("temporairement indisponible"))lines.Add("AGATT est temporairement indisponible. Réessayez lorsque le service sera de nouveau accessible.");else lines.Add("Le planning AGATT n’a pas pu être vérifié. Contrôlez la connexion et les détails avant de relancer.");}
   else if(agattState=="partial")lines.Add("Certaines occupations AGATT n’ont pas pu être confirmées. Vérifiez les dates signalées dans l’historique.");
+  int tmjIgnored;if(Int32.TryParse(Field(agatt,"tmjIgnored"),out tmjIgnored)&&tmjIgnored>0)lines.Add(tmjIgnored+(tmjIgnored==1?" journée TMJ ignorée.":" journées TMJ ignorées.")+" Les événements concernés sont conservés.");
   var blocked=new List<string>();var m=Child(response,"summary");
   foreach(string key in new[]{"google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),name=key=="google"?"Google Agenda":"Dendreo";if(state=="disabled"||state=="")continue;
    if(state=="blocked"){blocked.Add(name);continue;}
