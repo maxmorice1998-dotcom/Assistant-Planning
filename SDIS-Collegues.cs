@@ -18,7 +18,16 @@ internal static class Program {
  [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
  [STAThread] static int Main(string[] args) {
   try {
-   string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0&&Array.IndexOf(args,"--preview-ui")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning");return 3;}
+   string root=AppDomain.CurrentDomain.BaseDirectory; if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&Array.IndexOf(args,"--preview")<0&&Array.IndexOf(args,"--preview-calendar")<0&&Array.IndexOf(args,"--preview-settings")<0&&Array.IndexOf(args,"--preview-google")<0&&Array.IndexOf(args,"--preview-dendreo")<0&&Array.IndexOf(args,"--preview-ui")<0&&Array.IndexOf(args,"--update-health")<0){if(Array.IndexOf(args,"--background-sync")<0)MessageBox.Show("Version de test : aucune synchronisation réelle autorisée.","Assistant Planning");return 3;}
+   if(args.Length==3&&args[0]=="--update-health"){if(!Environment.Is64BitProcess)return 4;Console.Error.WriteLine("HEALTH: metadata");
+    if(!Regex.IsMatch(args[1],@"^\d+\.\d+\.\d+$")||!Regex.IsMatch(args[2],@"^[a-f0-9]{32}$"))return 4;
+    var serializer=new JavaScriptSerializer();var metadata=serializer.Deserialize<Dictionary<string,object>>(File.ReadAllText(Path.Combine(root,"app-version.json"),Encoding.UTF8));if(Convert.ToString(metadata["version"])!=args[1])return 4;
+    Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
+    using(var healthForm=new MainForm(true,true)){healthForm.ShowInTaskbar=false;healthForm.ClientSize=new Size(1040,710);healthForm.CreateControl();var healthHandle=healthForm.Handle;healthForm.PerformLayout();Application.DoEvents();using(var bmp=new Bitmap(healthForm.Width,healthForm.Height)){healthForm.DrawToBitmap(bmp,new Rectangle(0,0,bmp.Width,bmp.Height));}if(!healthForm.IsHandleCreated)return 4;}
+    Console.Error.WriteLine("HEALTH: runtime");var h=new ProcessStartInfo(Path.Combine(root,"runtime","node","node.exe"),"-e \"const fs=require('fs');for(const m of ['googleapis','puppeteer','nodemailer','./deployment-profile','./planning-model','./operation-lock'])require(m);const engine=require('./colleague-runner'),backend=require('./ui-backend');if(typeof engine.run!=='function'||typeof backend.handle!=='function')process.exit(4);const v=JSON.parse(fs.readFileSync('app-version.json','utf8')).version;if(v!==process.argv[1])process.exit(4);console.log('AP_NODE_OK')\" "+args[1]){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true};
+    h.EnvironmentVariables["SDIS_COLLEAGUES_TEST_DIR"]=Path.Combine(root,".health-probe-readonly");using(var hp=Process.Start(h)){var output=hp.StandardOutput.ReadToEndAsync();var errors=hp.StandardError.ReadToEndAsync();if(!hp.WaitForExit(25000)){try{hp.Kill();}catch{}return 4;}if(hp.ExitCode!=0||!output.Result.Contains("AP_NODE_OK")){Console.Error.WriteLine("HEALTH: runtime rejected "+hp.ExitCode);return 4;}}
+    Console.WriteLine("AP_HEALTH_OK "+args[1]+" "+args[2]);return 0;
+   }
    if(args.Length==1 && args[0]=="--background-sync"){
     var info=new ProcessStartInfo(Path.Combine(root,"runtime","node","node.exe"),"\""+Path.Combine(root,"background-sync.js")+"\""){
      WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden
@@ -71,7 +80,8 @@ internal static class Program {
    Application.Run(form);
    }
    return 0;
-  } catch {
+  } catch(Exception failure) {
+   if(args.Length>0&&args[0]=="--update-health"){Console.Error.WriteLine("HEALTH: exception "+failure.GetType().Name);return 4;}
    if(args.Length==1 && args[0]=="--background-sync"){
     try{string dir=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues");Directory.CreateDirectory(dir);File.AppendAllText(Path.Combine(dir,"assistant-planning.log"),DateTime.UtcNow.ToString("o")+" [AUTO] ERREUR : moteur indisponible.\n");}catch{}
     return 1;
@@ -559,11 +569,11 @@ internal sealed class MainForm:Form {
    if(action=="startup"){
    if(Flag(response,"updated")){status.Text="Mise a jour d'Assistant Planning...";Application.Exit();return;}
     RefreshStatusInBackground();
-    if(Flag(response,"warning"))ShowError("Mise \u00e0 jour impossible. La version actuelle reste utilisable. Consultez le journal pour conna\u00eetre la cause.");
+    if(Flag(response,"warning")){string detail=response.ContainsKey("message")?Convert.ToString(response["message"]):"";ShowError(String.IsNullOrWhiteSpace(detail)?"Mise à jour impossible. Consultez le journal.":detail);}
     else status.Text="";
    }else if(action=="status")ApplyStatus(response);
    else if(action=="update-check"){
-    if(Flag(response,"available")){status.Text="Nouvelle version détectée : téléchargement du package complet...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en cours. Assistant Planning va redémarrer.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
+    if(Flag(response,"available")){status.Text="Nouvelle version détectée : téléchargement du package complet...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en arrière-plan. Rouvrez Assistant Planning une fois terminée.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
     else status.Text=Convert.ToString(response["message"]);
    }
    else if(action=="google"||action=="simulate"||action=="synchronize"||action=="open-agatt"||action=="open-dendreo"){

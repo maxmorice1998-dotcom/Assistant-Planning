@@ -3,6 +3,7 @@ const rt=require("./runtime-config");
 const fs=require("fs");
 function log(message){try{fs.mkdirSync(rt.dataDir,{recursive:true});fs.appendFileSync(rt.dataPath("assistant-planning.log"),`${new Date().toISOString()} [AUTO] ${message}\n`,"utf8");}catch{}}
 async function main(){
+ if(require("./update-client").recoveryPending()){log("Restauration requise : synchronisation reportee.");return;}
  log("Démarrage de la synchronisation automatique.");
  try{
   const result=await require("./colleague-runner").run({dryRun:false,background:true}); if(result.skipped){log(result.skipped==="manual"?"Synchronisation automatique desactivee.":result.skipped==="update"?"Mise a jour en cours : synchronisation reportee.":"Synchronisation recente deja terminee : doublon evite.");return;}

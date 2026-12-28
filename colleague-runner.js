@@ -5,7 +5,6 @@ const path=require("path");
 const fs=require("fs");
 const operationLock=require("./operation-lock");
 const diagnostic=require("./diagnostic-report"); const safety=require("./planning-safety"); const deployment=require("./deployment-profile");
-rt.initialize();
 const appInfo=rt.readProgramJson("app-version.json",{});
 const appVersion=String(appInfo.version||"1.0.0");
 const appBuild=String(appInfo.build||"inconnue");
@@ -225,11 +224,12 @@ async function run(options={}){
   return {syncMode:profile?.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,runId,results,services,mailStatus,status:outcome,ok:outcome==="success",error,message:message+"\n"+serviceText(services),slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",durationMs:Date.now()-runStarted,summary,calendar};
  }
  try{
+  try{if(require("./update-client").recoveryPending())throw new Error("Restauration requise");operationLock.ensureAvailable(rt.dataPath("update.lock"),"update");}catch(e){if(automaticRun)return {ok:true,skipped:"update",background:true};throw new Error("Mise a jour en cours. Reessayez apres son installation.");}
   const cfg=rt.config();
   if(!dryRun&&automaticRun&&deployment.automaticSchedule(cfg).autoSyncMode==="manual")return {ok:true,skipped:"manual",background:true};
   profile=deployment.assertReady(cfg);useGoogle=deployment.usesGoogle(profile);useDendreo=deployment.usesDendreo(profile);mailEnabled=deployment.sendsMail(profile);
   services.google={status:useGoogle?"pending":"disabled"};services.dendreo={status:useDendreo?"pending":"disabled"};services.mail={status:mailEnabled?"pending":"disabled"};
-  try{operationLock.ensureAvailable(rt.dataPath("update.lock"),"update");}catch(e){if(automaticRun)return {ok:true,skipped:"update",background:true};throw new Error("Mise a jour en cours. Reessayez apres son installation.");}
+
   if(!dryRun&&automaticRun){const skipped=deployment.automaticSkipReason(profile,readLocalReport("last-real-sync.json",readLocalReport("simulation-status.json",{})));if(skipped)return {ok:true,skipped,background:true};}
   runId=Date.now()+"-"+Math.random().toString(16).slice(2);
   executionCachePath=rt.dataPath(".assistant-planning-run-"+runId+".json");mailResultPath=rt.dataPath(".assistant-planning-mail-"+runId+".json");progressPath=rt.dataPath("sync-progress.json");

@@ -1,3 +1,5 @@
+# Transactional pilot: prevent any legacy publication.
+throw 'Publication legacy interdite pour le canal transactionnel. Suivre RELEASE_NOTES.md et conserver latest legacy 1.0.67.'
 $ErrorActionPreference='Stop'
 if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'DEV_ONLY')){throw 'Copie de recette : publication et installation interdites avant validation.'}
 $root=$PSScriptRoot

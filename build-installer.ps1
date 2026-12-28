@@ -1,3 +1,5 @@
+# This pilot requires an existing installation, use the migration EXE.
+throw 'Installation neuve non prise en charge par la preversion transactionnelle.'
 $ErrorActionPreference='Stop'
 if(Test-Path -LiteralPath (Join-Path $PSScriptRoot 'DEV_ONLY')){throw 'Copie de recette : publication et installation interdites avant validation.'}
 $binaryRoot=Join-Path $PSScriptRoot ('.installer-binaries-'+[guid]::NewGuid().ToString('N'))

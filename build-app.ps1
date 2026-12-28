@@ -11,7 +11,7 @@ foreach($file in @('calendar-operations.js','deployment-profile.js','planning-sa
 foreach($file in $files){$sourceRoot=if($file -like '*.exe'){$BinaryRoot}else{$root};$src=Join-Path $sourceRoot $file;if(-not(Test-Path -LiteralPath $src -PathType Leaf)){throw "Fichier obligatoire absent : $file"};Copy-Item $src (Join-Path $stage $file)}
 foreach($dir in @('node_modules','assets','runtime')){Copy-Item (Join-Path $root $dir) (Join-Path $stage $dir) -Recurse}
  # Configuration publique du canal de distribution, sans données utilisateur.
- $updateConfig=@{manifestUrl='https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/latest/download/update-manifest.json';channel='stable'} | ConvertTo-Json
+ $updateConfig=@{manifestUrl='https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/transactional-channel/update-manifest.json';channel='transactional-stable'} | ConvertTo-Json
  [IO.File]::WriteAllText((Join-Path $stage 'update-config.json'),$updateConfig,[Text.UTF8Encoding]::new($false))
 $forbidden=Get-ChildItem $stage -File -Recurse|Where-Object{$_.FullName -match '\\(profiles|secrets|logs)(\\|$)' -or $_.Name -in @('colleague-config.json','dendreo-config.json','alert.json')}
 if($forbidden){throw 'Donnees utilisateur presentes dans le package application.'}

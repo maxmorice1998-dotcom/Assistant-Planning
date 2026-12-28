@@ -1,33 +1,78 @@
-param([Parameter(Mandatory=$true)][string]$InstallRoot,[Parameter(Mandatory=$true)][string]$Journal)
+﻿param([Alias("InstallRoot")][string]$RestoreRoot,[Alias("Journal")][string]$RestoreJournal,[switch]$Library)
 $ErrorActionPreference='Stop'
-$root=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
-$expectedJournal=[IO.Path]::GetFullPath($Journal)
+function Write-AtomicJson([string]$Path,$Object){
+ $tmp=$Path+'.tmp-'+$PID+'-'+[guid]::NewGuid().ToString('N')
+ $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($Object|ConvertTo-Json -Depth 8 -Compress))
+ $stream=[IO.File]::Open($tmp,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write,[IO.FileShare]::None)
+ try{$stream.Write($bytes,0,$bytes.Length);$stream.Flush($true)}finally{$stream.Dispose()}
+ if(Test-Path -LiteralPath $Path){[IO.File]::Replace($tmp,$Path,$Path+'.previous')}else{[IO.File]::Move($tmp,$Path)}
+}
+function Get-TreeManifest([string]$Root){
+ $rootFull=[IO.Path]::GetFullPath($Root).TrimEnd('\')+'\'
+ $rootItem=Get-Item -LiteralPath $Root -Force;if($rootItem.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Lien de programme inattendu.'}
+ $pending=New-Object 'System.Collections.Generic.Stack[string]';$pending.Push($Root);$fileList=New-Object 'System.Collections.Generic.List[object]'
+ while($pending.Count){$dir=$pending.Pop();foreach($entry in (Get-ChildItem -LiteralPath $dir -Force)){if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Lien de programme inattendu.'};if($entry.PSIsContainer){$pending.Push($entry.FullName)}else{$fileList.Add($entry)}}}
+ $files=@($fileList|Sort-Object FullName)
+ if(!$files.Count){throw 'Dossier programme vide.'}
+ @($files|ForEach-Object{@{path=$_.FullName.Substring($rootFull.Length).Replace('\','/');size=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
+}
+function Test-TreeManifest([string]$Root,$Manifest){
+ if(!(Test-Path -LiteralPath $Root -PathType Container)){return $false}
+ try{$actual=@(Get-TreeManifest $Root);$expected=@($Manifest);if($actual.Count -ne $expected.Count){return $false};$map=@{};foreach($e in $expected){if($map.ContainsKey([string]$e.path)){return $false};$map[[string]$e.path]=$e};foreach($a in $actual){$e=$map[[string]$a.path];if(!$e -or [long]$a.size -ne [long]$e.size -or $a.sha256 -ne $e.sha256){return $false}};return $true}catch{return $false}
+}
+function Get-UpdateRoot([string]$InstallRoot,[string]$DataRoot){
+ $root=[IO.Path]::GetFullPath($InstallRoot).TrimEnd('\')
+ if($env:SDIS_COLLEAGUES_TEST_DIR){if(!$root.StartsWith(([IO.Path]::GetFullPath($DataRoot).TrimEnd('\')+'\'),[StringComparison]::OrdinalIgnoreCase)){throw 'Destination de test hors dossier isole.'}}else{if($root -ne (Join-Path $env:LOCALAPPDATA 'Assistant Planning')){throw 'Destination de programme inattendue.'}}
+ return $root
+}
+function Test-UpdateProcess([string]$Root){
+ $prefix=[IO.Path]::GetFullPath($Root).TrimEnd('\')+'\'
+ @(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)}).Count -gt 0
+}
+function Set-TransactionStage($State,[string]$Journal,[string]$Stage){$State.stage=$Stage;$State.updatedAt=(Get-Date).ToUniversalTime().ToString('o');Write-AtomicJson $Journal $State}
+function Test-BackupPath([string]$Root,[string]$Backup){$Backup -match ('^'+[regex]::Escape($Root)+'\.backup-[0-9a-f]{32}$')}
+function Invoke-IsolatedCheckpoint([string]$Root,[string]$DataRoot,[string]$Stage){if($env:SDIS_AUDIT_UPDATE_CRASH_STAGE -eq $Stage -and $env:SDIS_COLLEAGUES_TEST_DIR -and $Root.StartsWith($DataRoot.TrimEnd('\')+'\',[StringComparison]::OrdinalIgnoreCase)){[IO.File]::WriteAllText((Join-Path $DataRoot ('audit-update-'+$Stage+'.ready')),([string]$PID));Start-Sleep -Seconds 30}}
+function Invoke-VerifiedRestore($State,[string]$Root,[string]$Journal,[string]$DataRoot,[switch]$Automatic){
+ if($State.install -ne $Root -or !(Test-BackupPath $Root ([string]$State.backup))){throw 'Sauvegarde hors chemin attendu.'}
+ if($Automatic -and $State.restoreAttempted){throw 'Tentative automatique deja effectuee.'}
+ if(Test-UpdateProcess $Root){throw 'Fermez Assistant Planning avant la restauration.'};$sync=Join-Path $DataRoot "sync.lock";if(Test-Path $sync){try{$meta=Get-Content $sync -Raw|ConvertFrom-Json;if(!$meta.pid -or (Get-Process -Id ([int]$meta.pid) -ErrorAction SilentlyContinue)){throw "SYNC_ACTIVE"}}catch{throw "Synchronisation active ou verrou a verifier."}}
+ $backup=[string]$State.backup
+ $old=@($State.oldManifest)
+ if(!$old.Count){throw 'Manifeste complet absent : utilisez la recuperation manuelle precedente.'}
+ if(Test-TreeManifest $Root $old){Set-TransactionStage $State $Journal 'recovered';return}
+ if(!(Test-TreeManifest $backup $old)){throw 'Sauvegarde non verifiee : aucun fichier modifie.'}
+ if($Automatic){$State.restoreAttempted=$true}
+ Set-TransactionStage $State $Journal 'restoring';Invoke-IsolatedCheckpoint $Root $DataRoot 'restoring'
+ if(Test-Path -LiteralPath $Root){$quarantine=$Root+'.interrupted-'+[guid]::NewGuid().ToString('N');[IO.Directory]::Move($Root,$quarantine)}
+ Set-TransactionStage $State $Journal 'candidate-quarantined';Invoke-IsolatedCheckpoint $Root $DataRoot 'candidate-quarantined'
+ [IO.Directory]::Move($backup,$Root)
+ Set-TransactionStage $State $Journal 'old-restored';Invoke-IsolatedCheckpoint $Root $DataRoot 'old-restored'
+ if(!(Test-TreeManifest $Root $old)){throw 'Verification de la version restauree impossible.'}
+ Set-TransactionStage $State $Journal 'recovered'
+}
+if($Library){return}
+if(!$RestoreRoot -or !$RestoreJournal){throw 'Dossier et journal requis.'}
 $dataRoot=if($env:SDIS_COLLEAGUES_TEST_DIR){[IO.Path]::GetFullPath($env:SDIS_COLLEAGUES_TEST_DIR).TrimEnd('\')}else{Join-Path $env:LOCALAPPDATA 'SDIS-Bot-Collegues'}
-if($expectedJournal -ne (Join-Path $dataRoot 'update-recovery.json')){throw 'Journal hors dossier de donnees.'}
-if($env:SDIS_COLLEAGUES_TEST_DIR){if(!$root.StartsWith($dataRoot+'\',[StringComparison]::OrdinalIgnoreCase)){throw 'Destination de test hors dossier isole.'}}else{if($root -ne (Join-Path $env:LOCALAPPDATA 'Assistant Planning')){throw 'Destination de restauration inattendue.'}}
-$j=Get-Content -LiteralPath $expectedJournal -Raw|ConvertFrom-Json
-if($j.install -ne $root -or $j.stage -notin @('prepared','old-moved','new-installed')){throw 'Journal non recuperable.'}
-if(Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue){throw 'Mise a jour toujours active.'}
-$backup=[IO.Path]::GetFullPath([string]$j.backup)
-if($backup -notmatch ('^'+[regex]::Escape($root)+ '\.backup-[0-9a-f]{32}$')){throw 'Sauvegarde hors chemin attendu.'}
-$oldFile=Join-Path $backup 'SDIS-Collegues.exe'
-$installedFile=Join-Path $root 'SDIS-Collegues.exe'
-function FinishRecovery(){
-$j.stage='recovered';$tmp=$expectedJournal+'.tmp';[IO.File]::WriteAllText($tmp,($j|ConvertTo-Json -Compress),[Text.UTF8Encoding]::new($false));[IO.File]::Replace($tmp,$expectedJournal,($expectedJournal+' .previous'.TrimStart()))
-$lock=Join-Path $dataRoot 'update.lock'
-if(Test-Path -LiteralPath $lock){try{$meta=Get-Content -LiteralPath $lock -Raw|ConvertFrom-Json;if($meta.pid -eq $j.pid){Remove-Item -LiteralPath $lock -Force}}catch{}}
-}
-if(!(Test-Path -LiteralPath $backup)){
- if((Test-Path -LiteralPath $installedFile -PathType Leaf) -and (Get-FileHash -LiteralPath $installedFile -Algorithm SHA256).Hash -eq $j.oldHash){FinishRecovery;Write-Output 'Ancienne version deja presente.';return}
- throw 'Sauvegarde ancienne version absente : aucune modification.'
-}
-if(!(Test-Path -LiteralPath $oldFile -PathType Leaf) -or (Get-FileHash -LiteralPath $oldFile -Algorithm SHA256).Hash -ne $j.oldHash){throw 'Sauvegarde non verifiee : aucune modification.'}
-if(Test-Path -LiteralPath $root){
- $running=@(Get-CimInstance Win32_Process -ErrorAction Stop|Where-Object {$_.ExecutablePath -and $_.ExecutablePath.StartsWith($root+'\',[StringComparison]::OrdinalIgnoreCase)})
- if($running.Count){throw 'Fermez Assistant Planning avant la restauration.'}
- Move-Item -LiteralPath $root -Destination ($root+'.interrupted-'+[guid]::NewGuid().ToString('N'))
-}
-Move-Item -LiteralPath $backup -Destination $root
-if((Get-FileHash -LiteralPath $installedFile -Algorithm SHA256).Hash -ne $j.oldHash){throw 'Verification de la version restauree impossible.'}
-FinishRecovery
-Write-Output 'Ancienne version restauree. Ouvrez Assistant Planning normalement.'
+$root=Get-UpdateRoot $RestoreRoot $dataRoot
+$journalFull=[IO.Path]::GetFullPath($RestoreJournal)
+if($journalFull -ne (Join-Path $dataRoot 'update-recovery.json')){throw 'Journal hors dossier de donnees.'}
+$mutex=New-Object Threading.Mutex($false,'Local\AssistantPlanning.UpdateTransaction')
+$owned=$false
+try{
+ try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
+ if(!$owned){throw 'Mise a jour ou restauration toujours active.'}
+ try{$j=Get-Content -LiteralPath $journalFull -Raw|ConvertFrom-Json}catch{try{$j=Get-Content -LiteralPath ($journalFull+".previous") -Raw|ConvertFrom-Json;if($j.schema -ne 2){throw "old"}}catch{throw 'Journal illisible : ne modifiez aucun dossier de sauvegarde.'}}
+ if($j.install -ne $root -or $j.stage -notin @('prepared','old-moved','new-installed','health-verified','restoring','candidate-quarantined','old-restored','manual-required','completed')){throw 'Journal non recuperable.'}
+  $owner=Get-Process -Id ([int]$j.pid) -ErrorAction SilentlyContinue;if($owner){if(!$j.pidStart -or [Math]::Abs(($owner.StartTime.ToUniversalTime()-[datetime]::Parse($j.pidStart).ToUniversalTime()).TotalSeconds) -lt 2){throw 'Mise a jour toujours active.'}}
+ if($j.schema -eq 2){Invoke-VerifiedRestore $j $root $journalFull $dataRoot}
+ else{
+  # Compatibilite avec le journal 1.0.65 : seule empreinte disponible = EXE.
+  $backup=[IO.Path]::GetFullPath([string]$j.backup);if(!(Test-BackupPath $root $backup)){throw 'Sauvegarde hors chemin attendu.'}
+  $oldFile=Join-Path $backup 'SDIS-Collegues.exe';$installedFile=Join-Path $root 'SDIS-Collegues.exe'
+  if(!(Test-Path -LiteralPath $backup)){if(!(Test-Path $installedFile) -or (Get-FileHash $installedFile).Hash -ne $j.oldHash){throw 'Sauvegarde absente.'}}
+  else{if(!(Test-Path $oldFile) -or (Get-FileHash $oldFile).Hash -ne $j.oldHash){throw 'Sauvegarde non verifiee.'};if(Test-UpdateProcess $root){throw 'Fermez Assistant Planning.'};if(Test-Path $root){Move-Item -LiteralPath $root -Destination ($root+'.interrupted-'+[guid]::NewGuid().ToString('N'))};Move-Item -LiteralPath $backup -Destination $root;if((Get-FileHash $installedFile).Hash -ne $j.oldHash){throw 'Verification impossible.'}}
+  $j.stage='recovered';Write-AtomicJson $journalFull $j
+ }
+ $lock=Join-Path $dataRoot 'update.lock';if(Test-Path -LiteralPath $lock){try{$meta=Get-Content -LiteralPath $lock -Raw|ConvertFrom-Json;if($meta.pid -eq $j.pid){Remove-Item -LiteralPath $lock -Force}}catch{}}
+ Write-Output 'Ancienne version restauree et verifiee. Ouvrez Assistant Planning normalement.'
+}finally{if($owned){$mutex.ReleaseMutex()};$mutex.Dispose()}

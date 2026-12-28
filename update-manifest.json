@@ -1,9 +1,9 @@
 {
+  "channel": "transactional-stable",
+  "version": "1.0.68",
   "app": {
-    "sha256": "6890d54287380ca3361bf54d574fca64136977b5f94ae3231b9d17ca10a7c542",
-    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.67/AssistantPlanning-app.zip",
-    "size": 253598484
-  },
-  "version": "1.0.67",
-  "channel": "stable"
+    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.68-transactional/AssistantPlanning-app.zip",
+    "sha256": "c323564ac33ef4054d749d67a33ff27c7a1bb9d4725df45af46bc3586a80dff0",
+    "size": 253603425
+  }
 }
