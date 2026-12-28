@@ -233,6 +233,7 @@ internal sealed class InstallerForm : Form
                 CreateShortcut(shortcuts[i], app);
             }
             ConfigureBackgroundTask(destination);
+            RegisterUninstall(destination);
             Log("INSTALLED " + destination);
             ReportStage(3, "Ouverture du programme…");
             launch(app);
@@ -347,6 +348,18 @@ internal sealed class InstallerForm : Form
         catch (Exception error) { throw new IOException("Installation du démarrage automatique impossible.",error); }
     }
 
+    // Windows Installed Apps and the in-app button invoke the same confirmation flow.
+    private static void RegisterUninstall(string destination)
+    {
+        try {
+            string script=Path.Combine(destination,"register-uninstall.ps1");
+            if(!File.Exists(script))return;
+            string ps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe");
+            using(var p=Process.Start(new ProcessStartInfo(ps,"-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \""+script+"\" -InstallRoot \""+destination+"\""){WorkingDirectory=destination,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden})) {
+                if(!p.WaitForExit(20000)||p.ExitCode!=0)Log("UNINSTALL_REGISTRATION_NOT_CONFIRMED; in-app uninstall available.");
+            }
+        } catch { Log("UNINSTALL_REGISTRATION_NOT_CONFIRMED; in-app uninstall available."); }
+    }
     private static void ReadFully(Stream input, byte[] buffer, int offset, int count)
     {
         while (count > 0)

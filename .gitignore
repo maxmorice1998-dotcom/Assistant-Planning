@@ -74,3 +74,10 @@ update-recovery.json*
 AssistantPlanning-app*.zip
 .installer-binaries-*/
 .app-stage-*/
+# Recette désinstallation exclusivement locale
+.uninstall-fixture-*/
+.uninstall-recovery-native-*/
+uninstall-previews/
+uninstall-*-results.txt
+uninstall-*-regression*.txt
+.suite-test-data-*/

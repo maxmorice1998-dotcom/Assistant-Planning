@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -37,7 +37,7 @@ internal static class Program {
    }
    bool preview=Array.IndexOf(args,"--preview")>=0||Array.IndexOf(args,"--preview-calendar")>=0||Array.IndexOf(args,"--preview-settings")>=0||Array.IndexOf(args,"--preview-google")>=0||Array.IndexOf(args,"--preview-dendreo")>=0||Array.IndexOf(args,"--preview-ui")>=0; bool created;
    singleInstance=new System.Threading.Mutex(true,preview?"Local\\AssistantPlanning.Preview":"Local\\AssistantPlanning.UI",out created);
-   if(!created)return 0;
+   if(!created){if(args.Length==1&&args[0]=="--uninstall")MessageBox.Show("Assistant Planning est déjà ouvert. Utilisez Paramètres > Avancé > Désinstaller, ou fermez le logiciel et réessayez.","Assistant Planning",MessageBoxButtons.OK,MessageBoxIcon.Information);return 0;}
    if(args.Length==1 && (args[0]=="--protect" || args[0]=="--unprotect")){
     Console.InputEncoding=new UTF8Encoding(false);Console.OutputEncoding=new UTF8Encoding(false);
     string input=Console.In.ReadToEnd();
@@ -54,10 +54,11 @@ internal static class Program {
       try{SetProcessDpiAwarenessContext(new IntPtr(-4));}catch{try{SetProcessDPIAware();}catch{}}
    Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
    if(args.Length==6&&args[0]=="--preview-ui"){MainForm.SyntheticDpi=true;MainForm.PreviewScale=Math.Max(1f,Math.Min(2f,float.Parse(args[5],System.Globalization.CultureInfo.InvariantCulture)));}
+   if(args.Length==1&&args[0]=="--uninstall"){using(var uninstallForm=new MainForm(true,true)){uninstallForm.ShowUninstallDialog();}return 0;}
    bool skipUpdate=Array.IndexOf(args,"--skip-update")>=0 || Array.IndexOf(args,"--preview")>=0 || Array.IndexOf(args,"--preview-calendar")>=0;
       using(MainForm form=new MainForm(skipUpdate,preview)){
     if(args.Length==6&&args[0]=="--preview-ui"){
-     form.ClientSize=new Size(Int32.Parse(args[3]),Int32.Parse(args[4]));if(args[2]=="settings"){form.PreviewSettings(args[1]);return 0;}if(args[2]=="history"||args[2]=="notice"||args[2]=="credentials"){form.PreviewSecondary(args[2],args[1]);return 0;}
+     form.ClientSize=new Size(Int32.Parse(args[3]),Int32.Parse(args[4]));if(args[2]=="settings"){form.PreviewSettings(args[1]);return 0;}if(args[2]=="uninstall"){form.ShowUninstallDialog(args[1]);return 0;}if(args[2]=="history"||args[2]=="notice"||args[2]=="credentials"){form.PreviewSecondary(args[2],args[1]);return 0;}
      form.PreviewDesign(args[2]);form.Show();form.PerformLayout();Application.DoEvents();
      var sw=Stopwatch.StartNew();
      using(Bitmap bitmap=new Bitmap(form.Width,form.Height)){
@@ -713,7 +714,19 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    footer.Resize+=(a,b)=>{int width=L(footer.ClientSize.Width);B(defaults,17,13,142,38);B(cancel,width-244,13,100,38);B(save,width-134,13,117,38);};
    var tabs=new TabControl{Dock=DockStyle.Fill,Font=Ui(10,FontStyle.Bold),Padding=new Point(D(18),D(7)),DrawMode=TabDrawMode.OwnerDrawFixed,AccessibleName="Sections des paramètres"};tabs.DrawItem+=(a,b)=>{bool activeTab=b.Index==tabs.SelectedIndex;var r=b.Bounds;using(var brush=new SolidBrush(activeTab?UiSurface:UiCanvas))b.Graphics.FillRectangle(brush,r);TextRenderer.DrawText(b.Graphics,tabs.TabPages[b.Index].Text,tabs.Font,r,activeTab?Accent:UiMuted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);if(activeTab){using(var pen=new Pen(Accent,Math.Max(2,D(2))))b.Graphics.DrawLine(pen,r.Left+D(9),r.Bottom-D(2),r.Right-D(9),r.Bottom-D(2));}if((b.State&DrawItemState.Focus)!=0)ControlPaint.DrawFocusRectangle(b.Graphics,Rectangle.Inflate(r,-D(4),-D(4)));};
    var servicesPage=new TabPage("Services"){BackColor=UiCanvas};var timingPage=new TabPage("Planification"){BackColor=UiCanvas};
-   tabs.TabPages.Add(servicesPage);tabs.TabPages.Add(timingPage);tabs.SelectedIndexChanged+=(a,b)=>defaults.Visible=tabs.SelectedIndex==0;
+   var advancedPage=new TabPage("Avancé"){BackColor=UiCanvas};tabs.TabPages.Add(servicesPage);tabs.TabPages.Add(timingPage);tabs.TabPages.Add(advancedPage);
+   var advancedScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};advancedPage.Controls.Add(advancedScroll);
+   var advancedTitle=TextLabel("Gestion du logiciel",15,FontStyle.Bold);
+   var uninstallCard=new RoundedPanel{BackColor=UiSurface,AccessibleName="Désinstallation du logiciel"};
+   var uninstallTitle=TextLabel("Désinstaller Assistant Planning",12,FontStyle.Bold);
+   var uninstallInfo=TextLabel("Retirez le logiciel et son démarrage automatique de ce compte Windows. Vos réglages et sauvegardes sont conservés par défaut.",10,FontStyle.Regular,true);FlowText(uninstallInfo);
+   var uninstallNote=TextLabel("Les agendas Google Agenda et Dendreo ne seront jamais modifiés.",10,FontStyle.Regular,true);FlowText(uninstallNote);
+   var uninstallButton=new PillButton{Text="Désinstaller…",AccessibleName="Ouvrir la confirmation de désinstallation"};StyleButton(uninstallButton);uninstallButton.ForeColor=PremiumTheme.Text(PremiumTheme.Error);
+   uninstallCard.Controls.AddRange(new Control[]{uninstallTitle,uninstallInfo,uninstallNote,uninstallButton});advancedScroll.Controls.AddRange(new Control[]{advancedTitle,uninstallCard});
+   Action advancedLayout=()=>{int w=Math.Max(390,L(advancedScroll.ClientSize.Width)-56);B(advancedTitle,20,12,w,28);B(uninstallCard,20,46,w,210);B(uninstallTitle,16,12,w-32,29);B(uninstallInfo,16,56,w-32,55);B(uninstallNote,16,116,w-32,42);B(uninstallButton,16,163,150,37);advancedScroll.AutoScrollMinSize=new Size(0,D(274));};
+   advancedScroll.Resize+=(a,b)=>advancedLayout();
+   Action advancedFooter=()=>{defaults.Visible=tabs.SelectedIndex==0;save.Visible=tabs.SelectedIndex!=2;cancel.Text=tabs.SelectedIndex==2?"Fermer":"Annuler";};
+   tabs.SelectedIndexChanged+=(a,b)=>advancedFooter();uninstallButton.Click+=(a,b)=>{if(previewPath!=null)return;if(ShowUninstallDialog()){dialog.Close();Application.Exit();}};
    var servicesScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};servicesPage.Controls.Add(servicesScroll);
    var serviceHeading=TextLabel("Services à synchroniser",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);
    var modeGroup=new RoundedPanel{BackColor=UiSurface,AccessibleName="Mode de synchronisation"};servicesScroll.Controls.Add(modeGroup);
@@ -761,8 +774,8 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    timingScroll.Resize+=(a,b)=>layoutTiming();
    dialog.Controls.Add(tabs);dialog.Controls.Add(footer);dialog.Controls.Add(top);
    dialog.AcceptButton=save;dialog.CancelButton=cancel;
-   dialog.Shown+=(a,b)=>{layoutServices();layoutTiming();defaults.Visible=tabs.SelectedIndex==0;};
-   if(previewPath!=null){if(previewPath.IndexOf("planification",StringComparison.OrdinalIgnoreCase)>=0){tabs.SelectedIndex=1;if(previewPath.IndexOf("disabled",StringComparison.OrdinalIgnoreCase)>=0)manual.Checked=true;if(previewPath.IndexOf("custom",StringComparison.OrdinalIgnoreCase)>=0)hour.Value=DateTime.Today.AddHours(18).AddMinutes(35);if(previewPath.IndexOf("invalid",StringComparison.OrdinalIgnoreCase)>=0)hour.SetPreviewText("25:80");}dialog.Show();Application.DoEvents();Form menu=previewPath.IndexOf("open",StringComparison.OrdinalIgnoreCase)>=0?hour.OpenPopup():null;Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));if(menu!=null){using(Bitmap m=new Bitmap(menu.Width,menu.Height)){menu.DrawToBitmap(m,new Rectangle(0,0,m.Width,m.Height));using(Graphics g=Graphics.FromImage(preview))g.DrawImageUnscaled(m,menu.Left-dialog.Left,menu.Top-dialog.Top);}}preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;}
+   dialog.Shown+=(a,b)=>{layoutServices();layoutTiming();advancedLayout();advancedFooter();};
+   if(previewPath!=null){if(previewPath.IndexOf("advanced",StringComparison.OrdinalIgnoreCase)>=0){tabs.SelectedIndex=2;advancedFooter();}if(previewPath.IndexOf("planification",StringComparison.OrdinalIgnoreCase)>=0){tabs.SelectedIndex=1;if(previewPath.IndexOf("disabled",StringComparison.OrdinalIgnoreCase)>=0)manual.Checked=true;if(previewPath.IndexOf("custom",StringComparison.OrdinalIgnoreCase)>=0)hour.Value=DateTime.Today.AddHours(18).AddMinutes(35);if(previewPath.IndexOf("invalid",StringComparison.OrdinalIgnoreCase)>=0)hour.SetPreviewText("25:80");}dialog.Show();Application.DoEvents();Form menu=previewPath.IndexOf("open",StringComparison.OrdinalIgnoreCase)>=0?hour.OpenPopup():null;Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));if(menu!=null){using(Bitmap m=new Bitmap(menu.Width,menu.Height)){menu.DrawToBitmap(m,new Rectangle(0,0,m.Width,m.Height));using(Graphics g=Graphics.FromImage(preview))g.DrawImageUnscaled(m,menu.Left-dialog.Left,menu.Top-dialog.Top);}}preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;}
    if(dialog.ShowDialog(this)!=DialogResult.OK)return;
    string selected=googleMode.Checked?"google-only":dendreoMode.Checked?"dendreo-only":"google-dendreo";
    string selectedSchedule=startup.Checked?"startup":both.Checked?"both":manual.Checked?"manual":"daily";
@@ -770,6 +783,49 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    SetBusy(true,"Enregistrement des paramètres...",false);
    try{var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",selected},{"agattUrl",ag.Text.Trim()},{"dendreoBaseUrl",de.Text.Trim()},{"autoSyncMode",selectedSchedule},{"autoSyncTime",selectedTime}}));if(!Flag(result,"ok")){ShowError(Convert.ToString(result["message"]));return;}if(result.ContainsKey("profile"))ApplyDeployment(result["profile"] as Dictionary<string,object>);status.Text=Convert.ToString(result["message"]);setupPrompted=true;RefreshStatusInBackground();}catch(Exception){ShowError("Impossible d’enregistrer les paramètres.");}finally{SetBusy(false,"",false);}
   }
+ }
+ public bool ShowUninstallDialog(string previewPath=null){
+  if(busy&&previewPath==null){ShowNotice("Opération en cours","Attendez la fin de la synchronisation ou de la mise à jour avant de désinstaller.",PremiumTheme.Warning);return false;}
+  using(var dialog=new Form{Text="Désinstaller Assistant Planning",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Math.Min(D(580),Screen.PrimaryScreen.WorkingArea.Width-36),Math.Min(D(520),Screen.PrimaryScreen.WorkingArea.Height-50)),MinimumSize=new Size(D(475),D(410)),BackColor=UiCanvas,Font=Ui(10),ShowInTaskbar=false,AutoScaleMode=AutoScaleMode.None,FormBorderStyle=FormBorderStyle.Sizable,MinimizeBox=false,MaximizeBox=false}){
+   dialog.Icon=Icon;
+   var top=new Panel{Dock=DockStyle.Top,Height=D(72),BackColor=UiSurface};var title=TextLabel("Désinstaller Assistant Planning",18,FontStyle.Bold);var sub=TextLabel("Vous pouvez réinstaller le logiciel par la suite.",10,FontStyle.Regular,true);top.Controls.AddRange(new Control[]{title,sub});top.Resize+=(a,b)=>{B(title,20,9,L(top.ClientSize.Width)-40,31);B(sub,20,42,L(top.ClientSize.Width)-40,24);};
+   var body=new Panel{Dock=DockStyle.Fill,BackColor=UiCanvas,AutoScroll=true};
+   var card=new RoundedPanel{BackColor=UiSurface};body.Controls.Add(card);
+   var heading=TextLabel("Que souhaitez-vous conserver ?",12,FontStyle.Bold);
+   var keep=new PremiumRadioButton{Text="Conserver mes réglages et connexions (recommandé)",Checked=true,Font=Ui(10),AccessibleName="Conserver les données locales"};
+   var remove=new PremiumRadioButton{Text="Supprimer aussi mes données locales",Font=Ui(10),AccessibleName="Supprimer les réglages, identifiants et historiques locaux"};
+   var removeHelp=TextLabel("Les identifiants, préférences et historiques locaux seront supprimés. Les agendas en ligne restent intacts.",10,FontStyle.Regular,true);FlowText(removeHelp);
+   var backup=new PremiumCheckBox{Text="Supprimer aussi la sauvegarde vérifiée",Checked=false,Font=Ui(10),AccessibleName="Supprimer la sauvegarde de version vérifiée"};
+   var backupHelp=TextLabel("Les autres sauvegardes sont toujours conservées. Si aucune sauvegarde vérifiée ne peut être identifiée, cette option sera refusée.",9,FontStyle.Regular,true);FlowText(backupHelp);
+   var guard=TextLabel("La désinstallation sera refusée si une opération ou une récupération est en cours, ou si les fichiers ne sont pas reconnus.",10,FontStyle.Bold,true);FlowText(guard);
+   card.Controls.AddRange(new Control[]{heading,keep,remove,removeHelp,backup,backupHelp,guard});
+   var bottom=new Panel{Dock=DockStyle.Bottom,Height=D(66),BackColor=UiSurface};var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel};StyleButton(cancel);var action=new PillButton{Text="Désinstaller",DialogResult=DialogResult.OK};StyleButton(action);action.ForeColor=PremiumTheme.Text(PremiumTheme.Error);bottom.Controls.AddRange(new Control[]{cancel,action});bottom.Resize+=(a,b)=>{int w=L(bottom.ClientSize.Width);B(cancel,w-246,13,105,38);B(action,w-131,13,114,38);};
+   Action layout=()=>{int w=Math.Max(420,L(body.ClientSize.Width)-44);B(card,16,12,w,345);B(heading,16,10,w-32,29);B(keep,16,47,w-32,34);B(remove,16,86,w-32,31);B(removeHelp,34,120,w-50,54);B(backup,16,182,w-32,34);B(backupHelp,34,218,w-50,56);B(guard,16,282,w-32,57);body.AutoScrollMinSize=new Size(0,D(370));};body.Resize+=(a,b)=>layout();
+   dialog.Controls.Add(body);dialog.Controls.Add(bottom);dialog.Controls.Add(top);dialog.CancelButton=cancel;dialog.AcceptButton=cancel;dialog.Shown+=(a,b)=>{layout();cancel.Focus();};
+   if(previewPath!=null){if(previewPath.IndexOf("purge",StringComparison.OrdinalIgnoreCase)>=0){remove.Checked=true;backup.Checked=true;}dialog.Show();Application.DoEvents();using(Bitmap bmp=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(bmp,new Rectangle(0,0,bmp.Width,bmp.Height));bmp.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}File.WriteAllText(previewPath+".metrics.txt","keep="+keep.Checked+";removeData="+remove.Checked+";removeBackup="+backup.Checked+";cancelDefault="+(dialog.AcceptButton==cancel));dialog.Close();return false;}
+   if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
+   if((remove.Checked||backup.Checked)&&MessageBox.Show(this,"Les données locales et/ou la sauvegarde sélectionnées seront supprimées définitivement. Les agendas en ligne ne seront pas modifiés. Confirmez-vous ?","Confirmer la suppression locale",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes)return false;
+   return LaunchUninstall(remove.Checked,backup.Checked);
+  }
+ }
+ bool LaunchUninstall(bool deleteData,bool deleteBackup){
+  string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);string expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Assistant Planning");
+  if(File.Exists(Path.Combine(root,"DEV_ONLY"))||!String.Equals(root,expected,StringComparison.OrdinalIgnoreCase)){ShowNotice("Désinstallation indisponible","Cette copie de test ne peut pas désinstaller un logiciel.",PremiumTheme.Error);return false;}
+  string nonce=Guid.NewGuid().ToString("N");string work=Path.Combine(Path.GetTempPath(),"assistant-planning-uninstall-"+nonce);Process worker=null;bool ready=false;
+  try{
+   if(Directory.Exists(work))throw new IOException();Directory.CreateDirectory(work);
+   foreach(string file in new[]{"uninstall-assistant.ps1","recover-update.ps1"})File.Copy(Path.Combine(root,file),Path.Combine(work,file),false);
+   string ps=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe");
+   string args="-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \""+Path.Combine(work,"uninstall-assistant.ps1")+"\" -InstallRoot \""+root+"\" -WorkRoot \""+work+"\" -Nonce "+nonce+" -ParentId "+Process.GetCurrentProcess().Id+(deleteData?" -DeleteData":"")+(deleteBackup?" -DeleteBackup":"");
+   worker=Process.Start(new ProcessStartInfo(ps,args){WorkingDirectory=work,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden});
+   using(var wait=new Form{Text="Vérification de la désinstallation",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(D(440),D(126)),BackColor=UiSurface,Font=Ui(10),ShowInTaskbar=false,FormBorderStyle=FormBorderStyle.FixedDialog,ControlBox=false}){
+    var note=TextLabel("Vérification des fichiers et opérations en cours…",11,FontStyle.Bold);var bar=new ProgressBar{Style=ProgressBarStyle.Marquee,MarqueeAnimationSpeed=24};B(note,20,20,400,40);B(bar,20,72,400,14);wait.Controls.AddRange(new Control[]{note,bar});
+    var watch=Stopwatch.StartNew();var timer=new Timer{Interval=200};timer.Tick+=(a,b)=>{try{string statusFile=Path.Combine(work,"status.json");if(File.Exists(statusFile)){var response=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(statusFile,Encoding.UTF8));string state=Convert.ToString(response["state"]);if(state=="ready"||state=="failed"){ready=state=="ready";timer.Stop();wait.Close();return;}}if(worker.HasExited||watch.ElapsedMilliseconds>180000){timer.Stop();wait.Close();}}catch{}};
+    wait.Shown+=(a,b)=>timer.Start();wait.ShowDialog(this);timer.Dispose();
+   }
+   if(!ready){ShowNotice("Désinstallation interrompue","La vérification n'a pas confirmé une désinstallation sûre. Le logiciel est conservé. Vérifiez les opérations en cours ou contactez l'assistance.",PremiumTheme.Warning);return false;}
+   return true;
+  }catch{ShowNotice("Désinstallation impossible","Aucun retrait confirmé. Vérifiez l'installation ou contactez l'assistance.",PremiumTheme.Error);return false;}finally{if(worker!=null)worker.Dispose();}
  }
  void MaybeShowSetup(){if(setupPending&&!setupPrompted&&!busy&&!IsDisposed){setupPending=false;setupPrompted=true;BeginInvoke((Action)(()=>ShowSettings(true)));}} void ShowHistory(string previewPath=null){
   using(Form dialog=new Form{Text="Historique des synchronisations",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(Math.Min(D(720),Screen.PrimaryScreen.WorkingArea.Width-36),Math.Min(D(540),Screen.PrimaryScreen.WorkingArea.Height-50)),MinimumSize=new Size(D(460),D(320)),BackColor=UiCanvas,Font=Ui(10),AutoScaleMode=AutoScaleMode.None,ShowInTaskbar=false}){
