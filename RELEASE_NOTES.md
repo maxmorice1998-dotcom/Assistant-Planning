@@ -10,7 +10,8 @@ Bêta Windows, fichier non signé Authenticode : Windows peut afficher un averti
 - Préversion `transactional-channel`, jamais latest : joindre `update-manifest.json`, qui pointe sur le ZIP immuable du tag précédent. Ne jamais republier un binaire différent sous le même tag. Le manifeste ne mentionne pas d'installateur legacy. Les clients migrés seuls consultent ce canal, sans fallback.
 - Vérifier via API GitHub GET `/repos/maxmorice1998-dotcom/Assistant-Planning/releases/latest` que `tag_name` reste `v1.0.67`, `prerelease=false`. Vérifier les deux tags `prerelease=true`, l'URL de téléchargement du manifeste, l'URL du ZIP et les tailles/SHA-256 (retélécharger si nécessaire). Ne pas modifier le canal legacy latest ni déclencher la première migration automatiquement.
 
-ZIP 253603425 octets, SHA256 c323564ac33ef4054d749d67a33ff27c7a1bb9d4725df45af46bc3586a80dff0.
-EXE 253749873 octets, SHA256 36ce4699867a2e203a8733a0e035dfcee515cf41b4105045aff26d8d4bbac05f.
+ZIP 253603622 octets, SHA256 3aa3868fb713cfdb31f0e09f4fe7fd0f97e9d2805f49db1b6f0a0162aa93f599.
+EXE 253751094 octets, SHA256 35666b7c013d7b2efa12b2bb80dcc5aeb2d14ebd6e2827c35dc662d712e98ea5.
 
 Recette isolée : 174 JS, 30 PowerShell, 26 aperçus/UI ; migration exacte 1.0.67 → 1.0.68 puis restauration 1.0.67, 5628 fichiers de chaque version vérifiés, fixtures personnelles inchangées. Vérification du démarrage local ne prouve pas une synchronisation réelle. Aucune garantie absolue de récupération matérielle.
+Le calcul SHA-256 est indépendant du chemin de modules PowerShell ; une limite de chemin Windows trop longue entraîne un refus avant remplacement.

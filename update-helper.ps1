@@ -1,4 +1,4 @@
-﻿param(
+param(
  [Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$InstallRoot,[Parameter(Mandatory=$true)][string]$Exe,
  [Parameter(Mandatory=$true)][string]$UpdateLock,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$TempRoot,
  [Parameter(Mandatory=$true)][string]$ExpectedSha256,[Parameter(Mandatory=$true)][long]$ExpectedSize
@@ -42,7 +42,7 @@ try{
  if(SyncActive){throw 'SYNC_ACTIVE'}
  if(Test-Path -LiteralPath $journal){try{$prior=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json}catch{throw "RECOVERY_REQUIRED"};if($prior.stage -notin @('completed','recovered','failed-before-replace')){throw 'RECOVERY_REQUIRED'}}
  if($ExpectedVersion -notmatch '^\d+\.\d+\.\d+$' -or $ExpectedSha256 -notmatch '^[a-fA-F0-9]{64}$' -or $ExpectedSize -le 0 -or $ExpectedSize -gt 1GB){throw 'MANIFEST_INVALID'}
- if(!(Test-Path -LiteralPath $Package -PathType Leaf) -or (Get-Item -LiteralPath $Package).Length -ne $ExpectedSize -or (Get-FileHash -LiteralPath $Package).Hash -ne $ExpectedSha256){throw 'PACKAGE_INTEGRITY'}
+ if(!(Test-Path -LiteralPath $Package -PathType Leaf) -or (Get-Item -LiteralPath $Package).Length -ne $ExpectedSize -or (Get-UpdateFileHash $Package) -ne $ExpectedSha256){throw 'PACKAGE_INTEGRITY'}
  Progress 'Package verifie' 1;Expand-Verified $Package $stage
  foreach($required in @('SDIS-Collegues.exe','app-version.json','configure-background-task.ps1','runtime\node\node.exe','ui-backend.js','update-helper.ps1','recover-update.ps1')){if(!(Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)){throw 'PACKAGE_INCOMPLETE'}}
  $candidate=Get-Content -LiteralPath (Join-Path $stage 'app-version.json') -Raw|ConvertFrom-Json;if([string]$candidate.version -ne $ExpectedVersion){throw 'VERSION_MISMATCH'}

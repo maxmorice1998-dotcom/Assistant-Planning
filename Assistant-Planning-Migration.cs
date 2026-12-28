@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Security.Cryptography;
@@ -73,7 +73,7 @@ internal static class Migration {
    if(Field(Read(Journal),"stage")!="recovered")throw new IOException("Validation de la restauration absente.");
   }finally{if(exited)ClearTemp(work);}
  }
- static string FailureText(){try{string code=Field(Read(Path.Combine(Data,"update-progress.json")),"error");switch(code){case "SYNC_ACTIVE":return "Synchronisation active : migration reportée.";case "FILES_BUSY":return "Fermez Assistant Planning et ses fenêtres de connexion, puis réessayez.";case "DISK_SPACE":return "Espace disque insuffisant : libérez de la place.";case "PACKAGE_INTEGRITY":return "Package endommagé ou incomplet.";case "HEALTH_FAILED":case "HEALTH_TIMEOUT":return "Le démarrage local de la nouvelle version a échoué.";case "LEGACY_LOCAL_DATA":return "Des données locales doivent être sauvegardées avant la migration.";case "RECOVERY_REQUIRED":return "Restauration nécessaire : ne supprimez aucun dossier.";default:return "Migration reportée. Consultez le diagnostic." ;}}catch{return "Migration non confirmée. Consultez le diagnostic.";}}
+ static string FailureText(){try{string code=Field(Read(Path.Combine(Data,"update-progress.json")),"error");switch(code){case "SYNC_ACTIVE":return "Synchronisation active : migration reportée.";case "FILES_BUSY":return "Fermez Assistant Planning et ses fenêtres de connexion, puis réessayez.";case "DISK_SPACE":return "Espace disque insuffisant : libérez de la place.";case "PACKAGE_PATH_TOO_LONG":return "Le chemin du profil Windows est trop long pour extraire le package sans risque.";case "PACKAGE_INTEGRITY":return "Package endommagé ou incomplet.";case "HEALTH_FAILED":case "HEALTH_TIMEOUT":return "Le démarrage local de la nouvelle version a échoué.";case "LEGACY_LOCAL_DATA":return "Des données locales doivent être sauvegardées avant la migration.";case "RECOVERY_REQUIRED":return "Restauration nécessaire : ne supprimez aucun dossier.";default:return "Migration reportée. Consultez le diagnostic." ;}}catch{return "Migration non confirmée. Consultez le diagnostic.";}}
  static string ProgressText(){try{var p=Read(Path.Combine(Data,"update-progress.json"));string stage=Field(p,"stage");return stage.Length>0?stage:"Vérification en cours...";}catch{return "Préparation du package et des sauvegardes...";}}
  static Bitmap FlameBitmap(){try{using(Stream s=Assembly.GetExecutingAssembly().GetManifestResourceStream("assistant-planning-flame.png"))using(Image image=Image.FromStream(s))return new Bitmap(image);}catch{return SystemIcons.Application.ToBitmap();}}
  sealed class MigrationButton:Button {

@@ -1,5 +1,14 @@
-﻿param([Alias("InstallRoot")][string]$RestoreRoot,[Alias("Journal")][string]$RestoreJournal,[switch]$Library)
+param([Alias("InstallRoot")][string]$RestoreRoot,[Alias("Journal")][string]$RestoreJournal,[switch]$Library)
 $ErrorActionPreference='Stop'
+# Use known Windows PowerShell modules, not arbitrary modules inherited from another shell.
+foreach($module in @('Microsoft.PowerShell.Utility','Microsoft.PowerShell.Management','CimCmdlets')){
+ $manifest=Join-Path $PSHOME ('Modules\'+$module+'\'+$module+'.psd1')
+ if(Test-Path -LiteralPath $manifest){Import-Module -Name $manifest -ErrorAction Stop}
+}
+function Get-UpdateFileHash([string]$Path){
+ $sha=[Security.Cryptography.SHA256]::Create();$stream=[IO.File]::OpenRead($Path)
+ try{[BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-','')}finally{$stream.Dispose();$sha.Dispose()}
+}
 function Write-AtomicJson([string]$Path,$Object){
  $tmp=$Path+'.tmp-'+$PID+'-'+[guid]::NewGuid().ToString('N')
  $bytes=[Text.UTF8Encoding]::new($false).GetBytes(($Object|ConvertTo-Json -Depth 8 -Compress))
@@ -14,7 +23,7 @@ function Get-TreeManifest([string]$Root){
  while($pending.Count){$dir=$pending.Pop();foreach($entry in (Get-ChildItem -LiteralPath $dir -Force)){if($entry.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Lien de programme inattendu.'};if($entry.PSIsContainer){$pending.Push($entry.FullName)}else{$fileList.Add($entry)}}}
  $files=@($fileList|Sort-Object FullName)
  if(!$files.Count){throw 'Dossier programme vide.'}
- @($files|ForEach-Object{@{path=$_.FullName.Substring($rootFull.Length).Replace('\','/');size=$_.Length;sha256=(Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash}})
+ @($files|ForEach-Object{@{path=$_.FullName.Substring($rootFull.Length).Replace('\','/');size=$_.Length;sha256=(Get-UpdateFileHash $_.FullName)}})
 }
 function Test-TreeManifest([string]$Root,$Manifest){
  if(!(Test-Path -LiteralPath $Root -PathType Container)){return $false}
@@ -69,8 +78,8 @@ try{
   # Compatibilite avec le journal 1.0.65 : seule empreinte disponible = EXE.
   $backup=[IO.Path]::GetFullPath([string]$j.backup);if(!(Test-BackupPath $root $backup)){throw 'Sauvegarde hors chemin attendu.'}
   $oldFile=Join-Path $backup 'SDIS-Collegues.exe';$installedFile=Join-Path $root 'SDIS-Collegues.exe'
-  if(!(Test-Path -LiteralPath $backup)){if(!(Test-Path $installedFile) -or (Get-FileHash $installedFile).Hash -ne $j.oldHash){throw 'Sauvegarde absente.'}}
-  else{if(!(Test-Path $oldFile) -or (Get-FileHash $oldFile).Hash -ne $j.oldHash){throw 'Sauvegarde non verifiee.'};if(Test-UpdateProcess $root){throw 'Fermez Assistant Planning.'};if(Test-Path $root){Move-Item -LiteralPath $root -Destination ($root+'.interrupted-'+[guid]::NewGuid().ToString('N'))};Move-Item -LiteralPath $backup -Destination $root;if((Get-FileHash $installedFile).Hash -ne $j.oldHash){throw 'Verification impossible.'}}
+  if(!(Test-Path -LiteralPath $backup)){if(!(Test-Path $installedFile) -or (Get-UpdateFileHash $installedFile) -ne $j.oldHash){throw 'Sauvegarde absente.'}}
+  else{if(!(Test-Path $oldFile) -or (Get-UpdateFileHash $oldFile) -ne $j.oldHash){throw 'Sauvegarde non verifiee.'};if(Test-UpdateProcess $root){throw 'Fermez Assistant Planning.'};if(Test-Path $root){Move-Item -LiteralPath $root -Destination ($root+'.interrupted-'+[guid]::NewGuid().ToString('N'))};Move-Item -LiteralPath $backup -Destination $root;if((Get-UpdateFileHash $installedFile) -ne $j.oldHash){throw 'Verification impossible.'}}
   $j.stage='recovered';Write-AtomicJson $journalFull $j
  }
  $lock=Join-Path $dataRoot 'update.lock';if(Test-Path -LiteralPath $lock){try{$meta=Get-Content -LiteralPath $lock -Raw|ConvertFrom-Json;if($meta.pid -eq $j.pid){Remove-Item -LiteralPath $lock -Force}}catch{}}
