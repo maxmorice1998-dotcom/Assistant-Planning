@@ -1,8 +1,7 @@
-# Assistant Planning 1.0.62
+# Assistant Planning 1.0.63
 
-- Interface Windows remaniée, calendrier et historique plus lisibles.
-- Trois modes persistants : AGATT vers Google, vers Dendreo, ou vers les deux. Aucun compte Gmail nécessaire pour le mode Dendreo seul.
-- Gardes avec horaires ; protection des événements manuels et des cellules ambiguës, vérifications d’identité, d’agenda et de propriété avant modification.
-- Compatibilité avec les indisponibilités existantes du SDIS 14 ; accès aux autres portails uniquement après validation d’un adaptateur.
-- Repos compensatoire : uniquement option Dendreo existante, jamais dans Google Agenda.
-- Version Windows. macOS et autres portails non validés.
+- Synchronisation automatique : heure quotidienne personnalisable, ouverture de session Windows, les deux ou mode manuel. Choix mémorisé par compte Windows ; défaut 07:00.
+- Les doublons rapprochés sont évités en mode combiné ; aucune relance implicite au déverrouillage ou à la sortie de veille.
+- Tableau de bord et installateur uniformisés avec la flamme UDSP14 ; installateur compact à quatre étapes réelles, aucun terminal à utiliser.
+- 100 tests Node réussis sur services simulés, quatre définitions du planificateur Windows acceptées en mémoire, compilation et aperçus vérifiés. La première synchronisation réelle reste à vérifier après installation.
+- Windows x64 ; version Mac non disponible.

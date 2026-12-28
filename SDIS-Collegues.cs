@@ -122,7 +122,7 @@ internal sealed class MainForm:Form {
  readonly Label googleBadge=new Label(),agattBadge=new Label(),dendreoBadge=new Label();
  readonly List<Button> buttons=new List<Button>();
  readonly CheckBox reposCheck=new CheckBox();
- readonly Panel reposCard=new RoundedPanel(); Panel googleCard,agattCard,dendreoCard; Button syncButton; string syncMode="google-dendreo",agattUrl="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",dendreoBaseUrl="https://formation.pompiers-14.org/"; bool profileCompatible=true,setupPrompted,setupPending;
+ readonly Panel reposCard=new RoundedPanel(); Panel googleCard,agattCard,dendreoCard; Button syncButton; string syncMode="google-dendreo",agattUrl="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",dendreoBaseUrl="https://formation.pompiers-14.org/"; bool profileCompatible=true,setupPrompted,setupPending; string autoSyncMode="daily",autoSyncTime="07:00";
  bool updatingRepos;
  readonly JavaScriptSerializer json=new JavaScriptSerializer();
  readonly Panel busyPanel=new Panel();
@@ -166,10 +166,10 @@ internal sealed class MainForm:Form {
   try{string iconPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","assistant-planning.ico");if(File.Exists(iconPath))Icon=new Icon(iconPath);}catch{}
   StartPosition=FormStartPosition.CenterScreen;Font=Ui(11);BackColor=UiCanvas;ForeColor=UiInk;
   header=new Panel{Bounds=new Rectangle(0,0,840,91),Anchor=AnchorStyles.Top|AnchorStyles.Left|AnchorStyles.Right,BackColor=UiSurface};Controls.Add(header);
-  PictureBox logo=new PictureBox{Bounds=new Rectangle(24,22,98,49),SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Transparent,AccessibleName="UDSP 14 Formation"};
-  string logoPath=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","udsp14-logo.png");if(File.Exists(logoPath)){try{logo.Image=Image.FromFile(logoPath);}catch{}}header.Controls.Add(logo);
-  var title=TextLabel("Assistant Planning",23,FontStyle.Bold);title.SetBounds(140,12,370,42);header.Controls.Add(title);
-  modeCaption=TextLabel("UDSP 14 · Service formation",10,FontStyle.Regular,true);modeCaption.SetBounds(142,54,390,23);header.Controls.Add(modeCaption);
+  PictureBox logo=new PictureBox{Bounds=new Rectangle(24,22,51,49),SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Transparent,AccessibleName="Flamme UDSP 14 Formation"};
+  try{logo.Image=Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","assistant-planning-flame.png"));}catch{}header.Controls.Add(logo);
+  var title=TextLabel("Assistant Planning",23,FontStyle.Bold);title.SetBounds(93,12,370,42);header.Controls.Add(title);
+  modeCaption=TextLabel("UDSP 14 · Service formation",10,FontStyle.Regular,true);modeCaption.SetBounds(95,54,390,23);header.Controls.Add(modeCaption);
   settingsButton=new PillButton{Text="Paramètres",Bounds=new Rectangle(684,28,132,36),Anchor=AnchorStyles.Top|AnchorStyles.Right};StyleButton(settingsButton);settingsButton.Click+=(o,e)=>ShowSettings(false);settingsButton.AccessibleDescription="Modifier les services et adresses enregistrés";help.SetToolTip(settingsButton,"Paramètres (Ctrl+,)");buttons.Add(settingsButton);header.Controls.Add(settingsButton);
     sectionTitle=TextLabel("Connexions",19,FontStyle.Bold);Controls.Add(sectionTitle);
   summary.Text="Vérification des services";summary.Font=Ui(10);summary.ForeColor=UiMuted;summary.AutoEllipsis=true;Controls.Add(summary);
@@ -218,7 +218,7 @@ internal sealed class MainForm:Form {
   if(mode=="google-only")summary.Text="Toutes les connexions sont vérifiées";UpdateConnectionAction(googleBadge,true);UpdateConnectionAction(agattBadge,true);UpdateConnectionAction(dendreoBadge,false);
   lastRun.Text="Dernière synchronisation : réussie · 07:00";lastRun.ForeColor=Color.ForestGreen;
   upcoming.Text="Prochaines gardes : 12/01 à 08:00 · 16/01 à 08:00";
-  lastCheck.Text="Prochaine exécution : 7 h, si le PC est disponible";
+  lastCheck.Text="Prochaine ex\u00e9cution : "+ScheduleSummary();
   status.Text="18 gardes analysées · 1 ajout · 1 retrait";
   LayoutDashboard();
  }
@@ -478,9 +478,9 @@ void RefreshStatusInBackground(){
  void PollProgress(){if(updateProgressMode){PollUpdateProgress();return;}if(!syncProgressMode)return;try{string file=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues","sync-progress.json");if(File.Exists(file)){var p=json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8));DateTime written;if(p!=null&&String.Equals(Convert.ToString(p.ContainsKey("mode")?p["mode"]:""),"sync",StringComparison.OrdinalIgnoreCase)&&p.ContainsKey("at")&&DateTime.TryParse(Convert.ToString(p["at"]),out written)&&written.ToUniversalTime()>=syncStartedAt.ToUniversalTime().AddSeconds(-1)){if(p.ContainsKey("percent")){int n=Math.Max(0,Math.Min(100,Convert.ToInt32(p["percent"])));targetSyncProgress=Math.Max(targetSyncProgress,n);}if(p.ContainsKey("message")&&!String.IsNullOrWhiteSpace(Convert.ToString(p["message"])))progressDetail.Text=Convert.ToString(p["message"]);if(p.ContainsKey("detail"))progressCounters.Text=Convert.ToString(p["detail"]);}}if(displayedSyncProgress<targetSyncProgress)displayedSyncProgress++;syncProgress.Value=displayedSyncProgress;busyText.Text="Synchronisation en cours — "+displayedSyncProgress+" %";if(syncStartedAt!=DateTime.MinValue)progressDuration.Text="Durée : "+(DateTime.Now-syncStartedAt).TotalSeconds.ToString("0.0")+" secondes";}catch{}}
  void SetBusy(bool value,string message,bool showProgress,bool update=false){busy=value;updateProgressMode=value&&update;syncProgressMode=value&&(showProgress||update);syncProgress.Style=update?ProgressBarStyle.Marquee:ProgressBarStyle.Continuous;busyText.Text=message;busyPanel.Visible=syncProgressMode;syncProgress.Visible=syncProgressMode;progressDetail.Visible=syncProgressMode;progressCounters.Visible=syncProgressMode;progressDuration.Visible=syncProgressMode;if(value){syncStartedAt=DateTime.Now;displayedSyncProgress=0;targetSyncProgress=0;syncProgress.Value=0;progressDetail.Text="";progressCounters.Text="";progressDuration.Text="";busyTimer.Tag=0;busySpinner.Text="";busyTimer.Start();if(syncProgressMode){progressTimer.Start();busyPanel.BringToFront();}}else{busyTimer.Stop();progressTimer.Stop();busyPanel.Visible=false;}foreach(Button b in buttons){b.Visible=!calendarPreview.Visible;b.Enabled=!value;}reposCard.Visible=!value&&!calendarPreview.Visible&&syncMode!="google-only";reposCheck.Visible=!calendarPreview.Visible&&syncMode!="google-only";reposCheck.Enabled=!value; if(syncButton!=null)syncButton.Enabled=!value&&profileCompatible;if(!value){LayoutDashboard();MaybeShowSetup();}}
  static string OperationLabel(string op){return op=="added"?"Ajout":op=="updated"?"Modification":op=="removed"?"Retrait":op=="conflict"?"Conflit":op;}
- void ApplyDeployment(Dictionary<string,object> data){
+ string ScheduleSummary(){if(autoSyncMode=="manual")return "Manuelle";if(autoSyncMode=="startup")return "Ouverture de session";if(autoSyncMode=="both")return autoSyncTime+" + ouverture de session";return autoSyncTime+" chaque jour";} void ApplyDeployment(Dictionary<string,object> data){
   if(data==null)return;
-  syncMode=Convert.ToString(data["syncMode"]);agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible");
+  syncMode=Convert.ToString(data["syncMode"]);agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);
   if(!calendarPreview.Visible){
    googleCard.Visible=syncMode!="dendreo-only";dendreoCard.Visible=syncMode!="google-only";reposCard.Visible=syncMode!="google-only";
    LayoutDashboard();
@@ -490,27 +490,52 @@ void RefreshStatusInBackground(){
  }
  public void PreviewSettings(string output){ShowSettings(true,output);} async void ShowSettings(bool first,string previewPath=null){
   if(busy)return;
-  using(Form dialog=new Form{Text=first?"Configuration initiale":"Paramètres Assistant Planning",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(650,478),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=UiSurface}){
-   var title=new Label{Text="Choisissez les services à synchroniser",Font=new Font("Segoe UI",15,FontStyle.Bold),Location=new Point(24,18),AutoSize=true};title.ForeColor=UiInk;dialog.Controls.Add(title);
-   var googleMode=new RadioButton{Text="AGATT → Google Agenda uniquement",Bounds=new Rectangle(28,60,580,27),Font=new Font("Segoe UI",11)};
-   var dendreoMode=new RadioButton{Text="AGATT → Dendreo uniquement (sans Gmail)",Bounds=new Rectangle(28,91,580,27),Font=new Font("Segoe UI",11)};
-   var bothMode=new RadioButton{Text="AGATT → Google Agenda + Dendreo",Bounds=new Rectangle(28,122,580,27),Font=new Font("Segoe UI",11)};
-      var modeGroup=new RoundedPanel{Bounds=new Rectangle(20,54,610,108),BackColor=UiSurface};dialog.Controls.Add(modeGroup);
-   foreach(var rb in new RadioButton[]{googleMode,dendreoMode,bothMode}){rb.Left=15;rb.Top-=54;rb.Width=570;modeGroup.Controls.Add(rb);}
+  using(Form dialog=new Form{Text=first?"Configuration initiale":"Param\u00e8tres Assistant Planning",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(650,594),FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,BackColor=UiCanvas,Font=Ui(10)}){
+   dialog.Icon=Icon;
+   var title=new Label{Text="Choisissez les services \u00e0 synchroniser",Font=Ui(15,FontStyle.Bold),Location=new Point(24,18),AutoSize=true,ForeColor=UiInk};dialog.Controls.Add(title);
+   var googleMode=new RadioButton{Text="AGATT \u2192 Google Agenda uniquement",Bounds=new Rectangle(15,6,570,27),Font=Ui(11)};
+   var dendreoMode=new RadioButton{Text="AGATT \u2192 Dendreo uniquement (sans Gmail)",Bounds=new Rectangle(15,37,570,27),Font=Ui(11)};
+   var bothMode=new RadioButton{Text="AGATT \u2192 Google Agenda + Dendreo",Bounds=new Rectangle(15,68,570,27),Font=Ui(11)};
+   var modeGroup=new RoundedPanel{Bounds=new Rectangle(20,54,610,108),BackColor=UiSurface};dialog.Controls.Add(modeGroup);
+   foreach(var rb in new RadioButton[]{googleMode,dendreoMode,bothMode})modeGroup.Controls.Add(rb);
    googleMode.Checked=syncMode=="google-only";dendreoMode.Checked=syncMode=="dendreo-only";bothMode.Checked=!googleMode.Checked&&!dendreoMode.Checked;
-   dialog.Controls.Add(new Label{Text="Adresse AGATT du SDIS (SDIS14 par défaut)",Location=new Point(26,171),AutoSize=true,Font=new Font("Segoe UI",10,FontStyle.Bold)});
-   var ag=new TextBox{AccessibleName="Adresse AGATT du SDIS",Text=agattUrl,Bounds=new Rectangle(26,196,584,30),Font=new Font("Segoe UI",10)};dialog.Controls.Add(ag);
-   dialog.Controls.Add(new Label{Text="Adresse Dendreo (UDSP14 par défaut)",Location=new Point(26,243),AutoSize=true,Font=new Font("Segoe UI",10,FontStyle.Bold)});
-   var de=new TextBox{AccessibleName="Adresse Dendreo",Text=dendreoBaseUrl,Bounds=new Rectangle(26,268,584,30),Font=new Font("Segoe UI",10)};de.Enabled=!googleMode.Checked;dialog.Controls.Add(de);
+   dialog.Controls.Add(new Label{Text="Adresse AGATT du SDIS (SDIS14 par d\u00e9faut)",Location=new Point(26,171),AutoSize=true,Font=Ui(10,FontStyle.Bold)});
+   var ag=new TextBox{AccessibleName="Adresse AGATT du SDIS",Text=agattUrl,Bounds=new Rectangle(26,194,584,28),Font=Ui(10)};dialog.Controls.Add(ag);
+   dialog.Controls.Add(new Label{Text="Adresse Dendreo (UDSP14 par d\u00e9faut)",Location=new Point(26,231),AutoSize=true,Font=Ui(10,FontStyle.Bold)});
+   var de=new TextBox{AccessibleName="Adresse Dendreo",Text=dendreoBaseUrl,Bounds=new Rectangle(26,254,584,28),Font=Ui(10)};de.Enabled=!googleMode.Checked;dialog.Controls.Add(de);
    googleMode.CheckedChanged+=(a,b)=>{de.Enabled=!googleMode.Checked;};
-   var note=new Label{Text="Ces paramètres sont mémorisés. Les autres portails doivent être validés avant leur première connexion.",Bounds=new Rectangle(26,312,584,52),ForeColor=UiMuted,Font=Ui(10)};dialog.Controls.Add(note);
-   var defaults=new PillButton{Text="Liens SDIS14 / UDSP14",Bounds=new Rectangle(26,419,220,40),FlatStyle=FlatStyle.Flat};defaults.Click+=(a,b)=>{ag.Text="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";de.Text="https://formation.pompiers-14.org/";};StyleButton(defaults);dialog.Controls.Add(defaults);
-   var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(268,419,140,40)};StyleButton(cancel);dialog.Controls.Add(cancel);
-   var save=new PillButton{Text="Enregistrer",Bounds=new Rectangle(426,419,184,40),DialogResult=DialogResult.OK,BackColor=Color.FromArgb(232,35,42),ForeColor=Color.White,FlatStyle=FlatStyle.Flat};StyleButton(save,true);dialog.Controls.Add(save);dialog.AcceptButton=save;dialog.CancelButton=cancel;
+   var note=new Label{Text="Les autres portails doivent \u00eatre valid\u00e9s avant leur premi\u00e8re connexion.",Bounds=new Rectangle(26,291,584,35),ForeColor=UiMuted,Font=Ui(10)};dialog.Controls.Add(note);
+   var scheduleTitle=TextLabel("Synchronisation automatique",14,FontStyle.Bold);scheduleTitle.SetBounds(24,332,602,28);dialog.Controls.Add(scheduleTitle);
+   var schedulePanel=new RoundedPanel{Bounds=new Rectangle(20,364,610,155),BackColor=UiSurface};dialog.Controls.Add(schedulePanel);
+   var daily=new RadioButton{Text="Tous les jours \u00e0",AccessibleName="Tous les jours \u00e0 une heure pr\u00e9cise",Font=Ui(11),Bounds=new Rectangle(15,9,175,29)};
+   var startup=new RadioButton{Text="Au d\u00e9marrage de Windows",AccessibleName="Au d\u00e9marrage de Windows, ouverture de session",Font=Ui(11),Bounds=new Rectangle(15,41,300,29)};
+   var both=new RadioButton{Text="D\u00e9marrage + heure choisie",AccessibleName="Au d\u00e9marrage et \u00e0 une heure pr\u00e9cise",Font=Ui(11),Bounds=new Rectangle(321,9,275,29)};
+   var manual=new RadioButton{Text="Manuellement uniquement",Font=Ui(11),Bounds=new Rectangle(321,41,275,29)};
+   foreach(var rb in new RadioButton[]{daily,startup,both,manual})schedulePanel.Controls.Add(rb);
+   var hour=new DateTimePicker{Format=DateTimePickerFormat.Custom,CustomFormat="HH:mm",ShowUpDown=true,Font=Ui(11),Bounds=new Rectangle(191,10,109,31),AccessibleName="Heure locale de synchronisation automatique"};
+   DateTime parsed;hour.Value=DateTime.Today.Add(DateTime.TryParseExact(autoSyncTime,"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out parsed)?parsed.TimeOfDay:TimeSpan.FromHours(7));schedulePanel.Controls.Add(hour);
+   var scheduleNote=TextLabel("",10,FontStyle.Regular,true);scheduleNote.AutoEllipsis=false;scheduleNote.SetBounds(15,74,566,63);schedulePanel.Controls.Add(scheduleNote);
+   Action updateSchedule=()=>{hour.Enabled=daily.Checked||both.Checked;if(startup.Checked){
+     scheduleNote.Text="Une synchronisation en arri\u00e8re-plan \u00e0 chaque ouverture de session Windows, pas au d\u00e9verrouillage.";
+    }else if(both.Checked){
+     scheduleNote.Text="Au d\u00e9marrage de Windows (ouverture de session) et une fois par jour. Les d\u00e9clenchements rapproch\u00e9s sont regroup\u00e9s.";
+    }else if(manual.Checked){
+     scheduleNote.Text="Aucun d\u00e9clenchement automatique. Lancez la synchronisation quand vous le souhaitez depuis l'accueil.";
+    }else{
+     scheduleNote.Text="Une synchronisation quotidienne en arri\u00e8re-plan. Si le PC est indisponible, elle pourra d\u00e9marrer \u00e0 son retour.";
+   }};
+   foreach(var rb in new RadioButton[]{daily,startup,both,manual})rb.CheckedChanged+=(a,b)=>{if(((RadioButton)a).Checked)updateSchedule();};
+   daily.Checked=autoSyncMode=="daily";startup.Checked=autoSyncMode=="startup";both.Checked=autoSyncMode=="both";manual.Checked=autoSyncMode=="manual";if(!startup.Checked&&!both.Checked&&!manual.Checked)daily.Checked=true;updateSchedule();
+   dialog.Controls.Add(new Label{Text="Vos choix sont m\u00e9moris\u00e9s pour ce compte Windows.",Bounds=new Rectangle(26,527,584,23),ForeColor=UiMuted,Font=Ui(10)});
+   var defaults=new PillButton{Text="Liens SDIS14 / UDSP14",Bounds=new Rectangle(26,552,220,36),FlatStyle=FlatStyle.Flat};defaults.Click+=(a,b)=>{ag.Text="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";de.Text="https://formation.pompiers-14.org/";};StyleButton(defaults);dialog.Controls.Add(defaults);
+   var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel,Bounds=new Rectangle(268,552,140,36)};StyleButton(cancel);dialog.Controls.Add(cancel);
+   var save=new PillButton{Text="Enregistrer",Bounds=new Rectangle(426,552,184,36),DialogResult=DialogResult.OK,FlatStyle=FlatStyle.Flat};StyleButton(save,true);dialog.Controls.Add(save);dialog.AcceptButton=save;dialog.CancelButton=cancel;
    if(previewPath!=null){dialog.Show();Application.DoEvents();using(Bitmap preview=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(preview,new Rectangle(0,0,dialog.Width,dialog.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}dialog.Close();return;} if(dialog.ShowDialog(this)!=DialogResult.OK)return;
    string selected=googleMode.Checked?"google-only":dendreoMode.Checked?"dendreo-only":"google-dendreo";
-   SetBusy(true,"Enregistrement des paramètres...",false);
-   try{var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",selected},{"agattUrl",ag.Text.Trim()},{"dendreoBaseUrl",de.Text.Trim()}}));if(!Flag(result,"ok")){ShowError(Convert.ToString(result["message"]));return;}if(result.ContainsKey("profile"))ApplyDeployment(result["profile"] as Dictionary<string,object>);status.Text=Convert.ToString(result["message"]);setupPrompted=true;RefreshStatusInBackground();}catch(Exception){ShowError("Impossible d’enregistrer les paramètres.");}finally{SetBusy(false,"",false);}
+   string selectedSchedule=startup.Checked?"startup":both.Checked?"both":manual.Checked?"manual":"daily";
+   string selectedTime=hour.Value.ToString("HH:mm",System.Globalization.CultureInfo.InvariantCulture);
+   SetBusy(true,"Enregistrement des param\u00e8tres...",false);
+   try{var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",selected},{"agattUrl",ag.Text.Trim()},{"dendreoBaseUrl",de.Text.Trim()},{"autoSyncMode",selectedSchedule},{"autoSyncTime",selectedTime}}));if(!Flag(result,"ok")){ShowError(Convert.ToString(result["message"]));return;}if(result.ContainsKey("profile"))ApplyDeployment(result["profile"] as Dictionary<string,object>);status.Text=Convert.ToString(result["message"]);setupPrompted=true;RefreshStatusInBackground();}catch(Exception){ShowError("Impossible d'enregistrer les param\u00e8tres.");}finally{SetBusy(false,"",false);}
   }
  }
  void MaybeShowSetup(){if(setupPending&&!setupPrompted&&!busy&&!IsDisposed){setupPending=false;setupPrompted=true;BeginInvoke((Action)(()=>ShowSettings(true)));}} void ShowHistory(){
@@ -536,7 +561,7 @@ void RefreshStatusInBackground(){
   bool agatt=Badge(agattBadge,"AGATT",response["agattStatus"] as Dictionary<string,object>);
   bool dendreo=syncMode=="google-only"||Badge(dendreoBadge,"Dendreo",response["dendreoStatus"] as Dictionary<string,object>);
   summary.Text=!profileCompatible?"Adresse à valider avant connexion":google&&agatt&&dendreo?"Connexions nécessaires vérifiées":"Une connexion reste à vérifier";
-  lastCheck.Text="Vérification : "+DateTime.Now.ToString("dd/MM HH:mm")+"  |  Auto : 7 h si le PC est disponible";
+  lastCheck.Text="V\u00e9rification : "+DateTime.Now.ToString("dd/MM HH:mm")+"  |  Auto : "+ScheduleSummary();
   status.Text="";
   var last=response.ContainsKey("lastRun")?response["lastRun"] as Dictionary<string,object>:null;
   if(last!=null){DateTimeOffset dt;string when=DateTimeOffset.TryParse(Convert.ToString(last["time"]),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"inconnue";lastRun.Text="Dernière synchronisation : "+(Flag(last,"ok")?"réussie":"interrompue")+" • "+when;lastRun.ForeColor=Flag(last,"ok")?Color.ForestGreen:Color.Firebrick;if(!Flag(last,"ok")&&last.ContainsKey("error"))status.Text="Blocage : "+Convert.ToString(last["error"]);else if(last.ContainsKey("summary")){var m=last["summary"] as Dictionary<string,object>;if(m!=null&&m.ContainsKey("guardsAnalyzed"))status.Text=Convert.ToString(m["guardsAnalyzed"])+" gardes analysées • Durée : "+(Convert.ToDouble(last["durationMs"])/1000).ToString("0")+" s";}}

@@ -1,6 +1,21 @@
 "use strict";
 const DEFAULT_AGATT="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";
 const DEFAULT_DENDREO="https://formation.pompiers-14.org/";
+
+function automaticSchedule(cfg={}) {
+ const autoSyncMode=cfg.autoSyncMode===undefined||cfg.autoSyncMode===null||cfg.autoSyncMode===""?"daily":cfg.autoSyncMode;
+ const autoSyncTime=cfg.autoSyncTime===undefined||cfg.autoSyncTime===null||cfg.autoSyncTime===""?"07:00":cfg.autoSyncTime;
+ if(!["daily","startup","both","manual"].includes(autoSyncMode))throw new Error("Choisir un declenchement de synchronisation automatique valide.");
+ if(typeof autoSyncTime!=="string"||! /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(autoSyncTime))throw new Error("Choisir une heure entre 00:00 et 23:59.");
+ return {autoSyncMode,autoSyncTime};
+}
+function automaticSkipReason(cfg,previous,now=Date.now()){
+ const {autoSyncMode}=automaticSchedule(cfg);
+ if(autoSyncMode==="manual")return "manual"; if(autoSyncMode!=="both")return "";
+ const stamp=Date.parse(previous?.time||"");
+ if(previous?.ok===true&&previous.dryRun===false&&previous.syncMode===mode(cfg)&&Number.isFinite(stamp)&&now>=stamp&&now-stamp<5*60*1000)return "recent";
+ return "";
+}
 function mode(cfg={}) {if(cfg.syncMode===undefined||cfg.syncMode===null||cfg.syncMode==="")return "google-dendreo";if(!["google-only","dendreo-only","google-dendreo"].includes(cfg.syncMode))throw new Error("Mode de synchronisation non valide.");return cfg.syncMode;}
 function usesDendreo(cfg={}) {return mode(cfg)!=="google-only";}
 function usesGoogle(cfg={}) {return mode(cfg)!=="dendreo-only";} function sendsMail(cfg={}) {return mode(cfg)==="google-dendreo";}
@@ -20,13 +35,13 @@ function profile(cfg={}) {
  const agattUrl=validEndpoint(cfg.agattUrl||DEFAULT_AGATT,"agatt"),dendreoUrl=validEndpoint(cfg.dendreoBaseUrl||DEFAULT_DENDREO,"dendreo");
  // Other endpoints must undergo adapter validation before they can be activated.
  const compatible=agattUrl===DEFAULT_AGATT&&(!usesDendreo(cfg)||dendreoUrl===DEFAULT_DENDREO);
- return {syncMode:mode(cfg),agattUrl,dendreoBaseUrl:dendreoUrl,compatible};
+ return {syncMode:mode(cfg),agattUrl,dendreoBaseUrl:dendreoUrl,compatible,...automaticSchedule(cfg)};
 }
 function fromSettings(req={},old={}) {
  if(!["google-only","dendreo-only","google-dendreo"].includes(req.syncMode))throw new Error("Choisir un mode de synchronisation.");
  const p=profile({...old,syncMode:req.syncMode,agattUrl:req.agattUrl||DEFAULT_AGATT,dendreoBaseUrl:req.dendreoBaseUrl||DEFAULT_DENDREO});
  // New URL is saved as a pending deployment profile, never receives the credentials or data from SDIS14.
- return {...old,syncMode:p.syncMode,agattUrl:p.agattUrl,dendreoBaseUrl:p.dendreoBaseUrl,profileConfigured:true};
+ return {...old,...automaticSchedule({...old,...(Object.hasOwn(req,"autoSyncMode")?{autoSyncMode:req.autoSyncMode}:{}),...(Object.hasOwn(req,"autoSyncTime")?{autoSyncTime:req.autoSyncTime}:{})}),syncMode:p.syncMode,agattUrl:p.agattUrl,dendreoBaseUrl:p.dendreoBaseUrl,profileConfigured:true};
 }
 function assertReady(cfg) {const p=profile(cfg); if(!p.compatible)throw new Error("Autre organisme : compatibilite a valider. Aucun identifiant transmis, aucune synchronisation.");return p;}
 function isDendreoUrl(value,agendaOnly=false){
@@ -37,4 +52,4 @@ function matchesDendreoAgenda(url,expected) {
  const a=new URL(url),b=new URL(expected);
  return a.origin===b.origin&&a.pathname.replace(/\/$/,"")===b.pathname.replace(/\/$/,"");
 }
-module.exports={matchesDendreoAgenda,isDendreoUrl,DEFAULT_AGATT,DEFAULT_DENDREO,mode,usesDendreo,usesGoogle,sendsMail,validEndpoint,profile,fromSettings,assertReady};
+module.exports={automaticSchedule,automaticSkipReason,matchesDendreoAgenda,isDendreoUrl,DEFAULT_AGATT,DEFAULT_DENDREO,mode,usesDendreo,usesGoogle,sendsMail,validEndpoint,profile,fromSettings,assertReady};

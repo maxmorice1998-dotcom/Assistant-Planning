@@ -141,12 +141,12 @@ async function run(options={}){
  const results=[];
   fd=acquireSimulationLock(lock);
  automaticRun=options.background===true;
- try{ profile=deployment.assertReady(rt.config());useGoogle=deployment.usesGoogle(profile);useDendreo=deployment.usesDendreo(profile);mailEnabled=deployment.sendsMail(profile);
+ try{ const cfg=rt.config();if(!dryRun&&automaticRun&&deployment.automaticSchedule(cfg).autoSyncMode==="manual")return {ok:true,skipped:"manual",background:true};profile=deployment.assertReady(cfg);useGoogle=deployment.usesGoogle(profile);useDendreo=deployment.usesDendreo(profile);mailEnabled=deployment.sendsMail(profile);
   // Une mise à jour remplace les fichiers programme : aucune synchronisation
   // ne doit démarrer pendant cette courte fenêtre.
    const updateLock=rt.dataPath("update.lock");
    try{operationLock.ensureAvailable(updateLock,"update",{logFile:rt.dataPath("assistant-planning.log")});}catch(e){throw new Error("Mise à jour en cours.");}
-  const runId=`${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  if(!dryRun&&automaticRun){const skipped=deployment.automaticSkipReason(profile,rt.readJson("simulation-status.json",{}));if(skipped)return {ok:true,skipped,background:true};} const runId=`${Date.now()}-${Math.random().toString(16).slice(2)}`;
   executionCachePath=rt.dataPath(`.assistant-planning-run-${runId}.json`);
   mailResultPath=rt.dataPath(`.assistant-planning-mail-${runId}.json`);
   progressPath=rt.dataPath("sync-progress.json");

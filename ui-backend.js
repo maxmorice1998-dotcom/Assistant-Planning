@@ -32,13 +32,23 @@ function formatDiagnostic(results){
  const measured=results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs);if(measured.length)lines.push("Étape la plus lente : "+measured[0].name+duration(measured[0]));
  const failed=results.find(r=>!r.ok);lines.push(failed?"Test global : ❌ échec à l'étape "+failed.name+" — "+safeDiagnostic(failed.message)+(failed.code===null?"":" (code "+failed.code+")"):"✅ Assistant Planning est prêt.");return lines.join("\n");
 }
+
+function applyAutomaticSchedule(cfg){
+ const selected=deployment.automaticSchedule(cfg), path=require("path"),fs=require("fs");
+ const powershell=path.join(process.env.SystemRoot||process.env.WINDIR||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+ const args=["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(rt.root,"configure-background-task.ps1"),"-InstallRoot",rt.root,"-Mode",selected.autoSyncMode,"-Time",selected.autoSyncTime];
+ // Tests exercise the actual XML generator but cannot register a Windows task.
+ if(process.env.SDIS_COLLEAGUES_TEST_DIR||fs.existsSync(path.join(rt.root,"DEV_ONLY")))args.push("-WhatIf");
+ const result=require("child_process").spawnSync(powershell,args,{encoding:"utf8",windowsHide:true,timeout:30000,maxBuffer:1024*1024});
+ if(result.error||result.status!==0)throw new Error("Impossible de configurer la synchronisation automatique Windows. Les anciens parametres sont conserves.");
+}
 async function handle(req){
  rt.initialize(); const stored=rt.config(),profile=deployment.profile(stored); const useGoogle=deployment.usesGoogle(profile),useDendreo=deployment.usesDendreo(profile);
  switch(req.action){
  case "get-profile":return {ok:true,profile,setupRequired:!stored.profileConfigured&&!stored.agentId&&!stored.googleEmail};
  case "save-profile":{
   const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");let fd;try{fd=operation.create(lock,"settings").fd;}catch{return {ok:false,message:"Synchronisation en cours. Modifiez les parametres apres sa fin."};} try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");
-  const cfg=deployment.fromSettings(req,rt.config());rt.writeJson("colleague-config.json",cfg);return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(fd);}catch{}operation.release(lock);}
+  const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(fd);}catch{}operation.release(lock);}
  }
  case "status":{
  const cfg=stored,alerts=rt.alert(); const setupRequired=!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail; if(setupRequired)return {ok:true,profile,setupRequired:true,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false},reposCompensatoire:false};

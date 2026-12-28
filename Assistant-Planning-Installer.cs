@@ -11,89 +11,117 @@ using System.Windows.Forms;
 internal sealed class InstallerForm : Form
 {
     private readonly Label status = new Label();
-    private readonly ProgressBar progress = new ProgressBar();
-    private readonly Label spinner = new Label();
-    private readonly Timer busyTimer = new Timer();
+    private readonly Label[] stepTitles = new Label[4];
+    private readonly Label[] stepMarks = new Label[4];
+    private readonly Panel[] segments = new Panel[4];
+    private readonly Label footer = new Label();
+    private bool installing;
+    private static Action<int, string> report;
+    private static readonly Color Ink = Color.FromArgb(29, 29, 31);
+    private static readonly Color Muted = Color.FromArgb(99, 99, 105);
+    private static readonly Color Accent = Color.FromArgb(0, 94, 196);
+    private static readonly Color Canvas = Color.FromArgb(242, 242, 247);
     private static readonly string InstallLog = Path.Combine(Path.GetTempPath(), "Assistant-Planning-install-" + Process.GetCurrentProcess().Id + ".log");
     private static void Log(string message) { try { File.AppendAllText(InstallLog, DateTime.UtcNow.ToString("o") + " " + message + Environment.NewLine, new UTF8Encoding(false)); } catch { } }
-    private static Image LoadLogo() { try { using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("udsp14-logo.png")) { return stream == null ? null : new Bitmap(Image.FromStream(stream)); } } catch { return null; } }
+    private static Icon LoadFlame() { try { using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("assistant-planning.ico")) { if (stream == null) return null; using (Icon icon = new Icon(stream, 64, 64)) return (Icon)icon.Clone(); } } catch { return null; } }
+    private static Label Caption(string text, int x, int y, int w, int h, float size, Color color, bool bold = false) {
+        return new Label { Text = text, Bounds = new Rectangle(x,y,w,h), Font = new Font("Segoe UI",size,bold ? FontStyle.Bold : FontStyle.Regular), ForeColor=color, BackColor=Color.Transparent, TextAlign=ContentAlignment.MiddleLeft, AutoEllipsis=true };
+    }
 
     public InstallerForm()
     {
-        string version = FileVersionInfo.GetVersionInfo(Process.GetCurrentProcess().MainModule.FileName).ProductVersion;
-        Text = "Assistant Planning - Installation";
-        ClientSize = new Size(640, 800);
-        MinimumSize = new Size(656, 839);
-        MaximumSize = new Size(656, 839);
+        string version = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+        Text = "Assistant Planning";
+        AutoScaleMode = AutoScaleMode.Dpi;
+        ClientSize = new Size(600, 440);
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
-        BackColor = Color.FromArgb(250, 250, 249);
-        Font = new Font("Segoe UI", 11F);
-        try { Icon = Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule.FileName); } catch { }
-
-        Panel header = new Panel { Bounds = new Rectangle(0, 0, 640, 126), BackColor = Color.White };
+        BackColor = Canvas;
+        Font = new Font("Segoe UI", 10F);
+        Icon flame = LoadFlame();
+        if (flame != null) Icon = flame;
+        Panel header = new Panel { Bounds = new Rectangle(0,0,600,94), BackColor=Color.White };
         Controls.Add(header);
-        header.Controls.Add(new Panel { Dock = DockStyle.Bottom, Height = 4, BackColor = Color.FromArgb(232, 35, 42) });
-        header.Controls.Add(new PictureBox { Image = LoadLogo(), Bounds = new Rectangle(26, 18, 92, 88), SizeMode = PictureBoxSizeMode.Zoom, BackColor = Color.Transparent });
-        header.Controls.Add(new Label { Text = "UDSP 14", Font = new Font("Segoe UI", 12F, FontStyle.Bold), ForeColor = Color.FromArgb(3, 46, 66), AutoSize = true, Location = new Point(140, 22) });
-        header.Controls.Add(new Label { Text = "Service Formation", Font = new Font("Segoe UI", 10F), ForeColor = Color.FromArgb(94, 107, 113), AutoSize = true, Location = new Point(141, 47) });
-        header.Controls.Add(new Label { Text = "Assistant Planning", Font = new Font("Segoe UI", 25F, FontStyle.Bold), ForeColor = Color.FromArgb(3, 46, 66), AutoSize = true, Location = new Point(138, 63) });
-
-        Controls.Add(new Label { Text = "Installation d'Assistant Planning", Bounds = new Rectangle(34, 148, 570, 32), ForeColor = Color.FromArgb(3, 46, 66), Font = new Font("Segoe UI", 11F, FontStyle.Bold) });
-        Panel busyPanel = new Panel { Bounds = new Rectangle(34, 190, 570, 340), BackColor = Color.FromArgb(250, 250, 249) };
-        Controls.Add(busyPanel);
-        spinner.SetBounds(235, 62, 100, 70);
-        spinner.Font = new Font("Segoe UI", 36F);
-        spinner.ForeColor = Color.FromArgb(232, 35, 42);
-        spinner.Text = "|";
-        spinner.TextAlign = ContentAlignment.MiddleCenter;
-        busyPanel.Controls.Add(spinner);
-        Label title = new Label { Text = "Installation en cours — v" + version, Bounds = new Rectangle(40, 140, 490, 42), Font = new Font("Segoe UI", 12F, FontStyle.Bold), ForeColor = Color.FromArgb(3, 46, 66), TextAlign = ContentAlignment.MiddleCenter };
-        busyPanel.Controls.Add(title);
-        status.SetBounds(40, 194, 490, 30);
-        status.Text = "Préparation des composants";
-        status.ForeColor = Color.FromArgb(3, 46, 66);
-        status.TextAlign = ContentAlignment.MiddleCenter;
-        busyPanel.Controls.Add(status);
-        progress.SetBounds(70, 245, 430, 18);
-        progress.Style = ProgressBarStyle.Marquee;
-        progress.MarqueeAnimationSpeed = 25;
-        busyPanel.Controls.Add(progress);
-        busyPanel.Controls.Add(new Label { Text = "Merci de patienter. Ne fermez pas Assistant Planning.", Bounds = new Rectangle(15, 282, 540, 38), ForeColor = Color.FromArgb(120, 128, 132), Font = new Font("Segoe UI", 9F), TextAlign = ContentAlignment.MiddleCenter });
-        Controls.Add(new Label { Text = "Installation sécurisée pour ce compte Windows", Bounds = new Rectangle(34, 612, 570, 28), ForeColor = Color.FromArgb(94, 107, 113), TextAlign = ContentAlignment.MiddleCenter });
-        Controls.Add(new Label { Text = "Assistant Planning - v" + version, Bounds = new Rectangle(34, 760, 570, 24), ForeColor = Color.FromArgb(120, 128, 132), Font = new Font("Segoe UI", 9F) });
-        busyTimer.Interval = 120;
-        busyTimer.Tick += (s, e) => { string[] frames = { "|", "/", "-", "\\" }; int index = busyTimer.Tag == null ? 0 : (int)busyTimer.Tag; index = (index + 1) % frames.Length; busyTimer.Tag = index; spinner.Text = frames[index]; };
-        busyTimer.Start();
+        if (flame != null) header.Controls.Add(new PictureBox { Image=flame.ToBitmap(), Bounds=new Rectangle(25,20,54,54), SizeMode=PictureBoxSizeMode.Zoom, AccessibleName="Flamme UDSP 14" });
+        header.Controls.Add(Caption("Assistant Planning", 94,16,480,36,23,Ink,true));
+        header.Controls.Add(Caption("UDSP 14  ·  Service formation", 96,53,460,24,10,Muted));
+        Panel card = new Panel { Bounds=new Rectangle(24,111,552,269), BackColor=Color.White };
+        Controls.Add(card);
+        card.Controls.Add(Caption("Installation",22,13,440,30,16,Ink,true));
+        card.Controls.Add(Caption("v"+version,434,16,92,24,10,Muted));
+        status.SetBounds(23,50,506,30);
+        status.Font = new Font("Segoe UI",10.5F);
+        status.ForeColor = Muted;
+        status.AutoEllipsis = true;
+        status.AccessibleName = "État de l'installation";
+        card.Controls.Add(status);
+        string[] labels = { "Préparer le package", "Installer les fichiers", "Configurer Windows", "Démarrer Assistant Planning" };
+        for(int i=0;i<4;i++) {
+            segments[i]=new Panel { Bounds=new Rectangle(23+i*128,94,120,5), BackColor=Color.FromArgb(229,229,234) };
+            card.Controls.Add(segments[i]);
+            stepMarks[i]=Caption("○",24,113+i*31,27,27,13,Muted,true);
+            stepTitles[i]=Caption(labels[i],56,113+i*31,460,27,10.5F,Muted);
+            card.Controls.Add(stepMarks[i]); card.Controls.Add(stepTitles[i]);
+        }
+        footer.SetBounds(25,390,550,31);
+        footer.Font=new Font("Segoe UI",9F);
+        footer.ForeColor=Muted;
+        footer.Text="Installation pour ce compte Windows. Vos réglages sont conservés.";
+        footer.TextAlign=ContentAlignment.MiddleCenter;
+        footer.AutoEllipsis=true;
+        Controls.Add(footer);
+        SetStage(0,"Préparation des composants…");
+        FormClosing += (s,e) => { if(installing && e.CloseReason == CloseReason.UserClosing) e.Cancel=true; };
         Shown += BeginInstall;
+    }
+
+    private void SetStage(int stage,string message)
+    {
+        status.Text=message;
+        for(int i=0;i<4;i++){
+            bool done=i<stage, active=i==stage;
+            stepMarks[i].Text=done?"✓":active?"●":"○";
+            stepMarks[i].ForeColor=done?Color.FromArgb(36,133,67):active?Accent:Muted;
+            stepTitles[i].ForeColor=active?Ink:Muted;
+            segments[i].BackColor=(done||active)?Accent:Color.FromArgb(229,229,234);
+        }
+    }
+
+    private static void ReportStage(int stage,string message)
+    {
+        Action<int,string> callback=report;
+        if(callback!=null)callback(stage,message);
     }
 
     private async void BeginInstall(object sender, EventArgs e)
     {
+        installing=true;
+        report=(step,message)=>{ if(!IsDisposed && IsHandleCreated)try{BeginInvoke((Action)(()=>SetStage(step,message)));}catch(InvalidOperationException){} };
         try
         {
             await Task.Run(new Action(Install));
-            progress.Style = ProgressBarStyle.Continuous;
-            progress.Value = 100;
-            status.Text = "Installation terminée. Assistant Planning va démarrer.";
-            var timer = new Timer { Interval = 1400 };
-            timer.Tick += (s, a) => { timer.Stop(); Close(); };
+            SetStage(4,"Installation terminée. Assistant Planning est prêt.");
+            footer.Text="Le programme va s'ouvrir automatiquement.";
+            installing=false;
+            var timer = new Timer { Interval = 1800 };
+            timer.Tick += (s,a)=> { timer.Stop(); timer.Dispose(); Close(); };
             timer.Start();
         }
         catch (Exception error)
         {
-            busyTimer.Stop();
-            Environment.ExitCode = 1;
+            installing=false;
+            Environment.ExitCode=1;
             Log(error.ToString());
-            progress.Style = ProgressBarStyle.Continuous;
-            progress.Value = 0;
-            status.Text = "L'installation n'a pas pu être terminée.";
-            MessageBox.Show(this,
-                "L'installation n'a pas pu être terminée. Fermez Assistant Planning s'il est ouvert, puis réessayez.\n\n" + error.Message + "\n\nJournal : " + InstallLog,
-                "Assistant Planning",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
+            status.Text="Installation interrompue.";
+            status.ForeColor=Color.FromArgb(180,35,42);
+            footer.Text="Consultez le message d'erreur pour réessayer.";
+            MessageBox.Show(this,"L'installation n'a pas pu être terminée. Fermez Assistant Planning s'il est ouvert, puis réessayez.\n\n"+error.Message+"\n\nJournal : "+InstallLog,"Assistant Planning",MessageBoxButtons.OK,MessageBoxIcon.Error);
         }
+        finally { report=null; }
     }
+
 
     private static string AppRoot
     {
@@ -155,6 +183,7 @@ internal sealed class InstallerForm : Form
     private static void Install()
     {
         Log("START " + Process.GetCurrentProcess().MainModule.FileName);
+        ReportStage(0, "Préparation du package…");
         string tempZip = ReadPayloadToTemp();
         try
         {
@@ -178,6 +207,7 @@ internal sealed class InstallerForm : Form
         {
             for (int i = 0; i < shortcuts.Length; i++)
                 oldShortcuts[i] = File.Exists(shortcuts[i]) ? File.ReadAllBytes(shortcuts[i]) : null;
+            ReportStage(1, "Extraction et vérification des fichiers…");
             ExtractSafe(zip, tempRoot);
             Log("EXTRACTED " + tempRoot);
             string app = Path.Combine(tempRoot, "SDIS-Collegues.exe");
@@ -195,6 +225,7 @@ internal sealed class InstallerForm : Form
             installedNew = true;
             tempRoot = null;
             app = Path.Combine(destination, "SDIS-Collegues.exe");
+            ReportStage(2, "Création des raccourcis et de la tâche automatique…");
             for (int i = 0; i < shortcuts.Length; i++)
             {
                 touchedShortcuts = i + 1;
@@ -203,6 +234,7 @@ internal sealed class InstallerForm : Form
             }
             ConfigureBackgroundTask(destination);
             Log("INSTALLED " + destination);
+            ReportStage(3, "Ouverture du programme…");
             launch(app);
             // Keep the previous installation for recovery; user data stays intact.
         }
