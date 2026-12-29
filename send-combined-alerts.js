@@ -6,9 +6,9 @@ function writeStatus(status,message,extra={}){try{require("./operation-lock").as
 function readPayload(){try{if(!payloadPath)return null;return runtime.parseJson(fs.readFileSync(payloadPath,"utf8"));}catch{return null;}}
 function cleanup(){try{require("./operation-lock").assertParentMutation();}catch{return;}try{if(payloadPath)fs.unlinkSync(payloadPath);}catch{}try{fs.unlinkSync(path.join(runtime.dataDir,".combined-mail-queue.jsonl"));}catch{}}
 function dateFr(value){const m=String(value||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:"";}
-function label(operation){if(operation==="review")return "a verifier";return operation==="added"?"ajoutée":operation==="removed"?"supprimée":operation==="updated"?"modifiée":operation==="conflict"?"en conflit":"";}
+function label(operation){if(operation==="review")return "à vérifier";return operation==="added"?"ajoutée":operation==="removed"?"supprimée":operation==="updated"?"modifiée":operation==="conflict"?"en conflit":"";}
 function escapeHtml(value){return String(value||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
-function calendarMail(calendar){
+function calendarMail(calendar,conflictDates=new Set()){
  const first=new Date(calendar.from+"T12:00:00Z"),days=[],text=[],details=[];
  const heading=`Dendreo — 28 prochains jours : du ${dateFr(calendar.from)} au ${dateFr(calendar.to)}`;
  for(let index=0;index<28;index++){
@@ -16,67 +16,85 @@ function calendarMail(calendar){
   const iso=day.toISOString().slice(0,10);
   const caption=new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"2-digit",month:"2-digit",timeZone:"UTC"}).format(day);
   const events=calendar.events.filter(e=>Array.isArray(e.dates)&&e.dates.includes(iso)).sort((a,b)=>String(a.startTime||"").localeCompare(String(b.startTime||"")));
-  const conflict=events.some(e=>e.indispo)&&events.some(e=>!e.indispo);
+  const conflict=conflictDates.has(iso)||(events.some(e=>e.indispo)&&events.some(e=>!e.indispo));
   const descriptions=events.map(e=>{
    const hours=e.startTime==="00:00"&&e.endTime==="00:00"?"Toute la journée":`${e.startTime||""} – ${e.endTime||""}`;
    const span=e.dates.length>1?`\nSur plusieurs jours : du ${dateFr(e.dates[0])} au ${dateFr(e.dates[e.dates.length-1])}`:"";
    const title=String(e.text||"Événement sans intitulé").replace(/\[SDIS-BOT\]|📅|❌/g,"").trim();
-   const short=e.indispo?"Indispo":title;
-   return {unavailable:e.indispo,short,text:`${hours}\n${e.text||"Événement sans intitulé"}${span}`};
+   const short=e.indispo?(/^Garde\b/i.test(title)?"Garde":"Indispo"):(title.match(/\b(?:PSC|MAC SST|SST|GQS|EPI|SSIAP)\b/i)?.[0]||"Évén.");
+   return {unavailable:e.indispo,short,hours,text:`${hours}\n${title||"Événement sans intitulé"}${span}`};
   });
   text.push(`${caption}${conflict?" — CONFLIT":""}\n${descriptions.length?descriptions.map(e=>e.text).join("\n\n"):"Libre"}`);
-  if(descriptions.length)details.push(`<div style="margin-top:16px"><strong>${escapeHtml(caption)}${conflict?" — CONFLIT":""}</strong>${descriptions.map(e=>`<div style="margin-top:4px;padding:8px;background:${e.unavailable?"#fce8e6":"#d2e3fc"}">${escapeHtml(e.text).replace(/\n/g,"<br>")}</div>`).join("")}</div>`);
+  if(descriptions.length)details.push(`<div style="margin-top:16px"><strong>${escapeHtml(caption)}${conflict?" — CONFLIT":""}</strong>${descriptions.map(e=>`<div style="margin-top:4px;padding:10px 12px;border-radius:8px;background:${e.unavailable?"#fce8e6":"#d2e3fc"}">${escapeHtml(e.text).replace(/\n/g,"<br>")}</div>`).join("")}</div>`);
   const badges=descriptions.map(e=>{
    const color=e.unavailable?"#d93025":"#1a73e8";
    const short=escapeHtml(e.short);
-   return `<div class="event" style="margin-top:6px;padding:6px;background:${e.unavailable?"#fce8e6":"#d2e3fc"};border-left:3px solid ${color}"><div class="event-full">${escapeHtml(e.text).replace(/\n/g,"<br>")}</div><div class="event-short" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${short}</div></div>`;
+   return `<div class="event" style="margin-top:6px;padding:6px;background:${e.unavailable?"#fce8e6":"#d2e3fc"};border-left:3px solid ${color}"><div class="event-full"><strong>${escapeHtml(e.short)}</strong><br>${escapeHtml(e.hours)}</div><div class="event-short" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${short}</div></div>`;
   }).join("");
-  days.push(`<td width="14%" valign="top" class="day" style="padding:6px;border:1px solid ${conflict?"#ea8600":"#dadce0"}"><strong class="date" style="font-size:11px">${escapeHtml(caption)}</strong>${conflict?'<div class="conflict" style="color:#a44700;font-weight:bold">CONFLIT</div>':""}${badges||'<div class="free" style="margin-top:6px;color:#666">Libre</div>'}</td>`);
+  days.push(`<td width="14%" valign="top" class="day" style="padding:6px;border:1px solid ${conflict?"#ea8600":"#dadce0"}"><strong class="date" style="font-size:12px">${escapeHtml(caption)}</strong>${conflict?'<div class="conflict" style="color:#a44700;font-weight:bold">CONFLIT</div>':""}${badges||'<div class="free" style="margin-top:6px;color:#666">Libre</div>'}</td>`);
  }
  const rows=[];for(let index=0;index<28;index+=7)rows.push("<tr>"+days.slice(index,index+7).join("")+"</tr>");
- const css='@media only screen and (max-width:600px){.day{padding:3px!important}.date{font-size:9px!important}.event{padding:3px 1px!important;border-left-width:2px!important}.event-full{display:none!important}.event-short{display:block!important;max-height:none!important;font-size:9px!important;line-height:13px!important;overflow:hidden!important;text-overflow:ellipsis;white-space:nowrap}.conflict{font-size:8px!important;overflow:hidden}.free{font-size:9px!important}.heading{font-size:18px!important}}';
- return {subject:"Assistant Planning - calendrier Dendreo",body:`Synchronisation terminée.\n\n${heading}\nIndisponibilités en rouge, événements prévus en bleu.\n\n${text.join("\n\n")}`,html:`<!doctype html><html lang="fr"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body style="margin:0;padding:8px;font-family:Arial,sans-serif;color:#202124"><div style="max-width:980px;margin:auto"><p>Synchronisation terminée.</p><h2 class="heading">${escapeHtml(heading)}</h2><p>Indisponibilités en rouge, événements prévus en bleu. Les détails complets figurent sous la grille, y compris pour les indisponibilités sur plusieurs jours.</p><table cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;font-size:12px;border-collapse:collapse;overflow-wrap:anywhere">${rows.join("")}</table><h3>Détails du calendrier</h3>${details.join("")||"Aucun événement prévu."}</div></body></html>`};
+ const css='@media only screen and (max-width:600px){.day{padding:3px!important}.date{font-size:11px!important;line-height:1.2!important}.event{padding:3px 1px!important;border-left-width:2px!important}.event-full{display:none!important}.event-short{display:block!important;max-height:none!important;font-size:11px!important;line-height:15px!important;overflow:hidden!important;text-overflow:ellipsis;white-space:nowrap}.conflict{font-size:9px!important;overflow:hidden}.free{font-size:10px!important}.heading{font-size:18px!important}}';
+ return {subject:"Assistant Planning - calendrier Dendreo",body:`Synchronisation terminée.\n\n${heading}\nIndisponibilités en rouge, événements prévus en bleu.\n\n${text.join("\n\n")}`,html:`<!doctype html><html lang="fr"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body style="margin:0;padding:8px;font-family:Arial,sans-serif;color:#202124"><div style="max-width:980px;margin:auto"><p>Synchronisation terminée.</p><h2 class="heading">${escapeHtml(heading)}</h2><p>Indisponibilités en rouge · Formations et événements en bleu. Détails sous le calendrier.</p><table cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;font-size:12px;border-collapse:collapse;overflow-wrap:anywhere">${rows.join("")}</table><h3>Détails du calendrier</h3>${details.join("")||"Aucun événement prévu."}</div></body></html>`};
 }
-function incompleteMail(payload,changes){
- const services=payload?.services||{},lines=["Synchronisation incompl\u00e8te. Les changements confirmes ci-dessous sont conserves."];
- for(const [key,value] of Object.entries(services)){
-  if(key==="mail"||value.status==="disabled"||value.status==="pending")continue;
-  const name={agatt:"AGATT",google:"Google Agenda",dendreo:"Dendreo",local:"Enregistrement local"}[key]||key;
-  lines.push(name+" : "+({ok:"OK",partial:"PARTIEL",error:"ERREUR",blocked:"NON EXECUTE"}[value.status]||value.status)+(value.message?" - "+value.message:"")+(value.action?"\n"+value.action:""));
- }
- if(payload?.errorStage&&!Object.keys(services).length)lines.push(payload.errorStage+" : "+String(payload.errorMessage||""));
- const confirmed=changes.filter(c=>["added","updated","removed"].includes(c.operation));
- lines.push(confirmed.length?"CHANGEMENTS CONFIRMES\n"+confirmed.map(c=>c.service+" - "+dateFr(c.date)+" : "+label(c.operation)).join("\n"):"Aucun changement confirme dans ce rapport.");
- const review=changes.filter(c=>c.operation==="review"||c.operation==="conflict");
- if(review.length)lines.push("POINTS A VERIFIER\n"+review.map(c=>c.service+" - "+dateFr(c.date)+" : "+label(c.operation)).join("\n"));
- return {subject:"Assistant Planning - synchronisation incompl\u00e8te",body:lines.join("\n\n")};
+function humanText(value){
+ const pairs=[[/\bverifiee\b/gi,"vérifiée"],[/\bverifiees\b/gi,"vérifiées"],[/\bverifie\b/gi,"vérifié"],[/\bverifiez\b/gi,"Vérifiez"],[/\bjournee\(s\)/gi,"journée(s)"],[/\bignoree\(s\)/gi,"ignorée(s)"],[/\bevenements\b/gi,"événements"],[/\bconserves\b/gi,"conservés"],[/\bconservees\b/gi,"conservées"],[/\breporte\b/gi,"reporté"],[/\boccu[p]ations signalees\b/gi,"occupations signalées"],[/\bnon confirmes\b/gi,"non confirmés"],[/\bnon confirmees\b/gi,"non confirmées"],[/\bnon connecte\b/gi,"non connecté"],[/\ba preparer\b/gi,"à préparer"],[/\bnon authentifie\b/gi,"non authentifié"],[/\breessayez\b/gi,"réessayez"],[/\bapres\b/gi,"après"],[/\bdetail\b/gi,"détail"],[/\breseau\b/gi,"réseau"],[/\bdelai\b/gi,"délai"],[/\bexecute\b/gi,"exécuté"]];
+ let text=String(value||"").trim();for(const [r,replacement] of pairs)text=text.replace(r,replacement);return text;
+}
+function safeDate(d){const text=String(d||"");if(!/^\d{4}-\d{2}-\d{2}$/.test(text))return false;const date=new Date(text+"T12:00:00Z");return Number.isFinite(date.getTime())&&date.toISOString().slice(0,10)===text;}
+function validCalendar(c){if(!c||c.ok!==true||!safeDate(c.from)||!safeDate(c.to)||!Array.isArray(c.events)||!c.events.every(e=>e&&Array.isArray(e.dates)&&e.dates.length&&e.dates.every(safeDate)))return false;const end=new Date(c.from+"T12:00:00Z");end.setUTCDate(end.getUTCDate()+27);return end.toISOString().slice(0,10)===c.to;}
+function changeRows(payload){
+ const seen=new Set(),rows=[];
+ for(const x of Array.isArray(payload?.changes)?payload.changes:[]){if(!x||!safeDate(x.date)||!label(x.operation)||!["Google Agenda","Dendreo","AGATT"].includes(x.service))continue;
+ const key=[x.service,x.date,x.operation,x.operation==="conflict"||x.operation==="review"?"":String(x.label||"")].join("|");if(seen.has(key))continue;seen.add(key);rows.push(x);}
+ return rows.sort((a,b)=>a.date.localeCompare(b.date)||a.service.localeCompare(b.service)||a.operation.localeCompare(b.operation));
 }
 function compose(payload){
- const changes=Array.isArray(payload&&payload.changes)?payload.changes.filter(x=>x&&x.date&&label(x.operation)):[];
- if(!payload||payload.ok===false)return incompleteMail(payload,changes);
- const guards=changes.filter(x=>x.service==="Google Agenda"&&["added","updated","removed"].includes(x.operation));
- const unavailable=changes.filter(x=>x.service==="Dendreo");
- const order=(a,b)=>a.date.localeCompare(b.date)||a.operation.localeCompare(b.operation);
- const guardLines=[...new Set(guards.sort(order).map(x=>dateFr(x.date)+" : "+(String(x.label||"").toUpperCase()==="S"?"stage":String(x.label||"").toUpperCase().startsWith("SHR")?"présence":"garde")+" "+(String(x.label||"").toUpperCase()==="S"?label(x.operation).replace(/e$/,""):label(x.operation))+"."))];
- const sections=[];
- sections.push("GARDES AGATT\n"+(guardLines.join("\n")||"Aucune modification."));
- const review=changes.filter(x=>x.operation==="review");if(review.length)sections.push("POINTS À VÉRIFIER\n"+[...new Set(review.map(x=>dateFr(x.date)+" : occupation non confirmée, événement conservé."))].join("\n")); if(payload.calendar&&payload.calendar.ok===true&&/^\d{4}-\d{2}-\d{2}$/.test(payload.calendar.from)&&Array.isArray(payload.calendar.events)){
-  const mail=calendarMail(payload.calendar);
-  const events=payload.calendar.events;
-  const conflictDates=[...new Set([...unavailable.filter(x=>x.operation==="conflict").map(x=>x.date),...events.filter(e=>e.indispo&&Array.isArray(e.dates)).flatMap(e=>e.dates.filter(date=>events.some(other=>!other.indispo&&Array.isArray(other.dates)&&other.dates.includes(date))))])].sort();
-  const warning=conflictDates.length?`ATTENTION : CONFLIT\nDates concernées : ${conflictDates.map(dateFr).join(", ")}.\n\n`:"";
-  const recap=warning+sections.join("\n\n");
-  mail.body=recap+"\n\n"+mail.body.replace(/^Synchronisation terminée\.\n\n/,"");
-  const recapHtml=sections.map(section=>{const [title,...lines]=section.split("\n");return `<h3>${escapeHtml(title)}</h3><p>${lines.map(escapeHtml).join("<br>")}</p>`;}).join("");
-  const banner=warning?`<div role="alert" style="padding:18px;border:3px solid #b3261e;background:#fce8e6;color:#b3261e"><strong style="font-size:28px">ATTENTION : CONFLIT</strong><p style="font-size:18px;font-weight:bold">Dates concernées : ${conflictDates.map(dateFr).join(", ")}.</p></div>`:"";
-  if(warning)mail.subject="Assistant Planning - ATTENTION : CONFLIT";
-  mail.html=mail.html.replace("<p>Synchronisation terminée.</p>",banner+recapHtml);
-  return mail;
+ payload=payload||{ok:false};const services=payload.services||{},changes=changeRows(payload),calendar=!["disabled","blocked","pending"].includes(services.dendreo?.status)&&validCalendar(payload.calendar)?{...payload.calendar,events:payload.calendar.events.filter(e=>e&&Array.isArray(e.dates)).map(e=>({...e,dates:e.dates.filter(safeDate)}))}:null;
+ const partial=payload.ok===false;const conflictDates=new Set(changes.filter(x=>x.operation==="conflict").map(x=>x.date));
+ if(calendar)for(const e of calendar.events.filter(e=>e.indispo))for(const d of e.dates)if(calendar.events.some(o=>!o.indispo&&o.dates.includes(d)))conflictDates.add(d);
+ const conflicts=[...conflictDates].sort(),sourceBlocked=services.agatt&&["error","blocked"].includes(services.agatt.status);
+ const title=partial?(sourceBlocked?"Synchronisation interrompue":"Synchronisation partielle"):(conflicts.length?"Planning à vérifier":"Planning à jour");
+ const headline=partial?(sourceBlocked?"Aucun changement n’a été effectué faute de planning AGATT vérifié.":"Les actions confirmées sont conservées. Vérifiez les points signalés."):"La synchronisation s’est déroulée normalement.";
+ const subject=partial?"Assistant Planning - synchronisation incomplète":conflicts.length?"Assistant Planning - ATTENTION : CONFLIT":"Assistant Planning - compte rendu";
+ const text=[],html=[];
+ if(conflicts.length){text.push("ATTENTION : CONFLIT\nDates concernées : "+conflicts.map(dateFr).join(", ")+".");html.push('<div style="background:#fff5e3;border:1px solid #e8ba72;border-radius:12px;padding:12px 14px;margin:0 0 12px;color:#764200"><strong style="font-size:19px">Conflit de planning</strong><p style="margin:5px 0 0;line-height:1.55">Dates concernées : '+escapeHtml(conflicts.map(dateFr).join(", "))+". Vérifiez les occupations avant toute modification.</p></div>");}
+ text.push(title+"\n"+headline);
+ const statuses={ok:["Vérifié","#166534","#e8f5e9"],partial:["À vérifier","#92400e","#fff3db"],error:["Non synchronisé","#991b1b","#fce8e6"],blocked:["Non exécuté","#475569","#eef2f6"],pending:["Non exécuté","#475569","#eef2f6"],skipped:["Ignoré","#475569","#eef2f6"]};
+ const names={agatt:"AGATT",google:"Google Agenda",dendreo:"Dendreo",local:"Enregistrement local"};
+ const rows=[];
+ for(const [key,name] of Object.entries(names)){const value=services[key];if(!value||value.status==="disabled")continue;const state=statuses[value.status]||statuses.blocked;
+ let message=humanText(value.message),action=humanText(value.action);
+ if(value.status==="ok"&&key==="agatt"){message="Planning vérifié."+(Number.isInteger(value.tmjIgnored)&&value.tmjIgnored>0?" "+value.tmjIgnored+" journées TMJ ignorées.":"");}
+ if(value.status==="ok"&&key==="google")message="Agenda vérifié.";
+ if(value.status==="ok"&&key==="dendreo")message="Agenda vérifié.";
+ if(key==="dendreo"&&conflicts.length&&value.status==="partial"){message="Les indisponibilités existantes ont été conservées. Le nettoyage est reporté.";action="";}
+ if(action&&message.includes(action))action="";
+ rows.push('<div style="margin:0 0 6px;padding:9px 12px;border:1px solid #dfe5ec;border-radius:10px;background:#ffffff"><strong style="color:#172b48;font-size:15px">'+escapeHtml(name)+'</strong> <span style="display:inline-block;background:'+state[2]+';color:'+state[1]+';font-size:12px;font-weight:bold;border-radius:6px;padding:3px 7px;margin-left:4px">'+state[0]+'</span><div style="font-size:13px;line-height:1.45;color:#42546a;margin-top:4px">'+escapeHtml(message)+(action?'<br><strong>'+escapeHtml(action)+'</strong>':"")+'</div></div>');
+ text.push(name+" : "+state[0]+(message?" — "+message:"")+(action?"\n"+action:""));
  }
- if(!sections.length)return {subject:"Assistant Planning - planning à jour",body:"Synchronisation terminée. Aucune modification de garde ou d'indisponibilité."};
- return {subject:"Assistant Planning - changements de planning",body:"Synchronisation terminée.\n\n"+sections.join("\n\n")};
-}
-function validMailbox(email){return typeof email==="string"&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email);}
+ if(rows.length)html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">État des services</h2>'+rows.join(""));
+ const summary=payload.summary||{};const summaryItems=[];
+ if(services.agatt?.status==="ok"||services.agatt?.status==="partial")if(Number.isSafeInteger(summary.guardsAnalyzed))summaryItems.push(["Gardes analysées",summary.guardsAnalyzed]);
+ if(services.google?.status==="ok"||services.google?.status==="partial")if(Number.isSafeInteger(summary.googleUnchanged))summaryItems.push(["Événements Google inchangés",summary.googleUnchanged]);
+ if(services.dendreo?.status==="ok"||services.dendreo?.status==="partial")if(Number.isSafeInteger(summary.alreadyUpToDate))summaryItems.push(["Indisponibilités Dendreo inchangées",summary.alreadyUpToDate]);
+ if(summaryItems.length){text.push("BILAN\n"+summaryItems.map(([k,v])=>k+" : "+v).join("\n"));html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">Bilan de la synchronisation</h2><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#eef3f8;border-radius:10px">'+summaryItems.map(([k,v])=>'<tr><th align="left" style="padding:7px 12px;color:#42546a;font-size:13px;font-weight:normal;border-bottom:1px solid #dde5ed">'+escapeHtml(k)+'</th><td align="right" style="padding:7px 12px;font-size:16px;font-weight:bold;color:#172b48;border-bottom:1px solid #dde5ed">'+v+'</td></tr>').join("")+'</table>');}
+ const guards=changes.filter(x=>x.service==="Google Agenda"&&["added","updated","removed"].includes(x.operation)).map(x=>{const code=String(x.label||"").toUpperCase(),noun=code==="S"?"stage":code.startsWith("SHR")?"présence":"garde";return dateFr(x.date)+" : "+noun+" "+(noun==="stage"?label(x.operation).replace(/e$/,""):label(x.operation))+".";});
+ text.push("GARDES AGATT\n"+(guards.join("\n")||"Aucune modification."));
+ html.push('<h2 aria-label="GARDES AGATT" style="font-size:17px;margin:15px 0 7px;color:#172b48">Gardes AGATT</h2><div style="padding:12px 14px;background:#f4f7fa;border-radius:10px;font-size:14px;line-height:1.6">'+(guards.length?guards.map(escapeHtml).join("<br>"):"Aucune modification.")+'</div>');
+ const dendreoChanges=changes.filter(x=>x.service==="Dendreo"&&["added","updated","removed"].includes(x.operation));
+ if(dendreoChanges.length&&partial){const lines=dendreoChanges.map(x=>dateFr(x.date)+" : "+label(x.operation));text.push("ACTIONS DENDREO CONFIRMÉES\n"+lines.join("\n"));html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">Actions Dendreo confirmées</h2><p style="line-height:1.6">'+lines.map(escapeHtml).join("<br>")+'</p>');}
+ const review=changes.filter(x=>x.operation==="review").map(x=>dateFr(x.date)+" : occupation non confirmée, événement conservé.");
+ if(review.length){text.push("POINTS À VÉRIFIER\n"+[...new Set(review)].join("\n"));html.push('<div style="margin-top:16px;padding:12px;background:#fff3db;border-radius:10px;color:#764200"><strong>Points à vérifier</strong><p style="margin:6px 0 0;line-height:1.6">'+[...new Set(review)].map(escapeHtml).join("<br>")+'</p></div>');}
+ if(partial&&!rows.length&&payload.errorStage){const detail=humanText(payload.errorStage+" : "+String(payload.errorMessage||""));text.push(detail);html.push('<p>'+escapeHtml(detail)+'</p>');}
+ let calendarCss="";
+ if(calendar){const view=calendarMail(calendar,conflictDates);text.push(view.body.replace(/^Synchronisation terminée\.\n\n/,""));const content=view.html.match(/<div style="max-width:980px;margin:auto">([\s\S]*)<\/div><\/body>/)?.[1];const css=view.html.match(/<style>([\s\S]*?)<\/style>/)?.[1];calendarCss=css||"";if(content)html.push('<div style="margin-top:22px;border-top:1px solid #dfe5ec;padding-top:8px">'+content.replace("<p>Synchronisation terminée.</p>","")+'</div>');}
+ else if(services.dendreo&&services.dendreo.status!=="disabled"){const note="Calendrier Dendreo non disponible : aucune lecture vérifiée pour cette synchronisation. Les données précédentes ne sont pas présentées comme actualisées.";text.push(note);html.push('<div style="margin-top:16px;padding:14px;background:#eef2f6;border-radius:10px;font-size:13px;color:#42546a">'+escapeHtml(note)+'</div>');}
+ const duration=Number.isFinite(payload.durationMs)&&payload.durationMs>=0?Math.round(payload.durationMs/1000)+" s":null;
+ if(duration)text.push("Durée : "+duration);text.push("Assistant Planning · Développé par Morice Maxime");
+ const hero='<div style="background:#172b48;color:#ffffff;border-radius:13px;padding:16px;margin-bottom:12px"><div style="font-size:11px;letter-spacing:1px;font-weight:bold;color:#d5e0ef">ASSISTANT PLANNING · COMPTE RENDU</div><h1 style="font-size:24px;line-height:1.2;margin:9px 0 6px;color:#ffffff">'+title+'</h1><p style="font-size:14px;line-height:1.55;color:#e3eaf3;margin:0">'+headline+(duration?'<br><span style="font-size:12px;color:#d5e0ef">Durée : '+duration+'</span>':"")+'</p></div>';
+ return {subject,body:text.join("\n\n"),html:'<!doctype html><html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+calendarCss+'</style></head><body style="margin:0;padding:12px;background:#f4f6f9;font-family:Arial,sans-serif;color:#172b48"><div style="max-width:780px;margin:0 auto;background:#ffffff;padding:15px;border-radius:14px">'+hero+html.join("")+'<div style="margin-top:24px;padding-top:12px;border-top:1px solid #dce3ec;font-size:11px;color:#64748b;text-align:center">Assistant Planning · Développé par Morice Maxime</div></div></body></html>'};
+}function validMailbox(email){return typeof email==="string"&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email);}
 function rawMail(mail,email){
  if(!validMailbox(email))throw new Error("Destinataire Google non verifie.");
  const subject=Buffer.from(mail.subject,"utf8").toString("base64");

@@ -1,0 +1,15 @@
+"use strict";
+const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
+const source=fs.readFileSync(path.resolve(__dirname,"../check-dendreo-alerts.js"),"utf8");
+const expected="https://formation.example.test/formateurs/42/agenda";
+function fixture({wrong=false,changed=false,fails=false,stale=false}={}){
+ const calls=[],written=[],mod={exports:{}},event={id:"synthetic",dates:["2027-01-03"],text:"Formation fictive SST",indispo:false};let current=wrong?"https://formation.example.test/formateurs/13/agenda":expected;
+ const page={url:()=>current,goto:async()=>{throw Error("Unexpected navigation");}},browser={pages:async()=>[page],disconnect:async()=>{calls.push("disconnect");}};
+ const runtime={prepare(){},dataDir:"synthetic",config:()=>({dendreoUrl:expected}),alert:()=>({})};
+ const modules={"./runtime-config":runtime,"./deployment-profile":{assertReady:c=>c,usesDendreo:()=>true,isDendreoUrl:v=>v===expected,matchesDendreoAgenda:(v,w)=>v===w},"./sdis-utils":{readExecutionSnapshot:()=>({runId:stale?"old":"run"}),writeExecutionSnapshot:v=>written.push(v)},fs:{readFileSync:()=> "{}"},path,crypto:require("node:crypto"),"./browser-client":{connect:async()=>{calls.push("connect");return browser;}},"nodemailer":{},"googleapis":{},"./operation-lock":{assertParentMutation:()=>calls.push("owner")},"./dendreo-state":{addDaysDate:(d,n)=>{const a=new Date(d+"T12:00:00Z");a.setUTCDate(a.getUTCDate()+n);return a.toISOString().slice(0,10);},readEvents:async(p,from,to)=>{calls.push({from,to});assert.equal(p,page);if(fails)throw Error("offline");if(changed)current="https://formation.example.test/formateurs/13/agenda";return [event];}}};
+ const requireMock=k=>{if(!Object.hasOwn(modules,k))throw Error("Unexpected module "+k);return modules[k];};
+ vm.runInNewContext(source,{module:mod,require:requireMock,process:{argv:["node","reader","calendar","--real"],env:{SDIS_RUN_ID:"run"}},Date,console:{log(){},error(){}},setTimeout,clearTimeout});
+ return {main:mod.exports.main,calls,written};
+}
+test("calendar-only reader reads exactly 28 days and never writes an alert baseline or navigates",async()=>{const f=fixture();await f.main();const range=f.calls.find(x=>typeof x==="object");assert.equal((Date.parse(range.to)-Date.parse(range.from))/86400000,27);assert.equal(f.written.length,1);assert.equal(f.written[0].calendarAfter.from,range.from);assert.equal(f.written[0].calendarAfter.events[0].id,"synthetic");assert.equal(f.calls.at(-1),"disconnect");});
+for(const key of ["wrong","changed","fails","stale"]){test("calendar-only reader refuses "+key+" without writing a snapshot",async()=>{const f=fixture({[key]:true});await assert.rejects(f.main());assert.equal(f.written.length,0);if(key==="wrong")assert.equal(f.calls.filter(x=>typeof x==="object").length,0);if(key==="stale")assert.equal(f.calls.length,0);else assert.equal(f.calls.at(-1),"disconnect");});}

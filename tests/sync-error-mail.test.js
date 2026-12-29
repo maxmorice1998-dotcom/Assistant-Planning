@@ -42,3 +42,10 @@ test("replaced error-mail guard is not deleted by the previous owner",async()=>{
   assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).nonce,"replacement-synthetic");
  }finally{cleanup();}
 });
+
+test("persistent conflict is deduplicated but a new date changes the signature",()=>{const {gate,cleanup}=setup();try{
+ const one={service:"Dendreo",operation:"conflict",date:"2027-01-20"},two={service:"Dendreo",operation:"conflict",date:"2027-01-21"},payload={errorStage:"Dendreo",errorMessage:"Conflit"};
+ assert.equal(gate.signature({...payload,changes:[one]}),gate.signature({...payload,changes:[one,one]}));
+ assert.equal(gate.signature({...payload,changes:[one,two]}),gate.signature({...payload,changes:[two,one]}));
+ assert.notEqual(gate.signature({...payload,changes:[one]}),gate.signature({...payload,changes:[two]}));
+ }finally{cleanup();}});

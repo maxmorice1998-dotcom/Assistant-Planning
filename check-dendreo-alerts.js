@@ -663,11 +663,32 @@ async function afterMode() {
   );
 }
 
+async function calendarOnlyMode(){
+  // Fresh, verified Dendreo read for the recap; no alert baseline or remote writes.
+  if(DRY_RUN)throw new Error("Lecture calendrier réservée à la synchronisation réelle.");
+  const shared=readExecutionSnapshot();if(!shared||shared.runId!==process.env.SDIS_RUN_ID)throw new Error("Lecture calendrier sans exécution vérifiée.");
+  const expected=runtime.config().dendreoUrl;
+  if(!deployment.isDendreoUrl(expected,true))throw new Error("Agenda Dendreo non configuré.");
+  const browser=await puppeteer.connect({browserURL:"http://127.0.0.1:19223"});
+  try{
+    // Do not open or redirect a tab during an optional read. Only the exact verified agenda is eligible.
+    const page=(await browser.pages()).find(p=>deployment.matchesDendreoAgenda(p.url(),expected));
+    if(!page)throw new Error("Agenda Dendreo exact indisponible.");
+    require("./operation-lock").assertParentMutation();
+    const from=isoDate(),to=dendreoState.addDaysDate(from,27);
+    const events=await dendreoState.readEvents(page,from,to);
+    if(!deployment.matchesDendreoAgenda(page.url(),expected))throw new Error("Agenda Dendreo changé pendant la lecture.");
+    writeExecutionSnapshot({calendarAfter:{from,events}});
+  }finally{await browser.disconnect();}
+  console.log("Calendrier Dendreo vérifié pour le compte rendu.");
+}
 async function main(){ const profile=require("./deployment-profile").assertReady(runtime.config());if(!require("./deployment-profile").usesDendreo(profile))throw new Error("Dendreo desactive.");
   const mode = process.argv[2] || "after";
 
   if (mode === "before") {
     await beforeMode();
+  } else if(mode === "calendar") {
+    await calendarOnlyMode();
   } else {
     await afterMode();
   }
@@ -676,7 +697,7 @@ async function main(){ const profile=require("./deployment-profile").assertReady
 module.exports={main}; if(require.main===module)main().catch(async e => {
   console.error("Erreur surveillance Dendreo :", e);
 
-  if ((process.argv[2] || "after") !== "before") {
+  if ((process.argv[2] || "after") === "after") {
     try {
       await sendMail(
         "\u26a0\ufe0f Erreur surveillance Dendreo",

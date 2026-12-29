@@ -43,3 +43,16 @@ test("unavailable planning after bounded retry never reads or writes destination
 test("lost lock ownership stops all later stages and cannot delete another operation guard",()=>{const dir=fs.mkdtempSync(path.join(root,".quality-test-lock-"));const p=cp.spawnSync(process.execPath,["--require",fixture,path.join(root,"ui-backend.js")],{encoding:"utf8",input:JSON.stringify({action:"synchronize"}),timeout:30000,env:{...process.env,SDIS_COLLEAGUES_TEST_DIR:dir,SDIS_FIXTURE_MODE:"success",SDIS_FIXTURE_PROFILE:"google-only",SDIS_AUDIT_FAULTS:JSON.stringify({"sync.lockReplaced":1}),SDIS_DIAGNOSTIC_NO_WORKER:"1"}});assert.equal(p.status,0,p.stderr);assert.ok(fs.existsSync(path.join(dir,"sync.lock")));assert.equal(JSON.parse(fs.readFileSync(path.join(dir,"sync.lock"))).nonce,"fixture-other-owner");assert.ok(!fs.existsSync(path.join(dir,"simulation-status.json")));const calls=fs.readFileSync(path.join(dir,"audit-calls.jsonl"),"utf8");assert.doesNotMatch(calls,/google\.write/);});
 
 test("dry-run still performs Dendreo opener/check step before preview",()=>{const {report:r,calls:c}=run({},"dendreo-only",null,"simulate");assert.equal(r.dryRun,true);assert.equal(count(c,"dendreo.ensure"),1);});
+
+test("a Dendreo conflict reads fresh calendar only and sends it while cleanup remains blocked",()=>{
+ const {report:r,calls:c,dir}=run({"dendreo.conflict":"synthetic conflict"});
+ assert.equal(r.status,"partial");assert.equal(r.services.dendreo.status,"partial");assert.equal(count(c,"dendreo.cleanup"),0);assert.equal(count(c,"dendreo.calendar"),1);assert.equal(count(c,"dendreo.after"),0);assert.equal(count(c,"mail.send"),1);assert.equal(r.calendar.ok,true);
+ const captured=JSON.parse(fs.readFileSync(path.join(dir,"captured-mails.jsonl"),"utf8").trim());
+ const parts=[...captured.raw.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)(?=\r\n--)/g)].map(m=>Buffer.from(m[1],"base64").toString("utf8"));assert.equal(parts.length,2);assert.match(parts[1],/Formation fictive SST/);assert.match(parts[1],/Synchronisation partielle/);assert.equal((parts[1].match(/<td width="14%"/g)||[]).length,28);
+});
+test("failed fresh calendar read preserves true conflict and avoids fake calendar",()=>{
+ const {report:r,calls:c,dir}=run({"dendreo.conflict":"synthetic conflict","dendreo.calendar":"offline"});
+ assert.equal(r.status,"partial");assert.equal(r.services.dendreo.status,"partial");assert.equal(count(c,"dendreo.cleanup"),0);assert.equal(count(c,"dendreo.calendar"),1);assert.equal(count(c,"mail.send"),1);assert.equal(r.calendar,null);
+ const captured=JSON.parse(fs.readFileSync(path.join(dir,"captured-mails.jsonl"),"utf8").trim());const html=Buffer.from([...captured.raw.matchAll(/Content-Transfer-Encoding: base64\r\n\r\n([A-Za-z0-9+/=\r\n]+?)(?=\r\n--)/g)][1][1],"base64").toString("utf8");assert.match(html,/Calendrier Dendreo non disponible/);assert.doesNotMatch(html,/<td width="14%"/);
+});
+test("no additional calendar call for an unverified Dendreo account",()=>{const {report:r,calls:c}=run({"dendreo.wrong":"wrong account"});assert.equal(r.calendar,null);assert.equal(count(c,"dendreo.calendar"),0);assert.equal(count(c,"dendreo.cleanup"),0);});

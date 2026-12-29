@@ -59,11 +59,11 @@ childProcess.spawn=function(exe,args,options){
  if(fixtureMode!=="google-dendreo"&&script==="send-combined-alerts.js")throw new Error("Unwanted mail");
  if(script==="send-combined-alerts.js")return spawn.call(this,exe,["--require",path.join(__dirname,"sync-mail-preload.cjs"),...args],{...options,env:{...options.env,NODE_OPTIONS:""}});
  const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdout.setEncoding=()=>{};child.stderr.setEncoding=()=>{};child.kill=()=>{};
- let key=script==="sync.js"?(args.includes("--read-agatt")?"agatt.read":"google.write"):script==="check-agatt-alerts.js"?(args.includes("before")?"google.before":"google.after"):script==="ensure-dendreo-browser.js"?"dendreo.ensure":script==="check-dendreo-alerts.js"?(args.includes("before")?"dendreo.before":"dendreo.after"):script==="sync-dendreo.js"?"dendreo.write":"dendreo.cleanup";
+ let key=script==="sync.js"?(args.includes("--read-agatt")?"agatt.read":"google.write"):script==="check-agatt-alerts.js"?(args.includes("before")?"google.before":"google.after"):script==="ensure-dendreo-browser.js"?"dendreo.ensure":script==="check-dendreo-alerts.js"?(args.includes("before")?"dendreo.before":args.includes("calendar")?"dendreo.calendar":"dendreo.after"):script==="sync-dendreo.js"?"dendreo.write":"dendreo.cleanup";
  queueMicrotask(()=>{
   call(key);
   if(!faults[key]&&key==="agatt.read")sourceSnapshot(options.env);
-  if(key==="dendreo.after"&&!faults[key]){const snapshot=JSON.parse(fs.readFileSync(options.env.SDIS_RUN_CACHE,"utf8"));const rows=JSON.parse(fs.readFileSync(rt.dataPath("fake-dendreo.json"),"utf8"));snapshot.calendarAfter={from:date,events:rows.map(x=>({id:x.id,dates:[x.start.slice(0,10)],text:x.title,startTime:x.start.slice(11,16),endTime:x.end.slice(11,16),indispo:!!x.isIndispo}))};fs.writeFileSync(options.env.SDIS_RUN_CACHE,JSON.stringify(snapshot));}
+  if((key==="dendreo.after"||key==="dendreo.calendar")&&!faults[key]){const snapshot=JSON.parse(fs.readFileSync(options.env.SDIS_RUN_CACHE,"utf8"));const rows=JSON.parse(fs.readFileSync(rt.dataPath("fake-dendreo.json"),"utf8"));snapshot.calendarAfter={from:date,events:rows.map(x=>({id:x.id,dates:[x.start.slice(0,10)],text:x.title,startTime:x.start.slice(11,16),endTime:x.end.slice(11,16),indispo:!!x.isIndispo}))};fs.writeFileSync(options.env.SDIS_RUN_CACHE,JSON.stringify(snapshot));}
   if(key==="agatt.read"&&!faults[key])child.stdout.emit("data","AGATT_GUARDS_ANALYZED=1 AGATT_OCCUPATIONS=1\n");
   if(writes&&key==="google.write"){
    child.stdout.emit("data","Cr\u00e9\u00e9 : p1_"+raw+" G\n");

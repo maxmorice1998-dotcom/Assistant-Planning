@@ -179,7 +179,7 @@ async function run(options={}){
  let profile,useGoogle=false,useDendreo=false,mailEnabled=false,guard,runId="",source=null,finalReport=null;
  const lock=rt.dataPath("sync.lock"),results=[],timings=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
  const lockStart=performance.now();guard=acquireSimulationLock(lock);activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";const assertRunOwned=()=>operationLock.assertOwned(lock,guard,"sync");const runOwned=()=>{try{return assertRunOwned();}catch{return false;}};const assertStepFree=()=>{assertRunOwned();if(operationLock.workerActive(lock))throw new Error("Un processus de synchronisation termine encore ses actions.");};const safeToFinalize=()=>runOwned()&&!operationLock.workerActive(lock);timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
- let calendar=null,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
+ let calendar=null,dendreoBeforeVerified=false,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
  const changesFor=key=>results.flatMap(r=>r.changes||[]).filter(c=>c.service===serviceLabel(key)&&["added","updated","removed"].includes(c.operation));
  const fail=(key,error)=>{
   const message=safeMessage(error?.message||error);
@@ -191,7 +191,7 @@ async function run(options={}){
   try{const module=String(r.name||"SYNC").replace(/[^A-Za-z0-9 _-]/g,"").slice(0,40);fs.appendFileSync(rt.dataPath("assistant-planning.log"),"["+new Date().toLocaleTimeString("fr-FR")+"] ["+module.toUpperCase()+"] "+(r.ok?"OK":"ERREUR")+" - "+safeMessage(r.message||"Etape terminee")+"\n","utf8");}catch{}
  }
  const label=(testName,realName)=>dryRun?testName:realName;
- const progressByName={"Lecture AGATT":22,"Lecture avant Google":30,"Simulation Google":40,"Synchronisation Google":40,"Controle Google":46,"Connexion Dendreo":52,"Lecture avant Dendreo":60,"Simulation Dendreo":78,"Synchronisation Dendreo":78,"Simulation nettoyage":88,"Nettoyage Dendreo":88,"Controle Dendreo":95,"Simulation recapitulatif":99,"Recapitulatif":99};
+ const progressByName={"Lecture AGATT":22,"Lecture avant Google":30,"Simulation Google":40,"Synchronisation Google":40,"Controle Google":46,"Connexion Dendreo":52,"Lecture avant Dendreo":60,"Simulation Dendreo":78,"Synchronisation Dendreo":78,"Simulation nettoyage":88,"Nettoyage Dendreo":88,"Controle Dendreo":95,"Lecture calendrier Dendreo":95,"Simulation recapitulatif":99,"Recapitulatif":99};
  async function add(name,script,args=[],isWrite=false){
   assertStepFree();const start=progressByName[name]??5;
   emitProgress("sync",start,name);
@@ -266,7 +266,7 @@ async function run(options={}){
     // Real preflight already inspected the exact agenda with its verified dedicated browser.
     // The following fresh agenda read independently verifies the same owner/API before any write.
     if(dryRun)await add("Connexion Dendreo","ensure-dendreo-browser.js");
-    await add("Lecture avant Dendreo","check-dendreo-alerts.js",["before"]);
+    await add("Lecture avant Dendreo","check-dendreo-alerts.js",["before"]);dendreoBeforeVerified=true;
     // Create/verify all required slots before suppressing obsolete blocks.
     const ds=await add(label("Simulation Dendreo","Synchronisation Dendreo"),"sync-dendreo.js",[],true);
     if((ds.changes||[]).some(c=>c.operation==="conflict")){
@@ -276,7 +276,7 @@ async function run(options={}){
     await add("Controle Dendreo","check-dendreo-alerts.js",["after"]);
     calendar=dryRun?null:calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());
     services.dendreo={status:"ok",message:"Agenda verifie."};
-   }catch(error){fail("dendreo",error);}
+   }catch(error){fail("dendreo",error);if(mailEnabled&&!dryRun&&dendreoBeforeVerified){try{await add("Lecture calendrier Dendreo","check-dendreo-alerts.js",["calendar"]);calendar=calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());}catch{calendar=null;}}}
   }
   if(mailEnabled){
    try{

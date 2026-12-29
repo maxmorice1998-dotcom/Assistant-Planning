@@ -35,13 +35,34 @@ test("recap precedes the calendar and conflicts are prominent in both mail forma
  assert.ok(mail.html.indexOf("GARDES AGATT")<mail.html.indexOf("<table"));
  assert.match(mail.subject,/ATTENTION : CONFLIT/);
  assert.match(mail.body,/^ATTENTION : CONFLIT\nDates concernées : 03\/10\/2026\./);
- assert.match(mail.html,/font-size:28px">ATTENTION : CONFLIT/);
+ assert.match(mail.html,/font-size:19px">Conflit de planning/);
  const clear=compose({ok:true,calendar:{...calendar,events:[]},changes:[]});
  assert.doesNotMatch(clear.subject,/CONFLIT/);
  assert.match(clear.body,/GARDES AGATT\nAucune modification\./);
 });
-test("failed synchronization keeps the existing error email instead of a success calendar",()=>{
- const mail=compose({ok:false,calendar});assert.match(mail.subject,/incomplète/);assert.equal(mail.html,undefined);
+test("partial synchronization displays a verified calendar without claiming success",()=>{
+ const mail=compose({ok:false,calendar,services:{agatt:{status:"ok",tmjIgnored:14},google:{status:"ok"},dendreo:{status:"partial",message:"Conflits Dendreo"}},changes:[{service:"Dendreo",date:"2026-10-03",operation:"conflict"},{service:"Dendreo",date:"2026-10-03",operation:"conflict"}],summary:{guardsAnalyzed:20,googleUnchanged:20,alreadyUpToDate:19}});
+ assert.match(mail.subject,/incomplète/);assert.match(mail.html,/Synchronisation partielle/);assert.match(mail.html,/14 journées TMJ ignorées/);
+ assert.equal((mail.html.match(/<td width="14%"/g)||[]).length,28);assert.equal((mail.body.match(/Dates concernées : 03\/10\/2026\./g)||[]).length,1);assert.equal((mail.html.match(/Dates concernées : 03\/10\/2026\./g)||[]).length,1);
+ assert.match(mail.body,/Gardes analysées : 20/);assert.doesNotMatch(mail.body,/Synchronisation terminée/);
+ assert.match(mail.html,/Développé par Morice Maxime/);assert.match(mail.html,/Conflit de planning/);
+});
+test("source failure renders a clear professional HTML with no fake or stale calendar",()=>{
+ const mail=compose({ok:false,calendar,services:{agatt:{status:"error",message:"planning non connecte",action:"Reconnectez AGATT."},google:{status:"blocked"},dendreo:{status:"blocked"}}});
+ assert.match(mail.html,/Synchronisation interrompue/);assert.match(mail.body,/planning non connecté/);assert.match(mail.body,/Calendrier Dendreo non disponible/);assert.doesNotMatch(mail.html,/<td width="14%"/);
+ assert.match(mail.html,/Aucun changement n’a été effectué/);assert.match(mail.body,/Non exécuté/);
+});
+test("verified calendar is not invented if the range is invalid or read failed",()=>{
+ for(const bad of [{...calendar,from:"2026-02-31"},{...calendar,to:"2026-10-20"},null]){
+ const mail=compose({ok:false,calendar:bad,services:{agatt:{status:"ok"},dendreo:{status:"error",message:"Impossible de lire Dendreo"}}});assert.match(mail.html,/Calendrier Dendreo non disponible/);assert.doesNotMatch(mail.html,/<td width="14%"/);}
+});
+test("a known date conflict is visible even if the refused block does not exist in Dendreo",()=>{
+ const mail=compose({ok:false,calendar:{...calendar,events:[calendar.events[1]]},services:{dendreo:{status:"partial"}},changes:[{service:"Dendreo",date:"2026-10-03",operation:"conflict"}]});
+ assert.match(mail.html,/class="conflict"[^>]*>CONFLIT/);assert.match(mail.html,/Formation &lt;PSC&gt; &amp; réunion/);
+});
+test("the HTML report is always escaped, with a corresponding plain text MIME part",()=>{
+ const mail=compose({ok:false,services:{agatt:{status:"error",message:"<script>alert(1)</script>",action:"Réessayez & contrôlez."}}});
+ assert.doesNotMatch(mail.html,/<script>/);assert.match(mail.html,/&lt;script&gt;/);const raw=Buffer.from(rawMail(mail,"test@example.com"),"base64url").toString("utf8");assert.match(raw,/multipart\/alternative/);
 });
 test("selected A layout keeps a 7-column calendar on mobile with complete details",()=>{
  const mail=compose({ok:true,calendar});
@@ -50,8 +71,8 @@ test("selected A layout keeps a 7-column calendar on mobile with complete detail
  assert.equal((mail.html.match(/<td /g)||[]).length,28);
  assert.match(mail.html,/Formation &lt;PSC&gt; &amp; réunion/);
  assert.ok(Buffer.byteLength(mail.html,"utf8")<100000);
- assert.match(mail.html,/mso-hide:all">Indispo<\/div>/);
- assert.match(mail.html,/mso-hide:all">Formation &lt;PSC&gt; &amp; réunion<\/div>/);
+ assert.match(mail.html,/mso-hide:all">Garde<\/div>/);
+ assert.match(mail.html,/mso-hide:all">PSC<\/div>/);
 });
 test("a stage update is not called a guard and uncertain dates are reported separately",()=>{
  const mail=compose({ok:true,calendar,changes:[{service:"Google Agenda",operation:"updated",date:"2026-10-04",label:"S"},{service:"AGATT",operation:"review",date:"2026-10-05"}]});
