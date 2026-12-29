@@ -136,24 +136,37 @@ internal static class FreshInstaller
         }
     }
     static Icon Flame(){try{using(Stream stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("assistant-planning.ico"))using(Icon icon=new Icon(stream))return (Icon)icon.Clone();}catch{return SystemIcons.Application;}}
+    static Bitmap FlameBitmap(){try{using(Stream stream=Assembly.GetExecutingAssembly().GetManifestResourceStream("assistant-planning-flame.png"))using(Image image=Image.FromStream(stream))return new Bitmap(image);}catch{return SystemIcons.Application.ToBitmap();}}
+    static GraphicsPath RoundRect(Rectangle rect,int radius){int r=Math.Min(radius,Math.Min(rect.Width,rect.Height));var p=new GraphicsPath();if(r<=1){p.AddRectangle(rect);return p;}p.AddArc(rect.X,rect.Y,r,r,180,90);p.AddArc(rect.Right-r,rect.Y,r,r,270,90);p.AddArc(rect.Right-r,rect.Bottom-r,r,r,0,90);p.AddArc(rect.X,rect.Bottom-r,r,r,90,90);p.CloseFigure();return p;}
+    sealed class ActionButton:Button{
+        bool over,down;public ActionButton(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);AccessibleRole=AccessibleRole.PushButton;ResizeRedraw=true;}
+        protected override void OnMouseEnter(EventArgs e){over=true;base.OnMouseEnter(e);Invalidate();}protected override void OnMouseLeave(EventArgs e){over=false;down=false;base.OnMouseLeave(e);Invalidate();}protected override void OnMouseDown(MouseEventArgs e){down=e.Button==MouseButtons.Left;base.OnMouseDown(e);Invalidate();}protected override void OnMouseUp(MouseEventArgs e){down=false;base.OnMouseUp(e);Invalidate();}
+        protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}protected override void OnLostFocus(EventArgs e){base.OnLostFocus(e);Invalidate();}protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Invalidate();}
+        protected override void OnPaint(PaintEventArgs e){if(SystemInformation.HighContrast){base.OnPaint(e);return;}var g=e.Graphics;g.Clear(Parent==null?Color.White:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;bool primary=ForeColor==Color.White;Color fill=!Enabled?Color.FromArgb(235,240,247):primary?(down?Color.FromArgb(18,65,151):over?Color.FromArgb(20,73,170):Accent):over?Color.FromArgb(237,244,253):Color.White;Color text=!Enabled?Muted:primary?Color.White:Accent;var bounds=new Rectangle(1,1,Width-3,Height-3);if(bounds.Width<=1||bounds.Height<=1)return;using(var path=RoundRect(bounds,16)){using(var brush=new SolidBrush(fill))g.FillPath(brush,path);if(!primary||Focused&&ShowFocusCues)using(var pen=new Pen(Focused&&ShowFocusCues?Accent:Color.FromArgb(220,227,235),Focused&&ShowFocusCues?2:1))g.DrawPath(pen,path);}TextRenderer.DrawText(g,Text,Font,new Rectangle(4,0,Width-8,Height),text,TextFormatFlags.VerticalCenter|TextFormatFlags.HorizontalCenter|TextFormatFlags.EndEllipsis);}
+    }
+    sealed class ProgressTrack:Control{
+        int value;public int Value{get{return value;}set{this.value=Math.Max(0,Math.Min(100,value));AccessibleDescription="Progression "+this.value+" %";Invalidate();}}
+        public ProgressTrack(){AccessibleRole=AccessibleRole.ProgressBar;AccessibleName="Progression de l’installation";SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);ResizeRedraw=true;TabStop=false;}
+        protected override void OnPaint(PaintEventArgs e){var g=e.Graphics;g.Clear(Parent==null?Canvas:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;var b=new Rectangle(0,3,Width-1,Height-6);if(b.Width<2||b.Height<2)return;using(var p=RoundRect(b,b.Height)){using(var brush=new SolidBrush(SystemInformation.HighContrast?SystemColors.ControlDark:Color.FromArgb(222,230,240)))g.FillPath(brush,p);if(value>0){g.SetClip(p);using(var brush=new SolidBrush(SystemInformation.HighContrast?SystemColors.Highlight:Accent))g.FillRectangle(brush,b.X,b.Y,Math.Max(1,b.Width*value/100),b.Height);g.ResetClip();}}}
+    }
     sealed class InstallWindow:Form
     {
         readonly Label status=new Label(), detail=new Label();
-        readonly Button install=new Button(),close=new Button();
-        readonly ProgressBar progress=new ProgressBar();
+        readonly Button install=new ActionButton(),close=new ActionButton();
+        readonly ProgressTrack progress=new ProgressTrack();
         bool busy,done;readonly bool preview;
-        public InstallWindow(bool demo=false)
+        public InstallWindow(bool demo=false,string previewMode="ready")
         {
             preview=demo;Text="Assistant Planning · Installation";Icon=Flame();Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(660,470);MinimumSize=new Size(620,470);BackColor=Canvas;StartPosition=FormStartPosition.CenterScreen;
             var header=new Panel{Dock=DockStyle.Top,Height=88,BackColor=Color.White};
-            var logo=new PictureBox{Bounds=new Rectangle(22,20,45,45),Image=Flame().ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};
+            var logo=new PictureBox{Bounds=new Rectangle(22,20,45,45),Image=FlameBitmap(),SizeMode=PictureBoxSizeMode.Zoom};
             var title=new Label{Text="Installer Assistant Planning",Font=new Font("Segoe UI",21,FontStyle.Bold),ForeColor=Ink,Bounds=new Rectangle(78,15,520,36)};
             var sub=new Label{Text="Windows x64 · Version "+FreshInstallerRelease.Version,ForeColor=Muted,Bounds=new Rectangle(80,54,500,24)};
             header.Controls.AddRange(new Control[]{logo,title,sub});
             var panel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(28),BackColor=Canvas};
             var description=new Label{Text="Synchronisez votre planning AGATT, Google Agenda et Dendreo selon vos réglages. Le paquet officiel sera téléchargé et vérifié avant l'installation. Vos anciennes données locales, si elles existent, seront conservées.",Dock=DockStyle.Top,Height=86,ForeColor=Muted};
             status.Text="Prêt à installer.";status.Font=new Font("Segoe UI",14,FontStyle.Bold);status.ForeColor=Ink;status.Dock=DockStyle.Top;status.Height=48;
-            progress.Dock=DockStyle.Top;progress.Height=18;progress.Minimum=0;progress.Maximum=100;
+            progress.Dock=DockStyle.Top;progress.Height=18;
             detail.Text="Une connexion Internet est nécessaire. Aucun agenda ne sera modifié pendant l'installation.";detail.Dock=DockStyle.Top;detail.Height=90;detail.ForeColor=Muted;
             panel.Controls.AddRange(new Control[]{detail,progress,status,description});
             var footer=new Panel{Dock=DockStyle.Bottom,Height=74,BackColor=Color.White};
@@ -161,15 +174,15 @@ internal static class FreshInstaller
             close.Text="Fermer";close.ForeColor=Accent;close.BackColor=Color.White;close.FlatStyle=FlatStyle.Flat;close.FlatAppearance.BorderColor=Color.FromArgb(220,227,235);close.Anchor=AnchorStyles.Bottom|AnchorStyles.Left;
             install.SetBounds(footer.Width-190,17,166,40);close.SetBounds(24,17,116,40);footer.Controls.AddRange(new Control[]{close,install});
             footer.Resize+=(s,e)=>install.SetBounds(footer.ClientSize.Width-190,17,166,40);
-            Controls.Add(panel);Controls.Add(footer);Controls.Add(header);
+            Controls.Add(panel);Controls.Add(footer);Controls.Add(header);if(preview&&previewMode=="blocked"){status.Text="Installation ou opération à vérifier.";detail.Text=Failure("OPERATION_ACTIVE")+" Code : OPERATION_ACTIVE.";install.Enabled=false;}else if(preview&&previewMode=="loading"){status.Text="Téléchargement du paquet officiel";detail.Text="Installation en cours : aucun agenda modifié.";progress.Value=42;install.Text="Installation…";install.Enabled=false;close.Enabled=false;}else if(preview&&previewMode=="success"){status.Text="Installation vérifiée.";detail.Text="Vos réglages sont conservés. Vous pouvez maintenant ouvrir Assistant Planning.";progress.Value=100;install.Text="Ouvrir";}
             if(!preview&&HasLocalLock()){status.Text="Installation ou opération à vérifier.";detail.Text=Failure("OPERATION_ACTIVE");install.Enabled=false;}
             else if(!preview&&(Directory.Exists(App)||File.Exists(App))){status.Text="Assistant Planning est déjà présent.";detail.Text=Failure("INSTALL_EXISTS");install.Enabled=false;}
             install.Click+=async(s,e)=>{
                 if(preview)return;
                 if(done){try{Process.Start(new ProcessStartInfo(Path.Combine(App,"SDIS-Collegues.exe")){WorkingDirectory=App,UseShellExecute=true});Close();}catch{detail.Text="Ouvrez Assistant Planning depuis le menu Démarrer.";}return;}
-                if(busy)return;busy=true;bool retry=false;progress.Value=0;install.Enabled=false;close.Enabled=false;
+                if(busy)return;busy=true;bool retry=false;progress.Value=0;install.Text="Installation…";install.Enabled=false;close.Enabled=false;
                 try{await Task.Run(()=>Install((value,message)=>{if(!IsDisposed)BeginInvoke((Action)(()=>{progress.Value=value;status.Text=message;}));}));done=true;status.Text="Installation vérifiée.";detail.Text="Vos réglages sont conservés. Vous pouvez maintenant ouvrir Assistant Planning.";progress.Value=100;install.Text="Ouvrir";}
-                catch(Exception error){status.Text="Installation non confirmée.";detail.Text=error is InstallFailure?error.Message:"Installation non confirmée. Contactez le distributeur.";retry=error is InstallFailure&&((InstallFailure)error).Retryable&&!Directory.Exists(App);if(retry)install.Text="Réessayer";}
+                catch(Exception error){status.Text="Installation non confirmée.";detail.Text=error is InstallFailure?error.Message:"Installation non confirmée. Contactez le distributeur.";retry=error is InstallFailure&&((InstallFailure)error).Retryable&&!Directory.Exists(App);install.Text=retry?"Réessayer":"Installer";}
                 finally{busy=false;close.Enabled=true;install.Enabled=done||retry;}
             };
             close.Click+=(s,e)=>Close();FormClosing+=(s,e)=>{if(busy)e.Cancel=true;};
@@ -178,12 +191,12 @@ internal static class FreshInstaller
     [STAThread] static int Main(string[] args)
     {
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
-        bool preview=args.Length==2&&args[0]=="--preview";
+        bool preview=args.Length==2&&(args[0]=="--preview"||args[0]=="--preview-blocked"||args[0]=="--preview-loading"||args[0]=="--preview-success");
         if(preview){string target=Path.GetFullPath(args[1]),root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;if(!FreshInstallerRelease.FixtureOnly||!String.Equals(Path.GetDirectoryName(target).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,root,StringComparison.OrdinalIgnoreCase)||!String.Equals(Path.GetExtension(target),".png",StringComparison.OrdinalIgnoreCase)||File.Exists(target)||Directory.Exists(target))return 3;}
         if(!preview && (FreshInstallerRelease.FixtureOnly||args.Length!=0||File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"DEV_ONLY"))||!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR"))))return 3;
-        using(var form=new InstallWindow(preview))
+        using(var form=new InstallWindow(preview,preview?args[0].Replace("--preview-",""):"ready"))
         {
-            if(preview){form.ShowInTaskbar=false;form.CreateControl();var h=form.Handle;form.PerformLayout();Application.DoEvents();using(var image=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));image.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);}return 0;}
+            if(preview){form.ShowInTaskbar=false;form.Opacity=0;form.StartPosition=FormStartPosition.Manual;form.Location=new Point(-20000,-20000);form.Show();form.PerformLayout();Application.DoEvents();using(var image=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(image,new Rectangle(0,0,image.Width,image.Height));image.Save(args[1],System.Drawing.Imaging.ImageFormat.Png);}form.Close();return 0;}
             Application.Run(form);return 0;
         }
     }

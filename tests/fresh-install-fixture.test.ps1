@@ -123,9 +123,22 @@ foreach($url in @('http://github.com/','https://foreign.example/path','https://r
 }
 Assert ($trusted.Invoke($null,@([Uri]::new('https://release-assets.githubusercontent.com/path?synthetic=allowed'),$false))) 'expected CDN redirect declined'
 'PASS exact pinned URL, allowed CDN, rejected foreign/HTTP/userinfo/port'
-$p=Start-Process -FilePath $fixtureExe -ArgumentList @('--preview',('"'+(Join-Path $f.root 'install-preview.png')+'"')) -WindowStyle Hidden -Wait -PassThru
-Assert ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $f.root 'install-preview.png'))) 'native preview missing'
-'PASS native WinForms installer preview rendered within fixture'
+
+Add-Type -AssemblyName System.Drawing
+foreach($mode in @('','-blocked','-loading','-success')){
+ $png=Join-Path $f.root ('install-preview'+$mode+'.png')
+ $p=Start-Process -FilePath $fixtureExe -ArgumentList @(('--preview'+$mode),('"'+$png+'"')) -WindowStyle Hidden -Wait -PassThru
+ Assert ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath $png)) "native preview missing $mode"
+ $img=[Drawing.Bitmap]::new($png)
+ try{
+  $dark=0;$blue=0;$red=0
+  for($x=0;$x -lt $img.Width;$x+=4){for($y=0;$y -lt $img.Height;$y+=4){$c=$img.GetPixel($x,$y);if($c.R -lt 100 -and $c.G -lt 100 -and $c.B -lt 120){$dark++};if($c.B -gt 120 -and $c.R -lt 90 -and $c.G -lt 140){$blue++};if($c.R -gt 160 -and $c.G -lt 90 -and $c.B -lt 90){$red++}}}
+  Assert ($dark -gt 30 -and $red -gt 10) "blank/incorrect native content $mode"
+  if($mode -ne '-blocked'){Assert ($blue -gt 30) "native key accent missing $mode"}
+ }finally{$img.Dispose()}
+ "PASS native WinForms preview visible controls and flame $mode"
+}
+
 
 }
 if($OfficialZip){
