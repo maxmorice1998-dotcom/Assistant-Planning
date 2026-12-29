@@ -142,3 +142,8 @@ assistant-planning-download-fixture-*/
 tests/delta-owner-benchmark-real.ps1
 
 .update-ui-fixture-*/
+
+# First-install fixtures and generated bootstrap metadata
+.fresh-install-fixture-*/
+.fresh-installer-build-*.cs
+.migration-version-test-*/
