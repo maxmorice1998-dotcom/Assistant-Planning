@@ -3,3 +3,4 @@
 - Au démarrage, les connexions non encore contrôlées sont présentées comme en cours de vérification, pas déconnectées.
 - Planification : les réglages sauvegardés s'affichent sans attendre un contrôle réseau. Libellé clair « Heure de synchronisation » ; aide uniquement si l'heure est invalide.
 - Règles des synchronisations, protection des événements personnels, rapport de la 1.0.77, mise à jour transactionnelle et restauration inchangés.
+- Signature du développeur déplacée sous les cartes, à côté des informations de version.

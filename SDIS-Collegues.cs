@@ -351,7 +351,7 @@ internal sealed class MainForm:Form {
   brandLogo=new PictureBox{Bounds=new Rectangle(24,22,51,49),SizeMode=PictureBoxSizeMode.Zoom,BackColor=Color.Transparent,AccessibleName="Flamme UDSP 14 Formation"};
   try{brandLogo.Image=Image.FromFile(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"assets","assistant-planning-flame.png"));}catch{}header.Controls.Add(brandLogo);
   headerTitle=TextLabel("Assistant Planning",16,FontStyle.Bold);headerTitle.SetBounds(76,12,370,30);header.Controls.Add(headerTitle);
-  modeCaption=TextLabel("UDSP 14 · Développé par Morice Maxime",10,FontStyle.Regular,true);modeCaption.SetBounds(95,54,390,23);header.Controls.Add(modeCaption);
+  modeCaption=TextLabel("UDSP 14",10,FontStyle.Regular,true);modeCaption.SetBounds(95,54,390,23);header.Controls.Add(modeCaption);
   settingsButton=new PillButton{Text="Paramètres",Glyph="settings",Subtle=true,Bounds=new Rectangle(684,28,132,36),Anchor=AnchorStyles.Top|AnchorStyles.Right};StyleButton(settingsButton);settingsButton.Click+=(o,e)=>ShowSettings(false);settingsButton.AccessibleDescription="Modifier les services et adresses enregistrés";help.SetToolTip(settingsButton,"Paramètres (Ctrl+,)");buttons.Add(settingsButton);header.Controls.Add(settingsButton);
     sectionTitle=TextLabel("Connexions",19,FontStyle.Bold);Controls.Add(sectionTitle);
     heroCard=new RoundedPanel{BackColor=PremiumTheme.Background(PremiumTheme.Hero),AccessibleName="Votre planning"};Controls.Add(heroCard);
@@ -372,7 +372,7 @@ internal sealed class MainForm:Form {
   upcoming.Text="En attente du premier planning.";upcoming.Font=Ui(10);upcoming.ForeColor=UiMuted;FlowText(upcoming);reportCard.Controls.Add(upcoming);
   lastCheck.Text="07:00 chaque jour\nConnexion à vérifier.";lastCheck.Font=Ui(9);lastCheck.ForeColor=UiMuted;FlowText(lastCheck);reportCard.Controls.Add(lastCheck);
   status.Font=Ui(10);status.AutoSize=false;status.ForeColor=UiInk;status.AutoEllipsis=false;status.Text="Connectez les services nécessaires pour commencer.";reportCard.Controls.Add(status);status.AccessibleName="Résultat de la dernière opération";FlowText(status);status.TextChanged+=(a,b)=>{if(IsHandleCreated)LayoutDashboard();};
-  buildInfo.Text=BuildLabel();buildInfo.ForeColor=UiMuted;buildInfo.Font=Ui(9);buildInfo.AutoEllipsis=true;Controls.Add(buildInfo);
+  buildInfo.Text=BuildLabel();buildInfo.ForeColor=UiMuted;buildInfo.Font=Ui(9);FlowText(buildInfo);Controls.Add(buildInfo);
   calendarPreview.BackColor=UiSurface;calendarPreview.Visible=false;Controls.Add(calendarPreview);
   busyPanel.BackColor=PremiumTheme.Background(PremiumTheme.Soft);busyPanel.Visible=false;busyPanel.AccessibleName="Progression";
   busySpinner.Font=Ui(24);busySpinner.ForeColor=Accent;busySpinner.TextAlign=ContentAlignment.MiddleCenter;
@@ -452,7 +452,7 @@ internal sealed class MainForm:Form {
   }catch{}
   DateTimeOffset parsed;
   string formatted=DateTimeOffset.TryParse(stamp,out parsed)?parsed.ToLocalTime().ToString("dd/MM/yyyy HH:mm"):"inconnue";
-  return "Assistant Planning - v"+version+" - build "+formatted;
+  return "Version "+version+" · "+formatted+"\nDéveloppé par Morice Maxime";
  }
  void AddService(string name,Label badge,string caption,string action,string mark,Color accent,int y){
   Panel card=new RoundedPanel{BackColor=UiSurface,AccessibleName=name};Controls.Add(card);
@@ -519,8 +519,8 @@ internal sealed class MainForm:Form {
    bool hasDetails=!String.IsNullOrWhiteSpace(resultDetails);resultDetailsButton.Visible=hasDetails&&!calendarPreview.Visible;int historyW=hasDetails?(inner-10)/2:inner;B(historyButton,18,py,historyW,36);if(hasDetails)B(resultDetailsButton,18+historyW+10,py,inner-historyW-10,36);py+=44;historyButton.BringToFront();resultDetailsButton.BringToFront();
    B(reportCard,rx,ry,right,py);
    int reportBottom=Math.Max(wide?cy+24:cy,ry+py);
-   B(buildInfo,x,wide?cy+1:reportBottom+7,wide?left:cw,22);
-   int contentBottom=reportBottom+(wide?10:34);AutoScrollMinSize=new Size(0,D(contentBottom));AutoScroll=!calendarPreview.Visible&&D(contentBottom)>ClientSize.Height;
+   int footerY=wide?cy+1:reportBottom+7,footerW=wide?left:cw,footerH=TextHeight(buildInfo,footerW,34);B(buildInfo,x,footerY,footerW,footerH);
+   int contentBottom=Math.Max(reportBottom+(wide?10:34),footerY+footerH+7);AutoScrollMinSize=new Size(0,D(contentBottom));AutoScroll=!calendarPreview.Visible&&D(contentBottom)>ClientSize.Height;
    if(AutoScroll&&oldScroll>0)AutoScrollPosition=new Point(0,Math.Min(oldScroll,Math.Max(0,D(contentBottom)-ClientSize.Height)));
    if(calendarPreview.Visible)B(calendarPreview,x,92,cw,Math.Max(350,h-112));
   }finally{ResumeLayout(false);layoutInProgress=false;}
