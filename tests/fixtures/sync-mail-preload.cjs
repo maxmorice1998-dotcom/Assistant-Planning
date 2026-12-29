@@ -14,9 +14,10 @@ const date=new Date().toISOString().slice(0,10),raw=date.replace(/-/g,""),end="2
 rt.oauthConfigured=()=>fixtureMode!=="dendreo-only"&&!faults["google.token"];
 rt.hasSecret=name=>!(name==="google-token"&&(fixtureMode==="dendreo-only"||faults["google.token"]));
 rt.verifyBrowser=kind=>{if(fixtureMode==="google-only"&&kind==="dendreo")throw new Error("Unwanted Dendreo browser");};
-const google={oauth2:()=>({userinfo:{get:async()=>({data:{email:"integration@example.test"}})}}),gmail:()=>({users:{messages:{send:async({requestBody})=>{
+const google={oauth2:()=>({userinfo:{get:async()=>{if(faults["mail.parentLockLost"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}return {data:{email:"integration@example.test"}};}}}),gmail:()=>({users:{messages:{send:async({requestBody})=>{
  call("mail.send");fault("mail.send");const raw=Buffer.from(requestBody.raw,"base64url").toString("utf8");
  fs.appendFileSync(rt.dataPath("captured-mails.jsonl"),JSON.stringify({error:raw.includes(Buffer.from("Assistant Planning - synchronisation incompl\u00e8te").toString("base64")),raw})+"\n");
+ if(faults["mail.parentLostAfterSend"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}
  return {data:{id:"local-test"}};
 }}}})};
 const oauth={authorizedClient:async()=>{if(fixtureMode!=="google-dendreo")throw new Error("Unwanted Gmail authorization");call("mail.auth");fault("mail.auth");return {auth:{}};},
@@ -54,7 +55,7 @@ function sourceSnapshot(env){
  fs.writeFileSync(env.SDIS_RUN_CACHE,JSON.stringify(snapshot));
 }
 childProcess.spawn=function(exe,args,options){
- const script=path.basename(args[0]||"");
+ const script=path.basename(args[0]==="--require"?args[2]||"":args[0]||"");
  if(fixtureMode==="google-only"&&/dendreo/i.test(script))throw new Error("Unwanted Dendreo script");
  if(fixtureMode==="dendreo-only"&&(script==="check-agatt-alerts.js"||args.includes("--google-from-snapshot")))throw new Error("Unwanted Google read");
  if(fixtureMode!=="google-dendreo"&&script==="send-combined-alerts.js")throw new Error("Unwanted mail");

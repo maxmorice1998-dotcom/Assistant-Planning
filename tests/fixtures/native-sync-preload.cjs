@@ -51,7 +51,7 @@ function sourceSnapshot(env){
  fs.writeFileSync(env.SDIS_RUN_CACHE,JSON.stringify(snapshot));
 }
 childProcess.spawn=function(exe,args,options){
-  const script=path.basename(args[0]||"");
+  const script=path.basename(args[0]==="--require"?args[2]||"":args[0]||"");
  const actual=script==="sync.js"?(args.includes("--read-agatt")?"audit-agatt-preload.cjs":"audit-google-preload.cjs"):script==="sync-dendreo.js"||script==="cleanup-dendreo-stale.js"?"audit-dendreo-preload.cjs":null;
  if(actual){call(script==="sync.js"?(args.includes("--read-agatt")?"agatt.real-read":"google.real-write"):script==="sync-dendreo.js"?"dendreo.real-write":"dendreo.real-cleanup");return spawn.call(this,exe,["--require",path.join(__dirname,actual),...args],{...options,env:{...options.env,NODE_OPTIONS:""}});}
  if(fixtureMode==="google-only"&&/dendreo/i.test(script))throw new Error("Unwanted Dendreo script");

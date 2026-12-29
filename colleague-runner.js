@@ -126,14 +126,14 @@ async function preflightDendreo(measure=direct){
  if(!status.connected)throw new Error("Dendreo : extranet non authentifie. Reconnectez Dendreo.");
  await measure("Controle agenda",()=>manager.inspect("dendreo"));
 }
-async function step(script,args=[],dryRun=true,onChunk=null){
+async function step(script,args=[],dryRun=true,onChunk=null,owner){
  return new Promise(resolve=>{
   const startedAt=Date.now();
   const modeArg=dryRun?"--dry-run":"--real";
   const child=spawn(path.join(rt.root,"runtime","node","node.exe"),
-   [path.join(rt.root,script),...args,modeArg],{
+   ["--require",path.join(rt.root,"operation-lock.js"),path.join(rt.root,script),...args,modeArg],{
     cwd:rt.dataDir,windowsHide:true,stdio:["ignore","pipe","pipe"],
-    env:{...process.env,SDIS_COMBINED_MAIL:"1",SDIS_RUN_ID:process.env.SDIS_RUN_ID||"",SDIS_RUN_CACHE:executionCachePath,SDIS_RUN_MAIL:mailResultPath}});
+    env:{...process.env,SDIS_COMBINED_MAIL:"1",SDIS_RUN_ID:process.env.SDIS_RUN_ID||"",SDIS_RUN_CACHE:executionCachePath,SDIS_RUN_MAIL:mailResultPath,SDIS_PARENT_SYNC_REQUIRED:"1",SDIS_PARENT_SYNC_GUARD:JSON.stringify(owner.meta)}});
   // Ne pas écrire les sorties des API (potentiellement sensibles) dans les journaux.
   let stdout="",stderr="",metricBuffer="",changeBuffer="",metrics={created:0,removed:0,unchanged:0,googleUnchanged:0},changes=[];child.stdout.setEncoding("utf8");child.stderr.setEncoding("utf8");
   child.stdout.on("data",chunk=>{const value=String(chunk);metricBuffer+=value;const lines=metricBuffer.split(/\r?\n/);metricBuffer=lines.pop()||"";const part=extractStepMetrics(lines.join("\n"));if(part.guardsAnalyzed!==null)metrics.guardsAnalyzed=part.guardsAnalyzed;if(part.occupationsAnalyzed!==null)metrics.occupationsAnalyzed=part.occupationsAnalyzed;metrics.created+=part.created;metrics.removed+=part.removed;metrics.unchanged+=part.unchanged;metrics.googleUnchanged+=part.googleUnchanged;changeBuffer+=value;const changeLines=changeBuffer.split(/\r?\n/);changeBuffer=changeLines.pop()||"";changes.push(...extractConfirmedChanges(changeLines.join("\n"),script,dryRun));stdout=(stdout+value).slice(-16000);if(onChunk)try{onChunk(value);}catch{}});
@@ -178,7 +178,7 @@ async function run(options={}){
  const runStarted=Date.now(),runMono=performance.now(),dryRun=options.dryRun!==false;
  let profile,useGoogle=false,useDendreo=false,mailEnabled=false,guard,runId="",source=null,finalReport=null;
  const lock=rt.dataPath("sync.lock"),results=[],timings=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
- const lockStart=performance.now();guard=acquireSimulationLock(lock);activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";const assertRunOwned=()=>operationLock.assertOwned(lock,guard,"sync");const runOwned=()=>{try{return assertRunOwned();}catch{return false;}};timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
+ const lockStart=performance.now();guard=acquireSimulationLock(lock);activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";const assertRunOwned=()=>operationLock.assertOwned(lock,guard,"sync");const runOwned=()=>{try{return assertRunOwned();}catch{return false;}};const assertStepFree=()=>{assertRunOwned();if(operationLock.workerActive(lock))throw new Error("Un processus de synchronisation termine encore ses actions.");};const safeToFinalize=()=>runOwned()&&!operationLock.workerActive(lock);timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
  let calendar=null,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
  const changesFor=key=>results.flatMap(r=>r.changes||[]).filter(c=>c.service===serviceLabel(key)&&["added","updated","removed"].includes(c.operation));
  const fail=(key,error)=>{
@@ -193,23 +193,23 @@ async function run(options={}){
  const label=(testName,realName)=>dryRun?testName:realName;
  const progressByName={"Lecture AGATT":22,"Lecture avant Google":30,"Simulation Google":40,"Synchronisation Google":40,"Controle Google":46,"Connexion Dendreo":52,"Lecture avant Dendreo":60,"Simulation Dendreo":78,"Synchronisation Dendreo":78,"Simulation nettoyage":88,"Nettoyage Dendreo":88,"Controle Dendreo":95,"Simulation recapitulatif":99,"Recapitulatif":99};
  async function add(name,script,args=[],isWrite=false){
-  assertRunOwned();const start=progressByName[name]??5;
+  assertStepFree();const start=progressByName[name]??5;
   emitProgress("sync",start,name);
   const measured=performance.now();let result;
-  try{result=await step(script,args,dryRun,chunk=>{if(runOwned()&&/BOUCLE DENDREO date AGATT=/.test(chunk))emitProgress("dendreo",Math.min(94,start+3),name,"Traitement du planning.");});}
+  try{result=await step(script,args,dryRun,chunk=>{if(runOwned()&&/BOUCLE DENDREO date AGATT=/.test(chunk))emitProgress("dendreo",Math.min(94,start+3),name,"Traitement du planning.");},guard);}
   finally{timings.push({phase:"step",name,durationMs:elapsed(measured),ok:result?.ok===true});}
-  assertRunOwned();const entry={name,...result};results.push(entry);logResult(entry);
+  assertStepFree();const entry={name,...result};results.push(entry);logResult(entry);
   if(!result.ok){let error=new Error(result.message||"Le moteur a echoue.");error.stage=name;error.writeUncertain=isWrite;throw error;}
   emitProgress("sync",start,name,"Etape terminee");return entry;
  }
  async function connect(key,fn){
-  assertRunOwned();const name="Connexion "+serviceLabel(key);
+  assertStepFree();const name="Connexion "+serviceLabel(key);
   emitProgress("preparation",key==="agatt"?5:key==="google"?29:50,name);
   const started=performance.now(),details=[];let attempts=0,retryWaitMs=0,ok=false;
   const measure=async(label,task)=>{const t=performance.now();let succeeded=false;try{const result=await task();succeeded=true;return result;}finally{details.push({name:label,durationMs:elapsed(t),ok:succeeded});}};
   try{for(let attempt=0;;attempt++){
    attempts++;
-   try{assertRunOwned();await fn(measure);assertRunOwned();ok=true;return;}
+   try{assertStepFree();await fn(measure);assertStepFree();ok=true;return;}
    catch(error){
     if(!runOwned()||dryRun||attempt>=1||!safety.retryablePreflight(error)){error.stage=name;throw error;}
     emitProgress("preparation",key==="agatt"?5:key==="google"?29:50,name+" temporairement indisponible","Nouvel essai dans 15 secondes.");
@@ -280,7 +280,7 @@ async function run(options={}){
   }
   if(mailEnabled){
    try{
-    assertRunOwned();
+    assertStepFree();
     // Use a fresh status, tied to this execution, never the previous mail result.
     rt.writeJson("mail-status.json",{status:"pending",runId,updatedAt:new Date().toISOString()});
     const failed=Object.entries(services).filter(([key,v])=>key!=="mail"&&["error","partial","blocked"].includes(v.status));
@@ -295,19 +295,19 @@ async function run(options={}){
     else if(mailStatus.status==="skipped"&&(dryRun||mailStatus.duplicate===true))services.mail={status:"skipped",message:mailStatus.message};
     else throw new Error(mailStatus.message||"Envoi du courriel non confirme.");
     if(!dryRun&&!partial&&mailStatus.status==="sent")require("./sync-error-mail").reset();
-   }catch(error){fail("mail",error);mailStatus={status:"error",message:services.mail.message,runId,updatedAt:new Date().toISOString()};if(runOwned())try{rt.writeJson("mail-status.json",mailStatus);}catch{}}
+   }catch(error){fail("mail",error);mailStatus={status:"error",message:services.mail.message,runId,updatedAt:new Date().toISOString()};if(safeToFinalize())try{rt.writeJson("mail-status.json",mailStatus);}catch{}}
   }
  }catch(error){
   if(services.agatt.status==="pending"){fail("agatt",error);block("google","Aucune lecture AGATT valide.");block("dendreo","Aucune lecture AGATT valide.");}
   else fail("local",error);
   if(services.mail.status==="pending")services.mail={status:"blocked",message:"Rapport non prepare."};
  }finally{
-  for(const kind of automaticBrowsers){if(!runOwned())break;const t=performance.now();let closed=false;try{closed=await require("./browser-manager").closeDedicated(kind)===true;}catch{}finally{timings.push({phase:"browserClose",service:kind,name:"Fermeture navigateur",durationMs:elapsed(t),ok:closed});}}
+  for(const kind of automaticBrowsers){if(!safeToFinalize())break;const t=performance.now();let closed=false;try{closed=await require("./browser-manager").closeDedicated(kind)===true;}catch{}finally{timings.push({phase:"browserClose",service:kind,name:"Fermeture navigateur",durationMs:elapsed(t),ok:closed});}}
   automaticBrowsers.clear();
   // Keep the lock until both destinations, mail and local report have finished.
   const persistStart=performance.now();
-  if(runId&&!runOwned()){fail("local",new Error("Synchronisation interrompue : verrou non confirme."));finalReport=reportData();}
-  if(runId&&runOwned()){
+  if(runId&&!safeToFinalize()){fail("local",new Error("Synchronisation interrompue : verrou non confirme ou enfant actif."));finalReport=reportData();}
+  if(runId&&safeToFinalize()){
    let report=reportData();
    try{
     if(!dryRun&&source){const upcoming=source.planning.entries.slice(0,12).map(e=>({date:e.date,code:e.code,start:e.shift?.start,end:e.shift?.end}));rt.writeJson("planning-dashboard.json",{time:report.time,upcoming,monthly:source.monthlyTotals||[],window:source.guardWindow||null,uncertainDates:source.uncertainDates||[],tmjOnlyDates:source.tmjOnlyDates||[]});}
@@ -316,7 +316,7 @@ async function run(options={}){
    finalReport=report;emitProgress(report.status==="success"?"complete":report.status,100,report.message.split("\n")[0],serviceText(services),{steps:results.length});
   }
   const persistMs=elapsed(persistStart),releaseStart=performance.now();releaseSimulationLock(lock,guard);
-  for(const file of [executionCachePath,mailResultPath])if(file)try{fs.unlinkSync(file);}catch{}
+  if(!operationLock.workerActive(lock))for(const file of [executionCachePath,mailResultPath])if(file)try{fs.unlinkSync(file);}catch{}
   if(runId)try{fs.appendFileSync(rt.dataPath("assistant-planning.log"),"[TIMING] "+JSON.stringify({durationMs:elapsed(runMono),reportWriteMs:persistMs,lockAndCleanupMs:elapsed(releaseStart),phases:timings.map(t=>({phase:t.phase,service:t.service,name:t.name,durationMs:t.durationMs,retryWaitMs:t.retryWaitMs}))})+"\n","utf8");}catch{}
   executionCachePath="";mailResultPath="";progressPath="";progressMode="test";automaticRun=false;
  }

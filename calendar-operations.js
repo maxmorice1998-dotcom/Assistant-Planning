@@ -1,5 +1,5 @@
 "use strict";
-const crypto=require("node:crypto");
+const crypto=require("node:crypto");const {assertParentMutation}=require("./operation-lock");
 const SOURCE="AGATT-SDIS";
 function identity(event){return event?.extendedProperties?.private?.source===SOURCE?String(event.extendedProperties.private.agattId||""):"";}
 function assertOwned(existing,agattId){
@@ -34,7 +34,7 @@ async function upsert(api,calendarId,body,existing){
   // Never PUT a partial resource or recreate an event, and keep the original ETag.
   if((existing.start?.date||existing.end?.date)&&body.start?.dateTime){requestBody.start={...body.start,date:null};requestBody.end={...body.end,date:null};}
   if((existing.start?.dateTime||existing.end?.dateTime)&&body.start?.date){requestBody.start={...body.start,dateTime:null,timeZone:null};requestBody.end={...body.end,dateTime:null,timeZone:null};}
-  try{await api.events.patch({calendarId,eventId:existing.id,requestBody,sendUpdates:"none"},stamp(existing));}
+  assertParentMutation();try{await api.events.patch({calendarId,eventId:existing.id,requestBody,sendUpdates:"none"},stamp(existing));}
   catch(error){if(httpCode(error)===412)throw new Error("Google : evenement modifie pendant la synchronisation, preserve.");throw error;}
   return {operation:"updated",event:await readVerified(api,calendarId,existing.id,body)};
  }
@@ -42,7 +42,7 @@ async function upsert(api,calendarId,body,existing){
  // to another deterministic generation after an explicit tombstone, never on a timeout.
  for(let generation=0;generation<8;generation++){
   const eventId=stableEventId(agattId,generation);
-  try{await api.events.insert({calendarId,requestBody:{...body,id:eventId}});}
+  assertParentMutation();try{await api.events.insert({calendarId,requestBody:{...body,id:eventId}});}
   catch(error){
    if(httpCode(error)!==409)throw error;
    let actual;
@@ -58,7 +58,7 @@ async function upsert(api,calendarId,body,existing){
 }
 async function remove(api,calendarId,existing,agattId){
  assertOwned(existing,agattId);
- try{await api.events.delete({calendarId,eventId:existing.id},stamp(existing));return {operation:"removed"};}
+ assertParentMutation();try{await api.events.delete({calendarId,eventId:existing.id},stamp(existing));return {operation:"removed"};}
  catch(error){const status=httpCode(error);if(status===412)throw new Error("Google : evenement modifie pendant la synchronisation, conserve.");if(status===404||status===410)return {operation:"already-absent"};throw error;}
 }
 module.exports={identity,assertOwned,stableEventId,sameManaged,readVerified,upsert,remove};

@@ -32,6 +32,7 @@ function readExecutionSnapshot() {
 function writeExecutionSnapshot(patch) {
  const file=executionCacheFile();
  if(!file) return;
+ require("./operation-lock").assertParentMutation();
  let value=readExecutionSnapshot()||{runId:String(process.env.SDIS_RUN_ID||''),createdAt:new Date().toISOString()};
  if(value.dendreoWrites || patch.dendreoWrites) patch={...patch,dendreoWrites:true,dendreo:null};
  value={...value,...patch,runId:value.runId||String(process.env.SDIS_RUN_ID||'')};

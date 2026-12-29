@@ -105,10 +105,11 @@ async function createUnavailability(page, slot, config) {
   const reason=state.MARKER+' '+config.label;
   const end=slot.endDate;
   // Invalider avant l'envoi, y compris si la réponse ou la vérification échoue.
-  state.assertWriteLock();
+  state.assertWriteLock();require("./operation-lock").assertParentMutation();
   writeExecutionSnapshot({dendreoWrites:true,dendreo:null});
   const description=`Garde ${startDate}${span.length>1?' - '+last:''} ${config.label}`;
   try {
+    state.assertWriteLock();require("./operation-lock").assertParentMutation();
     await page.evaluate(async ({start,end,reason,description,startTime,endTime,expectedOrigin,expectedPath})=>{ if(location.origin!==expectedOrigin||location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Creation Dendreo hors origine.");
       const base=location.origin+location.pathname.replace(/\/agenda\/?$/,'')+'/events';
       const fr=date=>date.split('-').reverse().join('/');

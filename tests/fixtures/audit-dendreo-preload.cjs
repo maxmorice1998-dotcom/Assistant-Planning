@@ -5,7 +5,7 @@ if(!process.env.SDIS_COLLEAGUES_TEST_DIR||!path.resolve(process.env.SDIS_COLLEAG
 rt.initialize();rt.config=()=>({agentId:"p1",syncMode:"dendreo-only",profileConfigured:true,dendreoUrl:"https://formation.pompiers-14.org/formateurs/42/agenda",reposCompensatoire:false});rt.prepare=()=>{};
 const file=rt.dataPath("fake-dendreo.json"),read=()=>JSON.parse(fs.readFileSync(file,"utf8")),write=v=>fs.writeFileSync(file,JSON.stringify(v)),call=k=>fs.appendFileSync(rt.dataPath("dendreo-actions"),k+"\n");
 const page={url:()=>rt.config().dendreoUrl,waitForFunction:async()=>{},evaluate:async(fn,args)=>{
- if(args.from){fs.appendFileSync(rt.dataPath("dendreo-reads"),args.from+" "+args.end+"\n");if(process.env.FAKE_DENDREO_FAULT==="lock-lost"){const lock=rt.dataPath(".dendreo-write.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}return read();}
+ if(args.from){fs.appendFileSync(rt.dataPath("dendreo-reads"),args.from+" "+args.end+"\n");if(process.env.FAKE_DENDREO_FAULT==="parent-lock-lost"){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}if(process.env.FAKE_DENDREO_FAULT==="lock-lost"){const lock=rt.dataPath(".dendreo-write.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}return read();}
  if(args.reason){
   call("create "+args.start);if(process.env.FAKE_DENDREO_FAULT==="create")throw new Error("offline");
   if(process.env.FAKE_DENDREO_FAULT==="conflict")throw new Error("HTTP 403 creneau existant");

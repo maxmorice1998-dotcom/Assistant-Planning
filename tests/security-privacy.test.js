@@ -121,7 +121,7 @@ test("own Gmail recap never uses an unverified local recipient",async()=>{
  let calls=0,profileData={};
  const rt={prepare(){},config:()=>({syncMode:"google-dendreo",googleEmail:"foreign@example.test"})};
  const googleapis={google:{oauth2:()=>({userinfo:{get:async()=>({data:profileData})}}),gmail:()=>({users:{messages:{send:async()=>{calls++}}}})}};
- const sender=load("send-combined-alerts.js",{"./runtime-config":rt,"./deployment-profile":require("../deployment-profile"),"./google-oauth-v2":{authorizedClient:async()=>({auth:{}}),requireGmailSendScope:async()=>{}},googleapis});
+ const sender=load("send-combined-alerts.js",{"./operation-lock":require("../operation-lock"),"./runtime-config":rt,"./deployment-profile":require("../deployment-profile"),"./google-oauth-v2":{authorizedClient:async()=>({auth:{}}),requireGmailSendScope:async()=>{}},googleapis});
  for(const profile of [{},{email:"a@b.test,c@d.test"},{email:"fixture@example.test",verified_email:false}]){
   profileData=profile;assert.equal(await sender.send(mail),false);assert.equal(calls,0);
  }

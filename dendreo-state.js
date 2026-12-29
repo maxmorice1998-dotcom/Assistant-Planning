@@ -146,8 +146,9 @@ async function verifyBotDeletion(page,item,preserveOne=false) {
 }
 async function deleteBot(page,item,preserveOne=false) {
   const {before,dates,url}=await verifyBotDeletion(page,item,preserveOne);
-  assertWriteLock();
+  assertWriteLock();operationLock.assertParentMutation();
   writeExecutionSnapshot({dendreoWrites:true,dendreo:null});
+  assertWriteLock();operationLock.assertParentMutation();
   await page.evaluate(async ({url,expectedPath})=>{if(location.origin!==new URL(url).origin||location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Suppression hors agenda."); return new Promise((resolve,reject)=>jQuery.ajax({url,type:'DELETE',timeout:20000,success:()=>resolve(true),error:x=>reject(new Error(`DELETE HTTP ${x.status}`))}));},{url,expectedPath:new URL(runtime.config().dendreoUrl).pathname.replace(/\/$/,"")});
   const after=await readEvents(page,dates[0],dates[dates.length-1]);
   if(after.some(e=>e.id===item.id))throw new Error(`DELETE non confirmé : ${item.id}`);

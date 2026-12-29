@@ -2,9 +2,9 @@
 const fs=require("fs"),path=require("path"),runtime=require("./runtime-config"),{google}=require("googleapis"),oauth=require("./google-oauth-v2");
 runtime.prepare();
 const payloadPath=String(process.env.SDIS_RUN_MAIL||"").trim();
-function writeStatus(status,message,extra={}){try{runtime.writeJson("mail-status.json",{status,message,runId:String(process.env.SDIS_RUN_ID||""),...extra,updatedAt:new Date().toISOString()});}catch{}}
+function writeStatus(status,message,extra={}){try{require("./operation-lock").assertParentMutation();runtime.writeJson("mail-status.json",{status,message,runId:String(process.env.SDIS_RUN_ID||""),...extra,updatedAt:new Date().toISOString()});}catch{}}
 function readPayload(){try{if(!payloadPath)return null;return runtime.parseJson(fs.readFileSync(payloadPath,"utf8"));}catch{return null;}}
-function cleanup(){try{if(payloadPath)fs.unlinkSync(payloadPath);}catch{}try{fs.unlinkSync(path.join(runtime.dataDir,".combined-mail-queue.jsonl"));}catch{}}
+function cleanup(){try{require("./operation-lock").assertParentMutation();}catch{return;}try{if(payloadPath)fs.unlinkSync(payloadPath);}catch{}try{fs.unlinkSync(path.join(runtime.dataDir,".combined-mail-queue.jsonl"));}catch{}}
 function dateFr(value){const m=String(value||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:"";}
 function label(operation){if(operation==="review")return "a verifier";return operation==="added"?"ajoutée":operation==="removed"?"supprimée":operation==="updated"?"modifiée":operation==="conflict"?"en conflit":"";}
 function escapeHtml(value){return String(value||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
@@ -94,8 +94,8 @@ async function send(mail,beforeSend=()=>{}){if(!require("./deployment-profile").
  const profile=await google.oauth2({version:"v2",auth}).userinfo.get();
  const email=String(profile.data&&profile.data.email||"").trim();
  if(profile.data?.verified_email===false||!validMailbox(email))return false;
- beforeSend();
- await google.gmail({version:"v1",auth}).users.messages.send({userId:"me",requestBody:{raw:rawMail(mail,email)}});
+ require("./operation-lock").assertParentMutation();beforeSend();
+ require("./operation-lock").assertParentMutation();await google.gmail({version:"v1",auth}).users.messages.send({userId:"me",requestBody:{raw:rawMail(mail,email)}});
  return true;
 }
 async function main(){

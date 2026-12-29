@@ -91,6 +91,7 @@ function loadState() {
 
 function saveState(x) {
   if (DRY_RUN) return;
+  require("./operation-lock").assertParentMutation();
   fs.writeFileSync(
     STATE,
     JSON.stringify(x, null, 2),
@@ -495,6 +496,7 @@ async function beforeMode() {
   const before =
     await currentAgattGoogleEvents();
 
+  if (!DRY_RUN) require("./operation-lock").assertParentMutation();
   if (!DRY_RUN) fs.writeFileSync(
     BEFORE,
     JSON.stringify({
@@ -638,7 +640,7 @@ async function afterMode() {
   });
 
   try {
-    if (!DRY_RUN) fs.unlinkSync(BEFORE);
+    if (!DRY_RUN) {require("./operation-lock").assertParentMutation();fs.unlinkSync(BEFORE);}
   } catch {}
 
   console.log(

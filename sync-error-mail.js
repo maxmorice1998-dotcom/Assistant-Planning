@@ -17,8 +17,8 @@ async function once(payload,send){
   // Reserve before the network call: a timeout may occur after Gmail accepted the mail.
   const record={signature:hash,sentAt:new Date(now).toISOString(),status:"sending"};
   let reserved=false;
-  const sent=await send(()=>{rt.writeJson(stateName,record);reserved=true;});
-  if(sent&&reserved)rt.writeJson(stateName,{...record,status:"sent"});
+  const sent=await send(()=>{locks.assertParentMutation();rt.writeJson(stateName,record);reserved=true;});
+  if(sent&&reserved){try{locks.assertParentMutation();rt.writeJson(stateName,{...record,status:"sent"});}catch{/* reservation remains to avoid a duplicate after acceptance */}}
   return {sent:Boolean(sent),duplicate:false};
  }finally{fs.closeSync(guard.fd);locks.release(file,guard);}
 }
