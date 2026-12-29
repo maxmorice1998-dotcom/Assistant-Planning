@@ -1,6 +1,6 @@
 {
   "name": "sdis-bot",
-  "version": "1.0.74",
+  "version": "1.0.75",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -8,7 +8,7 @@
     "test:live": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./run-sdis-planning.ps1 -Force -TestOnly"
   },
   "keywords": [],
-  "author": "",
+  "author": "Morice Maxime",
   "license": "ISC",
   "type": "commonjs",
   "dependencies": {
