@@ -41,3 +41,9 @@ Recette d'un ZIP officiel complet en fixture courte, avec contrôles santé nati
        powershell -NoProfile -ExecutionPolicy Bypass -File tests/fresh-install-fixture.test.ps1 -OfficialOnly -OfficialZip "<...>\AssistantPlanning-app.zip" -OfficialVersion 1.0.73
 
 Employer un dossier de copie de recette suffisamment court (chemins Windows) avec le script, le test, le marqueur `DEV_ONLY` et un paquet officiel fourni. Les mesures de chaque étape sont des durées observées sur ce poste; ne pas les présenter comme un gain sans comparaison appariée.
+
+### Si l'installation a été interrompue
+
+- Laissez d'abord toute synchronisation ou migration en cours se terminer. Fermez l'application si elle est encore ouverte.
+- Si l'installateur signale encore un verrou ou une installation déjà présente après une panne, ne relancez pas en boucle et ne supprimez ni verrou, dossier de données ni sauvegarde.
+- Contactez le distributeur/référent UDSP14. Indiquez la version, le message et le code affiché. Ne transmettez aucun mot de passe, jeton, archive privée ni journal complet. Une récupération manuelle de l'intégration Windows peut être nécessaire ; les données doivent être conservées.

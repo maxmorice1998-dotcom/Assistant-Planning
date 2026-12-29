@@ -18,6 +18,7 @@ internal static class FreshInstaller
 {
     static readonly Color Ink=Color.FromArgb(26,39,57), Muted=Color.FromArgb(83,98,118), Accent=Color.FromArgb(25,84,189), Canvas=Color.FromArgb(245,247,250);
     static string App { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Assistant Planning"); } }
+    static bool HasLocalLock(){string data=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"SDIS-Bot-Collegues");foreach(string name in new[]{"sync.lock","sync-worker.lock","update.lock","support-send.lock","support-data.lock","diagnostic-send.lock","sync-error-mail.lock",".dendreo-write.lock"})if(File.Exists(Path.Combine(data,name))||Directory.Exists(Path.Combine(data,name)))return true;return false;}
     static string Q(string value){return "\""+value+"\"";}
     static string Hash(string file){using(var sha=SHA256.Create())using(var stream=File.OpenRead(file))return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","").ToLowerInvariant();}
     static bool Trusted(Uri uri,bool first)
@@ -75,10 +76,10 @@ internal static class FreshInstaller
     {
         switch(code)
         {
-            case "INSTALL_EXISTS":return "Assistant Planning est déjà installé. Utilisez sa mise à jour intégrée ou la migration officielle.";
-            case "OPERATION_ACTIVE":return "Une opération est en cours ou son verrou doit être vérifié. Réessayez après sa fin.";
+            case "INSTALL_EXISTS":return "Assistant Planning est déjà présent. S’il fonctionne, utilisez sa mise à jour intégrée ou la migration. Après une installation interrompue, ne supprimez rien et demandez une assistance.";
+            case "OPERATION_ACTIVE":return "Une opération est en cours ou interrompue. Attendez sa fin. Si le blocage persiste, ne supprimez ni données ni sauvegardes ; contactez le distributeur.";
             case "TASK_EXISTS":case "REGISTRY_EXISTS":case "SHORTCUT_EXISTS":return "Des éléments d'une installation précédente existent. Ils sont conservés. Une vérification est nécessaire.";
-            case "RECOVERY_REQUIRED":return "L'installation ou une restauration nécessite une vérification manuelle. Ne supprimez aucun fichier ni sauvegarde.";
+            case "RECOVERY_REQUIRED":return "Une vérification manuelle est nécessaire. Ne supprimez aucun fichier, verrou ou sauvegarde. Contactez le distributeur avec le code affiché, sans identifiants.";
             case "DATA_UNVERIFIED":return "Les réglages locaux n'ont pas pu être vérifiés. Ils sont conservés.";
             case "DISK_SPACE":return "Espace disque insuffisant.";
             case "PATH_INVALID":case "REPARSE_POINT":case "PACKAGE_PATH":case "PACKAGE_PATH_TOO_LONG":return "Chemin d'installation non compatible ou non vérifié.";
@@ -91,6 +92,7 @@ internal static class FreshInstaller
     static void Install(Action<int,string> progress)
     {
         if(!Environment.Is64BitOperatingSystem||!Environment.Is64BitProcess)throw new InstallFailure("Cette version nécessite Windows x64.");
+        if(HasLocalLock())throw new InstallFailure(Failure("OPERATION_ACTIVE"));
         if(Directory.Exists(App)||File.Exists(App))throw new InstallFailure(Failure("INSTALL_EXISTS"));
         if(!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR")))throw new InstallFailure("Mode test : installation réelle interdite.");
         string work=Path.Combine(Path.GetTempPath(),"assistant-planning-fresh-"+Guid.NewGuid().ToString("N"));
@@ -118,7 +120,7 @@ internal static class FreshInstaller
                 process.WaitForExit();engineExited=true;
                 Dictionary<string,object> parsed=null;try{lock(guard){if(result!=null)parsed=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result);}}catch{}
                 if(process.ExitCode!=0||parsed==null||!parsed.ContainsKey("ok")||!(parsed["ok"] is bool)||(bool)parsed["ok"]!=true)
-                    throw new InstallFailure(Failure(parsed!=null&&parsed.ContainsKey("code")?Convert.ToString(parsed["code"]):""));
+                    {string code=parsed!=null&&parsed.ContainsKey("code")?Convert.ToString(parsed["code"]):"";if(!System.Text.RegularExpressions.Regex.IsMatch(code,@"^[A-Z_]{3,48}$"))code="INSTALL_FAILED";throw new InstallFailure(Failure(code)+" Code : "+code+".");}
             }
             if(!File.Exists(Path.Combine(App,"SDIS-Collegues.exe"))||FileVersionInfo.GetVersionInfo(Path.Combine(App,"SDIS-Collegues.exe")).FileVersion!=FreshInstallerRelease.Version+".0")throw new InstallFailure("Installation non confirmée.");
             progress(100,"Installation terminée");
@@ -142,17 +144,17 @@ internal static class FreshInstaller
         bool busy,done;readonly bool preview;
         public InstallWindow(bool demo=false)
         {
-            preview=demo;Text="Assistant Planning · Installation";Icon=Flame();Font=new Font("Segoe UI",10);ClientSize=new Size(620,390);MinimumSize=new Size(590,410);BackColor=Canvas;StartPosition=FormStartPosition.CenterScreen;
+            preview=demo;Text="Assistant Planning · Installation";Icon=Flame();Font=new Font("Segoe UI",10);AutoScaleMode=AutoScaleMode.Dpi;ClientSize=new Size(660,470);MinimumSize=new Size(620,470);BackColor=Canvas;StartPosition=FormStartPosition.CenterScreen;
             var header=new Panel{Dock=DockStyle.Top,Height=88,BackColor=Color.White};
             var logo=new PictureBox{Bounds=new Rectangle(22,20,45,45),Image=Flame().ToBitmap(),SizeMode=PictureBoxSizeMode.Zoom};
             var title=new Label{Text="Installer Assistant Planning",Font=new Font("Segoe UI",21,FontStyle.Bold),ForeColor=Ink,Bounds=new Rectangle(78,15,520,36)};
             var sub=new Label{Text="Windows x64 · Version "+FreshInstallerRelease.Version,ForeColor=Muted,Bounds=new Rectangle(80,54,500,24)};
             header.Controls.AddRange(new Control[]{logo,title,sub});
             var panel=new Panel{Dock=DockStyle.Fill,Padding=new Padding(28),BackColor=Canvas};
-            var description=new Label{Text="Synchronisez votre planning AGATT, Google Agenda et Dendreo selon vos réglages. Le paquet officiel sera téléchargé et vérifié avant l'installation. Vos anciennes données locales, si elles existent, seront conservées.",Dock=DockStyle.Top,Height=100,ForeColor=Muted};
-            status.Text="Prêt à installer.";status.Font=new Font("Segoe UI",14,FontStyle.Bold);status.ForeColor=Ink;status.Dock=DockStyle.Top;status.Height=58;
+            var description=new Label{Text="Synchronisez votre planning AGATT, Google Agenda et Dendreo selon vos réglages. Le paquet officiel sera téléchargé et vérifié avant l'installation. Vos anciennes données locales, si elles existent, seront conservées.",Dock=DockStyle.Top,Height=86,ForeColor=Muted};
+            status.Text="Prêt à installer.";status.Font=new Font("Segoe UI",14,FontStyle.Bold);status.ForeColor=Ink;status.Dock=DockStyle.Top;status.Height=48;
             progress.Dock=DockStyle.Top;progress.Height=18;progress.Minimum=0;progress.Maximum=100;
-            detail.Text="Une connexion Internet est nécessaire. Aucun agenda ne sera modifié pendant l'installation.";detail.Dock=DockStyle.Top;detail.Height=60;detail.ForeColor=Muted;
+            detail.Text="Une connexion Internet est nécessaire. Aucun agenda ne sera modifié pendant l'installation.";detail.Dock=DockStyle.Top;detail.Height=90;detail.ForeColor=Muted;
             panel.Controls.AddRange(new Control[]{detail,progress,status,description});
             var footer=new Panel{Dock=DockStyle.Bottom,Height=74,BackColor=Color.White};
             install.Text="Installer";install.ForeColor=Color.White;install.BackColor=Accent;install.FlatStyle=FlatStyle.Flat;install.FlatAppearance.BorderSize=0;install.Font=new Font("Segoe UI",10,FontStyle.Bold);install.Anchor=AnchorStyles.Bottom|AnchorStyles.Right;
@@ -160,7 +162,8 @@ internal static class FreshInstaller
             install.SetBounds(footer.Width-190,17,166,40);close.SetBounds(24,17,116,40);footer.Controls.AddRange(new Control[]{close,install});
             footer.Resize+=(s,e)=>install.SetBounds(footer.ClientSize.Width-190,17,166,40);
             Controls.Add(panel);Controls.Add(footer);Controls.Add(header);
-            if(!preview&&(Directory.Exists(App)||File.Exists(App))){status.Text="Assistant Planning est déjà présent.";detail.Text=Failure("INSTALL_EXISTS");install.Enabled=false;}
+            if(!preview&&HasLocalLock()){status.Text="Installation ou opération à vérifier.";detail.Text=Failure("OPERATION_ACTIVE");install.Enabled=false;}
+            else if(!preview&&(Directory.Exists(App)||File.Exists(App))){status.Text="Assistant Planning est déjà présent.";detail.Text=Failure("INSTALL_EXISTS");install.Enabled=false;}
             install.Click+=async(s,e)=>{
                 if(preview)return;
                 if(done){try{Process.Start(new ProcessStartInfo(Path.Combine(App,"SDIS-Collegues.exe")){WorkingDirectory=App,UseShellExecute=true});Close();}catch{detail.Text="Ouvrez Assistant Planning depuis le menu Démarrer.";}return;}
