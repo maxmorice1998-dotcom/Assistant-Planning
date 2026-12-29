@@ -132,7 +132,7 @@ class StartupHarness{
    timestamps[F<Label>(f,"dendreoBadge")]=DateTime.UtcNow.AddMinutes(-6);
    UseStartup("success",1800);choices[2].Checked=true;
    Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-dendreo",12000,"new mode saved before status");
-   Until(()=>{try{return File.ReadAllText(Path.Combine(data,"sync.lock")).Contains("\"type\":\"status\"");}catch{return false;}},10000,"slow real status lock");
+   Until(()=>{try{using(var stream=new FileStream(Path.Combine(data,"sync.lock"),FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))using(var reader=new StreamReader(stream))return reader.ReadToEnd().Contains("\"type\":\"status\"");}catch{return false;}},10000,"slow real status lock");
    bool unexpectedModal=false;var rapidTimer=new System.Windows.Forms.Timer{Interval=80};rapidTimer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f){unexpectedModal=true;other.Opacity=0;other.DialogResult=DialogResult.Cancel;other.Close();break;}};rapidTimer.Start();
    try{
     choices[1].Checked=true;
