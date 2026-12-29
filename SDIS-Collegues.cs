@@ -112,8 +112,19 @@ internal static class PremiumTheme {
  public static readonly Color Hero=Color.FromArgb(23,39,66),HeroText=Color.FromArgb(249,251,255),HeroMuted=Color.FromArgb(192,207,229),HeroGreen=Color.FromArgb(143,231,185),HeroAmber=Color.FromArgb(255,215,140),HeroError=Color.FromArgb(255,181,181); public static Color Text(Color normal){return SystemInformation.HighContrast?SystemColors.WindowText:normal;}
  public static Color Background(Color normal){return SystemInformation.HighContrast?SystemColors.Window:normal;}
 }
+internal static class NativeMotion {
+ public const int InteractionMs=125,ScreenMs=155;
+ public static float Ease(float t){t=Math.Max(0,Math.Min(1,t));float inv=1-t;return 1-inv*inv*inv;}
+ public static float Mix(float a,float b,float t){return a+(b-a)*t;}
+ public static Color Mix(Color a,Color b,float t){t=Math.Max(0,Math.Min(1,t));return Color.FromArgb((int)Math.Round(Mix(a.R,b.R,t)),(int)Math.Round(Mix(a.G,b.G,t)),(int)Math.Round(Mix(a.B,b.B,t)));}
+}
 internal class RoundedPanel:Panel {
  public RoundedPanel(){DoubleBuffered=true;ResizeRedraw=true;Margin=Padding.Empty;}
+ Timer pulse;Stopwatch pulseClock;Color pulseBase,pulseTint;
+ public void Reveal(){if(!Visible||!PremiumTheme.AnimationsEnabled||IsDisposed)return;StopReveal();pulseBase=BackColor;pulseTint=NativeMotion.Mix(pulseBase,PremiumTheme.Soft,.65f);BackColor=pulseTint;pulseClock=Stopwatch.StartNew();if(pulse==null){pulse=new Timer{Interval=16};pulse.Tick+=(a,b)=>{if(!Visible||!PremiumTheme.AnimationsEnabled||pulseClock.ElapsedMilliseconds>=NativeMotion.ScreenMs){StopReveal();return;}BackColor=NativeMotion.Mix(pulseTint,pulseBase,NativeMotion.Ease(pulseClock.ElapsedMilliseconds/(float)NativeMotion.ScreenMs));};}pulse.Start();}
+ void StopReveal(){if(pulse!=null&&pulse.Enabled){pulse.Stop();BackColor=pulseBase;}}
+ protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(!Visible)StopReveal();}
+ protected override void Dispose(bool disposing){if(disposing&&pulse!=null){pulse.Stop();pulse.Dispose();pulse=null;}base.Dispose(disposing);}
  protected override void OnPaintBackground(PaintEventArgs e){
   if(SystemInformation.HighContrast){base.OnPaintBackground(e);return;}
   e.Graphics.Clear(Parent==null?PremiumTheme.Canvas:Parent.BackColor);e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
@@ -124,30 +135,48 @@ internal class RoundedPanel:Panel {
  }
 }
 internal sealed class PillButton:Button {
- public bool Primary,Chevron,Inverse,Subtle;public string Glyph="";bool over,down;
+ public bool Primary,Chevron,Inverse,Subtle;public string Glyph="";bool over,down;float hoverAmount,pressAmount,startHover,startPress,targetHover,targetPress;Timer motionTimer;Stopwatch motionClock;
  static Color HeroDisabledText(){return Color.FromArgb(209,219,232);} public PillButton(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);Cursor=Cursors.Hand;ResizeRedraw=true;AccessibleRole=AccessibleRole.PushButton;}
- protected override void OnMouseEnter(EventArgs e){over=true;base.OnMouseEnter(e);Invalidate();}
- protected override void OnMouseLeave(EventArgs e){over=false;down=false;base.OnMouseLeave(e);Invalidate();}
- protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left)down=true;base.OnMouseDown(e);Invalidate();}
- protected override void OnMouseUp(MouseEventArgs e){down=false;base.OnMouseUp(e);Invalidate();}
- protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Space){down=true;Invalidate();}base.OnKeyDown(e);}
- protected override void OnKeyUp(KeyEventArgs e){down=false;Invalidate();base.OnKeyUp(e);}
+ void AnimateState(){
+  targetHover=Enabled&&over?1:0;targetPress=Enabled&&down?1:0;
+  if(!Visible||!Enabled||!PremiumTheme.AnimationsEnabled||IsDisposed){if(motionTimer!=null)motionTimer.Stop();hoverAmount=targetHover;pressAmount=targetPress;Invalidate();return;}
+  if(Math.Abs(hoverAmount-targetHover)<.001f&&Math.Abs(pressAmount-targetPress)<.001f){Invalidate();return;}
+  startHover=hoverAmount;startPress=pressAmount;motionClock=Stopwatch.StartNew();
+  if(motionTimer==null){motionTimer=new Timer{Interval=16};motionTimer.Tick+=(a,b)=>{float t=motionClock.ElapsedMilliseconds/(float)NativeMotion.InteractionMs;if(t>=1||!Visible||!PremiumTheme.AnimationsEnabled){hoverAmount=targetHover;pressAmount=targetPress;motionTimer.Stop();}else{float k=NativeMotion.Ease(t);hoverAmount=NativeMotion.Mix(startHover,targetHover,k);pressAmount=NativeMotion.Mix(startPress,targetPress,k);}Invalidate();};}
+  motionTimer.Start();Invalidate();
+ }
+ Color Fill(bool hot,bool pressed){
+  if(Inverse)return !Enabled?Color.FromArgb(63,79,102):pressed?Color.FromArgb(213,226,250):hot?Color.FromArgb(232,240,255):Color.White;
+  if(Subtle&&Enabled&&!Primary)return pressed?Color.FromArgb(222,229,240):hot?PremiumTheme.Soft:PremiumTheme.Canvas;
+  if(!Enabled)return Color.FromArgb(234,238,244);
+  if(Chevron&&!hot&&!pressed)return Parent==null?PremiumTheme.Canvas:Parent.BackColor;
+  return Primary?(pressed?PremiumTheme.AccentDeep:hot?Color.FromArgb(20,73,170):PremiumTheme.Accent):(pressed?Color.FromArgb(220,231,247):hot?PremiumTheme.Soft:Color.White);
+ }
+ protected override void OnVisibleChanged(EventArgs e){base.OnVisibleChanged(e);if(!Visible){over=false;down=false;AnimateState();}}
+ protected override void Dispose(bool disposing){if(disposing&&motionTimer!=null){motionTimer.Stop();motionTimer.Dispose();motionTimer=null;}base.Dispose(disposing);}
+ protected override void OnMouseEnter(EventArgs e){over=true;base.OnMouseEnter(e);AnimateState();}
+ protected override void OnMouseLeave(EventArgs e){over=false;down=false;base.OnMouseLeave(e);AnimateState();}
+ protected override void OnMouseDown(MouseEventArgs e){if(e.Button==MouseButtons.Left)down=true;base.OnMouseDown(e);AnimateState();}
+ protected override void OnMouseUp(MouseEventArgs e){down=false;base.OnMouseUp(e);AnimateState();}
+ protected override void OnKeyDown(KeyEventArgs e){if(e.KeyCode==Keys.Space){down=true;AnimateState();}base.OnKeyDown(e);}
+ protected override void OnKeyUp(KeyEventArgs e){down=false;AnimateState();base.OnKeyUp(e);}
  protected override void OnGotFocus(EventArgs e){base.OnGotFocus(e);Invalidate();}
- protected override void OnLostFocus(EventArgs e){down=false;base.OnLostFocus(e);Invalidate();}
- protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Cursor=Enabled?Cursors.Hand:Cursors.Default;Invalidate();}
+ protected override void OnLostFocus(EventArgs e){down=false;base.OnLostFocus(e);AnimateState();}
+ protected override void OnEnabledChanged(EventArgs e){base.OnEnabledChanged(e);Cursor=Enabled?Cursors.Hand:Cursors.Default;AnimateState();}
  protected override void OnTextChanged(EventArgs e){base.OnTextChanged(e);Invalidate();}
  protected override void OnPaint(PaintEventArgs e){
   if(SystemInformation.HighContrast){base.OnPaint(e);return;}
   var g=e.Graphics;g.Clear(Parent==null?PremiumTheme.Surface:Parent.BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
   if(Width<6||Height<6)return;
   float scale=g.DpiX/96f;
-  Color fill=Chevron&&!over&&!down?(Parent==null?PremiumTheme.Canvas:Parent.BackColor):!Enabled?Color.FromArgb(234,238,244):Primary?(down?PremiumTheme.AccentDeep:over?Color.FromArgb(20,73,170):PremiumTheme.Accent):(down?Color.FromArgb(220,231,247):over?PremiumTheme.Soft:Color.White);
+  float h=PremiumTheme.AnimationsEnabled?hoverAmount:(over?1:0),pAmount=PremiumTheme.AnimationsEnabled?pressAmount:(down?1:0);
+  Color fill=NativeMotion.Mix(NativeMotion.Mix(Fill(false,false),Fill(true,false),h),Fill(true,true),pAmount);
   Color fg=!Enabled?Color.FromArgb(106,119,135):Primary?Color.White:ForeColor==PremiumTheme.Error?PremiumTheme.Error:PremiumTheme.AccentDeep;
-  if(Inverse){fill=!Enabled?Color.FromArgb(63,79,102):down?Color.FromArgb(213,226,250):over?Color.FromArgb(232,240,255):Color.White;fg=Enabled?PremiumTheme.Hero:HeroDisabledText();}
-  else if(Subtle&&Enabled&&!Primary){fill=down?Color.FromArgb(222,229,240):over?PremiumTheme.Soft:PremiumTheme.Canvas;fg=PremiumTheme.Ink;}
-  var r=new RectangleF(2,2,Width-5,Height-5);
+  if(Inverse)fg=Enabled?PremiumTheme.Hero:HeroDisabledText();else if(Subtle&&Enabled&&!Primary)fg=PremiumTheme.Ink;
+  float insetMotion=Enabled?Math.Min(scale,pAmount*scale):0;
+  var r=new RectangleF(2+insetMotion,2+insetMotion,Math.Max(1,Width-5-2*insetMotion),Math.Max(1,Height-5-2*insetMotion));
   using(var path=VisualShape.Round(r,Math.Min(10*scale,Height/2f)))using(var b=new SolidBrush(fill)){
-   g.FillPath(b,path);if(!Primary&&Enabled&&(!Chevron||over||down))using(var p=new Pen(PremiumTheme.Line,Math.Max(1,scale)))g.DrawPath(p,path);
+   g.FillPath(b,path);if(!Primary&&Enabled&&(!Chevron||h>.01f||pAmount>.01f))using(var p=new Pen(PremiumTheme.Line,Math.Max(1,scale)))g.DrawPath(p,path);
   }
   if(Focused&&ShowFocusCues)using(var path=VisualShape.Round(new RectangleF(0.8f,0.8f,Width-2,Height-2),11*scale))using(var p=new Pen(Inverse?Color.FromArgb(139,197,255):PremiumTheme.Accent,Math.Max(2,2*scale)))g.DrawPath(p,path);
   if(Chevron){float x=Width/2f,y=Height/2f,span=Math.Min(7*scale,Height/5f);using(var p=new Pen(fg,Math.Max(1.6f,1.8f*scale))){p.StartCap=LineCap.Round;p.EndCap=LineCap.Round;p.LineJoin=LineJoin.Round;g.DrawLines(p,new[]{new PointF(x-span,y-span/2),new PointF(x,y+span/2),new PointF(x+span,y-span/2)});}} else{
@@ -285,7 +314,7 @@ internal sealed class PremiumProgressBar:Control {
    g.FillPath(b,path);var state=g.Save();g.SetClip(path);
    float fraction=max==min?0:(float)(value-min)/(max-min);float x=0,w=Width*fraction;
    if(style==ProgressBarStyle.Marquee){w=Width*.24f;x=(Width+w)*phase/100f-w;}
-   using(var fill=new SolidBrush(SystemInformation.HighContrast?SystemColors.Highlight:PremiumTheme.Accent))g.FillRectangle(fill,x,0,w,Height);
+   if(w>0){var fillBounds=new RectangleF(x,0,w,Height);if(SystemInformation.HighContrast||w<2){using(var fill=new SolidBrush(SystemInformation.HighContrast?SystemColors.Highlight:PremiumTheme.Accent))g.FillRectangle(fill,fillBounds);}else{using(var fill=new LinearGradientBrush(fillBounds,PremiumTheme.AccentDeep,Color.FromArgb(40,119,226),LinearGradientMode.Horizontal))using(var rounded=VisualShape.Round(fillBounds,Height/2f))g.FillPath(fill,rounded);}}
    g.Restore(state);
   }
  }
@@ -774,9 +803,9 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   Action layout=()=>{int width=L(heading.ClientSize.Width),inner=Math.Max(100,width-8),right=result?190:104;int th=TextHeight(title,Math.Max(90,width-right-6),28);B(title,2,0,Math.Max(90,width-right-6),th);B(backButton,width-98,0,96,34);if(result)B(details,width-190,0,86,34);int y=Math.Max(36,th+4);if(result){int mh=TextHeight(mode,inner,23);B(mode,2,y,inner,mh);y+=mh;int sh=TextHeight(summaryLabel,inner,26);B(summaryLabel,2,y,inner,sh);y+=sh+4;}int dh=TextHeight(date,inner,24);B(date,2,y,inner,dh);y+=dh+3;if(heading.Height!=D(y))heading.Height=D(y);};heading.Resize+=(a,b)=>layout();
   if(calendar!=null){var agenda=new Planning28Agenda(calendar,layoutScale,fontFactor);agenda.Name="resultAgenda";agenda.Dock=DockStyle.Fill;calendarPreview.Controls.Add(agenda);}
   else{var body=new TextBox{ReadOnly=true,Multiline=true,WordWrap=true,Dock=DockStyle.Fill,BackColor=UiCanvas,ForeColor=UiInk,Font=Ui(11),BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,Text=notice==null?"Aucun calendrier vérifié.":notice.Item2,Name="resultUnavailable",AccessibleName="Bilan et action nécessaire"};calendarPreview.Controls.Add(body);}
-  calendarPreview.Controls.Add(heading);calendarPreview.Visible=true;settingsButton.Visible=false;calendarPreview.BringToFront();calendarPreview.ResumeLayout(true);layout();
+  calendarPreview.Controls.Add(heading);calendarPreview.Visible=true;settingsButton.Visible=false;calendarPreview.BringToFront();calendarPreview.ResumeLayout(true);layout();var motionPanel=calendarPreview as RoundedPanel;if(motionPanel!=null)motionPanel.Reveal();
  }
- void BackToDashboard(){calendarPreview.Visible=false;foreach(Control c in Controls)if(c!=calendarPreview&&c!=busyPanel)c.Visible=true;ApplyDeployment(new Dictionary<string,object>{{"syncMode",syncMode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",profileCompatible}});SetBusy(false,"",false);if(verifyAfterResult){verifyAfterResult=false;Call("status");}}
+ void BackToDashboard(){calendarPreview.Visible=false;foreach(Control c in Controls)if(c!=calendarPreview&&c!=busyPanel)c.Visible=true;ApplyDeployment(new Dictionary<string,object>{{"syncMode",syncMode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",profileCompatible}});SetBusy(false,"",false);var motionPanel=reportCard as RoundedPanel;if(motionPanel!=null)motionPanel.Reveal();if(verifyAfterResult){verifyAfterResult=false;Call("status");}}
  public void PreviewCalendar(string file){ShowDendreoCalendarScreen(json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8)));}
  string CalendarValue(Dictionary<string,object> ev,string key){return Convert.ToString(ev.ContainsKey(key)?ev[key]:"");}
  IEnumerable Values(object value){
