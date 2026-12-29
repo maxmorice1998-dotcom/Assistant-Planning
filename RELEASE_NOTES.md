@@ -1,6 +1,8 @@
-# Assistant Planning 1.0.84
+# Assistant Planning 1.0.85
 
-- Protection de la synchronisation en cours : une fermeture accidentelle de la fenêtre n'interrompt plus le moteur. Un message invite à patienter ; la fermeture normale reste possible après l'opération.
-- Le dernier résultat est plus court, sans répétition des informations. Un bouton Diagnostic conserve les détails techniques.
-- Les horaires des gardes de nuit ou de 24 h indiquent le lendemain lorsque nécessaire, sans ajouter de jour de garde. Les compteurs de calendrier et les pluriels sont clarifiés.
-- Aucune modification du moteur de synchronisation, des agendas, des identifiants, des règles métier ni du mécanisme de mise à jour.
+- Choix visible dès l’accueil : Google Agenda, Dendreo ou les deux. AGATT reste la source obligatoire.
+- Premier lancement sans boîte de configuration imposée : choisissez les destinations puis connectez les services nécessaires. Les adresses restent accessibles dans les paramètres.
+- Une destination indisponible ne bloque pas la destination prête. Les messages précisent ce qui reste à vérifier.
+- Le choix est enregistré immédiatement et les paramètres existants sont conservés.
+- Présentation compacte à 125 % et contrôle de la lisibilité à quatre échelles d’affichage.
+- Aucun changement des règles métier ni du format de données utilisateur.

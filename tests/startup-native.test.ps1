@@ -108,6 +108,33 @@ class StartupHarness{
   var json=new System.Web.Script.Serialization.JavaScriptSerializer();
   var cfg=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(location));cfg["syncMode"]=profile;File.WriteAllText(location,json.Serialize(cfg));
  }
+ static System.Collections.Generic.Dictionary<string,object> ReadProfile(){return new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(Path.Combine(data,"colleague-config.json")));}
+ static void HomeModeChecks(){
+  SetProfile("google-dendreo");UseStartup("success",0);
+  using(Form f=Open(true)){
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"googleBadge")&&Green(f,"dendreoBadge"),40000,"initial connections");
+   var choices=F<RadioButton[]>(f,"homeModes");Check(choices.Length==3&&choices[2].Checked,"Initial mode not visible");
+   string[] modes={"google-only","dendreo-only","google-dendreo"};
+   for(int i=0;i<3;i++){
+    string mode=modes[i];choices[i].Checked=true;
+    Until(()=>Idle(f)&&F<string>(f,"syncMode")==mode&&Green(f,"agattBadge")&&(mode=="dendreo-only"||Green(f,"googleBadge"))&&(mode=="google-only"||Green(f,"dendreoBadge")),40000,"saved mode "+mode);
+    var cfg=ReadProfile();Check((string)cfg["syncMode"]==mode&&(string)cfg["agentId"]=="p1"&&(string)cfg["autoSyncMode"]=="manual"&&(string)cfg["dendreoUrl"]=="https://formation.pompiers-14.org/formateurs/42/agenda","Mode choice did not persist or changed existing settings");
+    Check(choices[i].Checked&&F<Control>(f,"googleCard").Visible==(mode!="dendreo-only")&&F<Control>(f,"dendreoCard").Visible==(mode!="google-only"),"UI mode mismatches saved profile");
+    Check(!File.Exists(Path.Combine(data,"sync.lock")),"Save lock not released");Console.WriteLine("PASS direct home choice persisted with unchanged existing settings: "+mode);
+   }
+   Check(!File.ReadAllText(Path.Combine(data,"startup-calls")).Contains("calendar.read"),"Unexpected read of destination calendar");
+   Environment.Exit(0);
+  }
+ }
+ static void FirstLaunchChecks(){
+  File.WriteAllText(Path.Combine(data,"colleague-config.json"),"{}");UseStartup("success",0);
+  using(Form f=Open(false)){
+   Until(()=>Idle(f)&&F<Panel>(f,"homeModePanel").Visible,40000,"first launch home");Pump(800);
+   Check(Application.OpenForms.Count==1,"First launch unexpectedly covers home with a modal");
+   var choices=F<RadioButton[]>(f,"homeModes");Check(choices[2].Checked&&choices[0].Enabled&&choices[1].Enabled,"First launch destinations not usable");
+   choices[0].Checked=true;Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-only",40000,"first-time Google choice");Check((string)ReadProfile()["syncMode"]=="google-only","First-time choice not saved");Check(!F<Control>(f,"dendreoCard").Visible,"Optional Dendreo still displayed");Console.WriteLine("PASS fresh installation: direct first launch choice without intrusive modal, mode saved");Environment.Exit(0);
+  }
+ }
  static void ResultCheck(string profile,string faults,string expectedSource,string expectedTitle){
   SetProfile(profile);UseStartup("success",0);
   using(Form f=Open(true)){
@@ -160,7 +187,7 @@ class StartupHarness{
   ResultCheck("dendreo-only","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");
   SetProfile("google-dendreo");UseStartup("success",0);using(Form f=Open(true)){Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"reopen after actual runner");Check(T(f,"lastRun").Contains(" \u00b7 ")&&T(f,"lastCheck").Contains("Connexions v\u00e9rifi\u00e9es"),"Post-sync report lost after restart");Console.WriteLine("PASS native close/reopen after result: real local report retained");Environment.Exit(0);}
  }
- [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{string testCase=Environment.GetEnvironmentVariable("AP_NATIVE_RESULT_CASE");if(testCase=="google-expired")ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\"}","Dendreo","Synchronisation partielle");else if(testCase=="dendreo-expired")ResultCheck("google-dendreo","{\"dendreo.preflight\":\"Dendreo non authentifie\"}","Google Agenda","Synchronisation partielle");else if(testCase=="google-success")ResultCheck("google-only","{}","Google Agenda","Synchronisation termin\u00e9e");else if(testCase=="dendreo-success")ResultCheck("dendreo-only","{}","Dendreo","Synchronisation termin\u00e9e");else if(testCase=="both-conflict")ResultCheck("google-dendreo","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");else if(testCase=="both")ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\",\"dendreo.preflight\":\"Dendreo non authentifie\"}","AGATT","Synchronisation interrompue");else if(testCase=="agatt")ResultCheck("google-dendreo","{\"agatt.preflight\":\"AGATT : planning temporairement indisponible\"}","Aucun agenda actuel","Synchronisation interrompue");else if(testCase=="conflict-single")ResultCheck("dendreo-only","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");else{StartupChecks();AgattRetryChecks();CalendarChecks();SyncChecks();}Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
+ [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{string testCase=Environment.GetEnvironmentVariable("AP_NATIVE_RESULT_CASE");if(testCase=="home-mode")HomeModeChecks();else if(testCase=="first-launch")FirstLaunchChecks();else if(testCase=="google-expired")ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\"}","Dendreo","Synchronisation partielle");else if(testCase=="dendreo-expired")ResultCheck("google-dendreo","{\"dendreo.preflight\":\"Dendreo non authentifie\"}","Google Agenda","Synchronisation partielle");else if(testCase=="google-success")ResultCheck("google-only","{}","Google Agenda","Synchronisation termin\u00e9e");else if(testCase=="dendreo-success")ResultCheck("dendreo-only","{}","Dendreo","Synchronisation termin\u00e9e");else if(testCase=="both-conflict")ResultCheck("google-dendreo","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");else if(testCase=="both")ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\",\"dendreo.preflight\":\"Dendreo non authentifie\"}","AGATT","Synchronisation interrompue");else if(testCase=="agatt")ResultCheck("google-dendreo","{\"agatt.preflight\":\"AGATT : planning temporairement indisponible\"}","Aucun agenda actuel","Synchronisation interrompue");else if(testCase=="conflict-single")ResultCheck("dendreo-only","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");else{StartupChecks();AgattRetryChecks();CalendarChecks();SyncChecks();}Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
 }
 '@
 [IO.File]::WriteAllText("$fixture\harness.cs",$code,$utf8)
