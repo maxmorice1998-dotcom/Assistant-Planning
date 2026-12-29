@@ -1,5 +1,5 @@
 ﻿
-param([string]$OfficialZip="",[switch]$OfficialOnly,[string]$OfficialVersion="1.0.72")
+param([string]$OfficialZip="",[switch]$OfficialOnly,[string]$OfficialVersion="1.0.72",[switch]$BootstrapOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path -LiteralPath (Join-Path $root 'DEV_ONLY'))){throw 'Isolated test only'}
@@ -62,6 +62,7 @@ function Run($f,[string]$sha='', [string]$version='1.0.73',[switch]$native){
 }
 function NoApp($f){Assert (!(Test-Path -LiteralPath $f.app)) 'app unexpectedly installed';Assert ((Get-Content -LiteralPath (Join-Path $f.root 'unrelated.txt') -Raw) -eq 'unrelated opaque') 'unrelated changed'}
 if(!$OfficialOnly){
+if(!$BootstrapOnly){
 $f=NewFixture;MakeZip $f;$r=Run $f
 Assert ($r.ok -and (Test-Path -LiteralPath (Join-Path $f.app 'SDIS-Collegues.exe'))) "fresh failed: $($r|ConvertTo-Json -Compress)"
 $s=Get-Content $f.win -Raw|ConvertFrom-Json;Assert ($s.task -and $s.registry -and $s.links.Count -eq 1) 'mock integration missing'
@@ -108,6 +109,7 @@ if(!$last){throw "No uninstall result: $($out -join ' ')"}
 $r=$last|ConvertFrom-Json;Assert ($r.ok -and $r.keptData -and $r.keptBackup) "uninstall failed: $($r|ConvertTo-Json -Compress)"
 NoApp $f;AssertData $f $before
 'PASS new install -> ordinary uninstall with data and backup retained'
+}
 $f=NewFixture;MakeZip $f
 & (Join-Path $root 'build-fresh-installer.ps1') -Package $f.zip -Version '1.0.73' -Output (Join-Path $f.root 'Assistant-Planning-Install-Windows.exe') -FixtureBuild
 Assert (Test-Path -LiteralPath (Join-Path $f.root 'Assistant-Planning-Install-Windows.exe')) 'GUI build missing'
@@ -139,6 +141,26 @@ foreach($mode in @('','-blocked','-loading','-success')){
  "PASS native WinForms preview visible controls and flame $mode"
 }
 
+
+KeepData $f;$before=DataHashes $f
+$p=Start-Process -FilePath $fixtureExe -ArgumentList @('--fixture-run',('"'+(Join-Path $f.root 'other')+'"')) -WindowStyle Hidden -Wait -PassThru
+Assert ($p.ExitCode -eq 3 -and !(Test-Path -LiteralPath $f.app)) 'fixture bootstrap accepted wrong root'
+$p=Start-Process -FilePath $fixtureExe -ArgumentList @('--fixture-run',('"'+$f.root+'"')) -WindowStyle Hidden -Wait -PassThru
+Assert ($p.ExitCode -eq 0 -and (Test-Path -LiteralPath (Join-Path $f.root 'bootstrap-fixture-proof.json'))) 'native bootstrap did not invoke embedded engine'
+$proof=Get-Content -LiteralPath (Join-Path $f.root 'bootstrap-fixture-proof.json') -Raw|ConvertFrom-Json
+$s=Get-Content -LiteralPath $f.win -Raw|ConvertFrom-Json
+Assert ($proof.ok -and $proof.hidden -and $proof.stages -ge 6 -and (Test-Path -LiteralPath (Join-Path $f.app 'SDIS-Collegues.exe')) -and $s.task -and $s.registry -and $s.links.Count -eq 1) 'native bootstrap did not confirm mock installation'
+AssertData $f $before
+'PASS actual fixture bootstrap -> embedded script -> same hidden engine process -> verified pinned synthetic package -> mock Windows integration, data retained'
+
+$f=NewFixture;MakeZip $f;KeepData $f;$f.state.failStage='registry';J $f.win $f.state;$before=DataHashes $f
+$failureExe=Join-Path $f.root 'Assistant-Planning-Install-Windows.exe'
+& (Join-Path $root 'build-fresh-installer.ps1') -Package $f.zip -Version '1.0.73' -Output $failureExe -FixtureBuild
+$p=Start-Process -FilePath $failureExe -ArgumentList @('--fixture-run',('"'+$f.root+'"')) -WindowStyle Hidden -Wait -PassThru
+Assert ($p.ExitCode -eq 4 -and !(Test-Path -LiteralPath (Join-Path $f.root 'bootstrap-fixture-proof.json'))) 'bootstrap reported false install success'
+NoApp $f;AssertData $f $before
+$s=Get-Content -LiteralPath $f.win -Raw|ConvertFrom-Json;Assert (!$s.task -and !$s.registry -and !$s.links) 'partial Windows objects not compensated'
+'PASS actual fixture bootstrap detects embedded engine failure, returns nonzero and preserves data with mock integration rollback'
 
 }
 if($OfficialZip){

@@ -89,6 +89,52 @@ internal static class FreshInstaller
             default:return "Installation non confirmée. Réessayez ou contactez le distributeur.";
         }
     }
+    static void RunEngine(string script,string package,string work,string fixtureRoot,Action<int,string> progress,out bool engineExited)
+    {
+        engineExited=false;
+            string powershell=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe");
+            string args="-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "+Q(script)+" -Package "+Q(package)+" -ExpectedVersion "+FreshInstallerRelease.Version+" -ExpectedSha256 "+FreshInstallerRelease.PackageSha256+" -ExpectedSize "+FreshInstallerRelease.PackageSize;
+            if(!String.IsNullOrEmpty(fixtureRoot)){if(!FreshInstallerRelease.FixtureOnly)throw new InstallFailure("Mode test interdit.");args+=" -FixtureRoot "+Q(fixtureRoot);}
+            var psi=new ProcessStartInfo(powershell,args){WorkingDirectory=work,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
+            using(var process=new Process{StartInfo=psi})
+            {
+                string result=null;var stage=65;var guard=new object();
+                process.OutputDataReceived+=(s,e)=>{if(e.Data==null)return;if(e.Data.StartsWith("AP_STAGE|",StringComparison.Ordinal)){stage=Math.Min(97,stage+5);progress(stage,e.Data.Substring(9));}else if(e.Data.StartsWith("{",StringComparison.Ordinal))lock(guard){result=e.Data;}};
+                process.ErrorDataReceived+=(s,e)=>{}; // Never pass paths or raw exception text to the UI.
+                if(!process.Start())throw new InstallFailure("Le moteur d'installation ne peut pas démarrer.");
+                process.BeginOutputReadLine();process.BeginErrorReadLine();
+                if(!process.WaitForExit(900000))throw new InstallFailure("Le moteur continue peut-être en arrière-plan. Ne relancez pas l'installation et contactez le distributeur.");
+                process.WaitForExit();engineExited=true;
+                Dictionary<string,object> parsed=null;try{lock(guard){if(result!=null)parsed=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result);}}catch{}
+                if(process.ExitCode!=0||parsed==null||!parsed.ContainsKey("ok")||!(parsed["ok"] is bool)||(bool)parsed["ok"]!=true)
+                    {string code=parsed!=null&&parsed.ContainsKey("code")?Convert.ToString(parsed["code"]):"";if(!System.Text.RegularExpressions.Regex.IsMatch(code,@"^[A-Z_]{3,48}$"))code="INSTALL_FAILED";throw new InstallFailure(Failure(code)+" Code : "+code+".");}
+            }
+    }
+
+    static int RunFixture(string requested)
+    {
+        if(!FreshInstallerRelease.FixtureOnly)return 3;
+        string root;
+        try{root=Path.GetFullPath(requested).TrimEnd(Path.DirectorySeparatorChar);}catch{return 3;}
+        if(!String.Equals(root,Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar),StringComparison.OrdinalIgnoreCase))return 3;
+        string parent=Path.GetDirectoryName(root);
+        if(String.IsNullOrEmpty(parent)||!System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(root),@"^\.(?:fresh-install-fixture|uninstall-fixture)-[0-9a-f]{32}$")||
+            !File.Exists(Path.Combine(root,"FIXTURE_ONLY"))||!File.Exists(Path.Combine(parent,"DEV_ONLY")))return 3;
+        if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(parent)&FileAttributes.ReparsePoint)!=0)return 3;
+        string package=Path.Combine(root,"AssistantPlanning-app.zip"),script=Path.Combine(parent,".bootstrap-fixture-"+Guid.NewGuid().ToString("N")+".ps1"),proof=Path.Combine(root,"bootstrap-fixture-proof.json");
+        bool engineExited=false;int stages=0;
+        try
+        {
+            if(File.Exists(proof)||!File.Exists(package)||new FileInfo(package).Length!=FreshInstallerRelease.PackageSize||!String.Equals(Hash(package),FreshInstallerRelease.PackageSha256,StringComparison.OrdinalIgnoreCase))return 4;
+            Resource("fresh-install.ps1",script);
+            RunEngine(script,package,root,root,(value,message)=>System.Threading.Interlocked.Increment(ref stages),out engineExited);
+            if(stages<6||!File.Exists(Path.Combine(root,"Assistant Planning","SDIS-Collegues.exe")))return 4;
+            string result=new JavaScriptSerializer().Serialize(new Dictionary<string,object>{{"ok",true},{"stages",stages},{"hidden",true}});
+            using(var output=new FileStream(proof,FileMode.CreateNew,FileAccess.Write)){byte[] bytes=Encoding.UTF8.GetBytes(result);output.Write(bytes,0,bytes.Length);}
+            return 0;
+        }catch{return 4;}
+        finally{if(engineExited){try{if(File.Exists(script))File.Delete(script);}catch{}}}
+    }
     static void Install(Action<int,string> progress)
     {
         if(!Environment.Is64BitOperatingSystem||!Environment.Is64BitProcess)throw new InstallFailure("Cette version nécessite Windows x64.");
@@ -106,22 +152,7 @@ internal static class FreshInstaller
             progress(1,"Téléchargement sécurisé");
             Download(package,progress);
             Resource("fresh-install.ps1",script);
-            string powershell=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"System32","WindowsPowerShell","v1.0","powershell.exe");
-            string args="-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File "+Q(script)+" -Package "+Q(package)+" -ExpectedVersion "+FreshInstallerRelease.Version+" -ExpectedSha256 "+FreshInstallerRelease.PackageSha256+" -ExpectedSize "+FreshInstallerRelease.PackageSize;
-            var psi=new ProcessStartInfo(powershell,args){WorkingDirectory=work,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8,StandardErrorEncoding=Encoding.UTF8};
-            using(var process=new Process{StartInfo=psi})
-            {
-                string result=null;var stage=65;var guard=new object();
-                process.OutputDataReceived+=(s,e)=>{if(e.Data==null)return;if(e.Data.StartsWith("AP_STAGE|",StringComparison.Ordinal)){stage=Math.Min(97,stage+5);progress(stage,e.Data.Substring(9));}else if(e.Data.StartsWith("{",StringComparison.Ordinal))lock(guard){result=e.Data;}};
-                process.ErrorDataReceived+=(s,e)=>{}; // Never pass paths or raw exception text to the UI.
-                if(!process.Start())throw new InstallFailure("Le moteur d'installation ne peut pas démarrer.");
-                process.BeginOutputReadLine();process.BeginErrorReadLine();
-                if(!process.WaitForExit(900000))throw new InstallFailure("Le moteur continue peut-être en arrière-plan. Ne relancez pas l'installation et contactez le distributeur.");
-                process.WaitForExit();engineExited=true;
-                Dictionary<string,object> parsed=null;try{lock(guard){if(result!=null)parsed=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(result);}}catch{}
-                if(process.ExitCode!=0||parsed==null||!parsed.ContainsKey("ok")||!(parsed["ok"] is bool)||(bool)parsed["ok"]!=true)
-                    {string code=parsed!=null&&parsed.ContainsKey("code")?Convert.ToString(parsed["code"]):"";if(!System.Text.RegularExpressions.Regex.IsMatch(code,@"^[A-Z_]{3,48}$"))code="INSTALL_FAILED";throw new InstallFailure(Failure(code)+" Code : "+code+".");}
-            }
+            RunEngine(script,package,work,null,progress,out engineExited);
             if(!File.Exists(Path.Combine(App,"SDIS-Collegues.exe"))||FileVersionInfo.GetVersionInfo(Path.Combine(App,"SDIS-Collegues.exe")).FileVersion!=FreshInstallerRelease.Version+".0")throw new InstallFailure("Installation non confirmée.");
             progress(100,"Installation terminée");
         }
@@ -190,6 +221,7 @@ internal static class FreshInstaller
     }
     [STAThread] static int Main(string[] args)
     {
+        if(args.Length==2&&args[0]=="--fixture-run")return RunFixture(args[1]);
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);
         bool preview=args.Length==2&&(args[0]=="--preview"||args[0]=="--preview-blocked"||args[0]=="--preview-loading"||args[0]=="--preview-success");
         if(preview){string target=Path.GetFullPath(args[1]),root=Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;if(!FreshInstallerRelease.FixtureOnly||!String.Equals(Path.GetDirectoryName(target).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,root,StringComparison.OrdinalIgnoreCase)||!String.Equals(Path.GetExtension(target),".png",StringComparison.OrdinalIgnoreCase)||File.Exists(target)||Directory.Exists(target))return 3;}
