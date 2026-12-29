@@ -60,3 +60,22 @@ $f=New-Fixture;$f.state.registry.InstallLocation=Join-Path $f.root 'Unrelated';J
 $f=New-Fixture;J (Join-Path $f.data 'update-recovery.json') @{schema=2;stage='old-moved';install=$f.app};try{& (Join-Path $root 'register-uninstall.ps1') -InstallRoot $f.app -FixtureApply -FixtureRoot $f.root;throw 'unexpected'}catch{Assert ($_.Exception.Message -eq 'RECOVERY_REQUIRED') 'pending not refused'};'PASS registration refused during recovery'
 $f=New-Fixture;[IO.File]::WriteAllText((Join-Path $f.data 'update.lock'),'opaque');try{& (Join-Path $root 'register-uninstall.ps1') -InstallRoot $f.app -FixtureApply -FixtureRoot $f.root;throw 'unexpected'}catch{Assert ($_.Exception.Message -eq 'OPERATION_ACTIVE') 'update active not refused'};'PASS registration refused during update'
 $f=New-Fixture;$personal=(Get-FileHash (Join-Path $f.data 'colleague-config.json')).Hash;$retained=(Get-FileHash (Join-Path $f.backup 'old.exe')).Hash;$r=Run $f;Assert ($r.ok -and $r.programRemoved -and $r.keptData -and $r.keptBackup) 'reinstall preparation failed';$w=Get-Content (Join-Path $f.root 'windows-state.json') -Raw|ConvertFrom-Json;Assert (!$w.registry -and !$w.task -and !$w.links) 'old integration remains';New-Item -ItemType Directory -Path $f.app|Out-Null;if($StableZip){Add-Type -AssemblyName System.IO.Compression.FileSystem;[IO.Compression.ZipFile]::ExtractToDirectory($StableZip,$f.app);Assert ((Get-Item (Join-Path $f.app 'SDIS-Collegues.exe')).VersionInfo.FileVersion -eq '1.0.67.0') 'wrong stable payload'}else{[IO.File]::WriteAllText((Join-Path $f.app 'SDIS-Collegues.exe'),'fictitious stable reinstall');J (Join-Path $f.app 'app-version.json') @{version='1.0.67'}};Assert ((Get-FileHash (Join-Path $f.data 'colleague-config.json')).Hash -eq $personal -and (Get-FileHash (Join-Path $f.backup 'old.exe')).Hash -eq $retained) 'retained fixture modified';Assert ((Get-Content (Join-Path $f.data 'update-recovery.json') -Raw|ConvertFrom-Json).stage -eq 'completed') 'journal should be retained';'PASS uninstall (keep data) then simulated stable reinstall: local settings and backup unchanged, no stale Windows integration, terminal journal retained'
+$f=New-Fixture
+$localNames=@('connection-status.json','dendreo-reconnexion-attempt.json','agatt-alert-state.json','agatt-before-sync.json','dendreo-alert-state.json','dendreo-before-sync.json','.combined-mail-queue.jsonl')
+foreach($n in $localNames){[IO.File]::WriteAllText((Join-Path $f.data $n),'SYNTHETIC-OPAQUE')}
+$before=@{};foreach($n in $localNames){$before[$n]=(Get-FileHash (Join-Path $f.data $n)).Hash}
+$r=Run $f
+Assert ($r.ok -and $r.keptData) 'default must preserve generated state'
+foreach($n in $localNames){Assert ((Get-FileHash (Join-Path $f.data $n)).Hash -eq $before[$n]) "state changed $n"}
+'PASS automatic local state retained byte-for-byte by default'
+$f=New-Fixture
+foreach($n in $localNames){[IO.File]::WriteAllText((Join-Path $f.data $n),'SYNTHETIC-OPAQUE')}
+$r=Run $f -removeData
+Assert ($r.ok -and !$r.keptData -and !(Test-Path -LiteralPath $f.data) -and (Test-Path -LiteralPath $f.backup)) 'explicit purge known local state only'
+'PASS explicit purge of legitimately generated local state'
+$f=New-Fixture
+[IO.File]::WriteAllText((Join-Path $f.data '.dendreo-write.lock'),'SYNTHETIC-OPAQUE')
+$r=Run $f -removeData
+Assert (!$r.ok -and $r.code -eq 'OPERATION_ACTIVE') 'Dendreo write lock should protect all data'
+Intact $f
+'PASS Dendreo write lock blocks uninstall'

@@ -10,7 +10,7 @@ if (!process.env.LOCALAPPDATA && !testDir) throw new Error("Profil Windows indis
 const ports = Object.freeze({agatt:19222, dendreo:19223});
 let cachedBrowserExecutable;
 function dataPath(name) {
- if (path.basename(name)!==name) throw new Error("Nom de fichier invalide.");
+ if(typeof name!=="string"||!name||name==="."||name===".."||/[\\/:*?"<>|\x00-\x1f]/.test(name)||/[. ]$/.test(name)||path.basename(name)!==name)throw new Error("Nom de fichier invalide.");
  return path.join(dataDir,name);
 }
 function parseJson(text) {
@@ -23,13 +23,14 @@ function mergeOAuthTokens(previous,incoming){
  if(!merged.scope&&previous&&previous.scope)merged.scope=previous.scope;
  return merged;
 }
-function writeJson(name,value) {
- const target=dataPath(name), tmp=target+"."+process.pid+".tmp";
- fs.writeFileSync(tmp,JSON.stringify(value,null,2),"utf8");
+function replaceFileAtomically(target,contents) {
+ const tmp=target+"."+process.pid+".tmp";
  try{
+  fs.writeFileSync(tmp,contents,"utf8");
   for(let n=0;;n++){try{fs.renameSync(tmp,target);break;}catch(error){if(!["EPERM","EACCES","EBUSY"].includes(error.code)||n>=8)throw error;Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,20*(n+1));}}
  }catch(error){try{fs.unlinkSync(tmp);}catch{}throw error;}
 }
+function writeJson(name,value){return replaceFileAtomically(dataPath(name),JSON.stringify(value,null,2));}
 function readJson(name,fallback) {
  try {return parseJson(fs.readFileSync(dataPath(name),"utf8"));}
  catch(e){if(e.code==="ENOENT")return fallback;throw new Error("Configuration illisible : "+name);}
@@ -77,8 +78,7 @@ function saveSecret(name,value){
   value=JSON.stringify({...mergeOAuthTokens(previous,incoming),_oauthClientId:readProgramJson("google-oauth-config.json",{}).clientId});
  }
  const encrypted=bridge("--protect",value);
- const target=secretPath(name),tmp=target+"."+process.pid+".tmp";
- fs.writeFileSync(tmp,encrypted,"utf8");fs.renameSync(tmp,target);
+ replaceFileAtomically(secretPath(name),encrypted);
 }
 function secret(name){
  initialize(); const file=secretPath(name);

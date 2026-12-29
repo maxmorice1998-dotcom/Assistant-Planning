@@ -20,7 +20,7 @@ async function once(payload,send){
   const sent=await send(()=>{rt.writeJson(stateName,record);reserved=true;});
   if(sent&&reserved)rt.writeJson(stateName,{...record,status:"sent"});
   return {sent:Boolean(sent),duplicate:false};
- }finally{fs.closeSync(guard.fd);locks.release(file);}
+ }finally{fs.closeSync(guard.fd);locks.release(file,guard);}
 }
 function reset(){rt.writeJson(stateName,{});}
 module.exports={once,reset,signature,WINDOW_MS};

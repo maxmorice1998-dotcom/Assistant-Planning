@@ -76,7 +76,9 @@ function compose(payload){
  if(!sections.length)return {subject:"Assistant Planning - planning à jour",body:"Synchronisation terminée. Aucune modification de garde ou d'indisponibilité."};
  return {subject:"Assistant Planning - changements de planning",body:"Synchronisation terminée.\n\n"+sections.join("\n\n")};
 }
+function validMailbox(email){return typeof email==="string"&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email);}
 function rawMail(mail,email){
+ if(!validMailbox(email))throw new Error("Destinataire Google non verifie.");
  const subject=Buffer.from(mail.subject,"utf8").toString("base64");
  if(mail.html){
   const boundary="AssistantPlanningCalendar";
@@ -90,8 +92,8 @@ function rawMail(mail,email){
 async function send(mail,beforeSend=()=>{}){if(!require("./deployment-profile").sendsMail(require("./deployment-profile").assertReady(runtime.config())))return false;
  const {auth}=await oauth.authorizedClient();if(typeof oauth.requireGmailSendScope==="function")await oauth.requireGmailSendScope(auth);
  const profile=await google.oauth2({version:"v2",auth}).userinfo.get();
- const email=String(profile.data&&profile.data.email||runtime.config().googleEmail||"").trim();
- if(!/^\S+@\S+\.\S+$/.test(email))return false;
+ const email=String(profile.data&&profile.data.email||"").trim();
+ if(profile.data?.verified_email===false||!validMailbox(email))return false;
  beforeSend();
  await google.gmail({version:"v1",auth}).users.messages.send({userId:"me",requestBody:{raw:rawMail(mail,email)}});
  return true;
@@ -105,7 +107,7 @@ async function main(){
   writeStatus(result.sent?"sent":"skipped",result.sent?"Mail envoye via Google.":result.duplicate?"Alerte identique deja traitee : mail ignore.":"Mail ignore : autorisation Google absente.",{duplicate:result.duplicate===true});
 
  }
- catch(error){writeStatus("error","Mail ignoré : "+String(error&&error.message||"erreur d'envoi").slice(0,300));}
+ catch(error){writeStatus("error","Mail ignoré : "+require("./diagnostic-report").safeMessage(error&&error.message||"erreur d'envoi").slice(0,300));}
  finally{cleanup();}
 }
 if(require.main===module)main().catch(()=>{writeStatus("error","Mail ignoré : erreur inattendue.");cleanup();});

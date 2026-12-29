@@ -29,3 +29,16 @@ test("signature ignores stack locations but preserves genuinely different HTTP c
   assert.notEqual(signature("HTTP 401"),signature("HTTP 403"));
  }finally{cleanup();}
 });
+
+test("replaced error-mail guard is not deleted by the previous owner",async()=>{
+ const {gate,rt,cleanup}=setup();const file=rt.dataPath("sync-error-mail.lock");
+ try{
+  const result=await gate.once({errorMessage:"synthetic"},async reserve=>{
+   reserve();const current=JSON.parse(fs.readFileSync(file,"utf8"));
+   fs.writeFileSync(file,JSON.stringify({...current,nonce:"replacement-synthetic"}));
+   return false;
+  });
+  assert.equal(result.sent,false);
+  assert.equal(JSON.parse(fs.readFileSync(file,"utf8")).nonce,"replacement-synthetic");
+ }finally{cleanup();}
+});
