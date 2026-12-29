@@ -1,7 +1,6 @@
-# Assistant Planning 1.0.83
+# Assistant Planning 1.0.84
 
-- Le tableau de bord, les détails et l'historique distinguent la destination réellement synchronisée de celle configurée aujourd'hui. Les services non concernés ou bloqués n'affichent plus de compteurs trompeurs.
-- L'historique affiche des dates françaises et des libellés lisibles, avec les conflits d'une même journée regroupés sans masquer leur nombre de signalements.
-- Les boutons Enregistrer et Annuler restent disponibles lorsque vous passez dans l'onglet Avancé. Vos choix non enregistrés restent en brouillon entre les onglets.
-- Un enregistrement sans aucun changement n'entraîne plus une nouvelle vérification réseau.
-- Les règles de synchronisation, les protections des agendas, le mécanisme de mise à jour et les identifiants sont inchangés.
+- Protection de la synchronisation en cours : une fermeture accidentelle de la fenêtre n'interrompt plus le moteur. Un message invite à patienter ; la fermeture normale reste possible après l'opération.
+- Le dernier résultat est plus court, sans répétition des informations. Un bouton Diagnostic conserve les détails techniques.
+- Les horaires des gardes de nuit ou de 24 h indiquent le lendemain lorsque nécessaire, sans ajouter de jour de garde. Les compteurs de calendrier et les pluriels sont clarifiés.
+- Aucune modification du moteur de synchronisation, des agendas, des identifiants, des règles métier ni du mécanisme de mise à jour.
