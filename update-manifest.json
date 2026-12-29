@@ -1,29 +1,35 @@
 {
   "channel": "transactional-stable",
-  "version": "1.0.77",
+  "version": "1.0.78",
   "app": {
-    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-app.zip",
-    "sha256": "51149297f166b379bd924395ddc80a0f857b6a518f46c0fcc6fc00ea357259ba",
-    "size": 261346028
+    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.78-transactional/AssistantPlanning-app.zip",
+    "sha256": "f76ebe88588732412978c1869f65cee8b91c24a1dd9e863bc90fe5a12efb11ab",
+    "size": 261346441
   },
   "deltas": [
     {
+      "fromVersion": "1.0.77",
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.78-transactional/AssistantPlanning-delta-1.0.77.zip",
+      "sha256": "21f78373885295f7978b74b9d064e648528ec557915001ec8bbb5ff21c9be0f0",
+      "size": 1001906
+    },
+    {
       "fromVersion": "1.0.76",
-      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-delta-1.0.76.zip",
-      "sha256": "191c98e9a478eea7c85ee161269e9f584af0c82ac2841404944a158e7b05eb09",
-      "size": 1001583
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.78-transactional/AssistantPlanning-delta-1.0.76.zip",
+      "sha256": "54a51e385f0274681ad306804d7831b751866a6b974c966482da2eb642d62f42",
+      "size": 961343
     },
     {
       "fromVersion": "1.0.75",
-      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-delta-1.0.75.zip",
-      "sha256": "fea3c96ec1999d30914152913a03faf4924bbf50c4074675f883d1610b89f98f",
-      "size": 1019441
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.78-transactional/AssistantPlanning-delta-1.0.75.zip",
+      "sha256": "af37c6e6e585599213a4e87b365bb2b34efa98bfde6550486072cab0fe923f67",
+      "size": 979378
     },
     {
       "fromVersion": "1.0.74",
-      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-delta-1.0.74.zip",
-      "sha256": "0d4839ea7d631dfc2cb6fe76bec4d6f4d5360a99a22ed509ed8935a006c75c89",
-      "size": 1019449
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.78-transactional/AssistantPlanning-delta-1.0.74.zip",
+      "sha256": "049939497e6b87654611c4fd72c6d4cac30ab47dff6f87d422708cc350090266",
+      "size": 979327
     }
   ]
 }
