@@ -1,3 +1,10 @@
+# Assistant Planning 1.0.92
+
+- Une tentative concurrente ou refusée avant le démarrage ne remplace plus le journal de progression d'une autre opération.
+- Un journal de restauration illisible ou invalide bloque les écritures jusqu'à vérification.
+- Un journal d'échec invalide ne déclenche plus de nouvelle tentative automatique.
+- Une version installée non identifiable ne peut pas déclencher une mise à jour automatique.
+
 # Assistant Planning 1.0.91
 
 - Les horaires Google sont comparés dans le fuseau Europe/Paris : des heures UTC équivalentes ne provoquent plus de modification inutile, et un décalage erroné est détecté.

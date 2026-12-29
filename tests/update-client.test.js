@@ -13,7 +13,7 @@ function client(routes,settings={}){
    callback(res);if(route.cut){res.write(route.body||"");queueMicrotask(()=>res.destroy(new Error("network interrupted")));}else res.end(route.body||"");
   });return req;
  }};
- const rt={writeJson(name,value){if(name==="update-progress.json")progress.push({...value});},parseJson:JSON.parse,readProgramJson(name){return name==="app-version.json"?{version:"1.0.39"}:{manifestUrl:settings.manifestUrl||CHANNEL,channel:settings.channel||TAG};},dataDir:settings.dataDir||__dirname,dataPath:name=>path.join(settings.dataDir||__dirname,name)};
+ const rt={writeJson(name,value){if(name==="update-progress.json")progress.push({...value});},parseJson:JSON.parse,readProgramJson(name){return name==="app-version.json"?{version:settings.currentVersion||"1.0.39"}:{manifestUrl:settings.manifestUrl||CHANNEL,channel:settings.channel||TAG};},dataDir:settings.dataDir||__dirname,dataPath:name=>path.join(settings.dataDir||__dirname,name)};
  const module={exports:{}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","update-client.js"),"utf8"),{module,require:name=>name==="https"?https:name==="./runtime-config"?rt:name==="./operation-lock"?require("../operation-lock"):require(name),URL,Buffer,process,setTimeout:settings.setTimeout||setTimeout,console});
  return {api:module.exports,calls,progress,requests};
@@ -226,4 +226,28 @@ test("worker lease appearing during download blocks handoff and remains untouche
   await assert.rejects(api.install({available:true,channel:TAG,version,downloadUrl:pkg(version),sha256:sha,size:body.length}),/synchronisation/);
   assert.deepEqual(calls,[pkg(version)]);assert.equal(fs.readFileSync(worker,"utf8"),data);assert.equal(fs.existsSync(path.join(dir,"update.lock")),false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test("a second failed update attempt cannot overwrite the running updater progress",async()=>{
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-active-progress-")),lock=path.join(dir,"update.lock");
+ try{fs.writeFileSync(lock,JSON.stringify({pid:process.pid,type:"update"}));const {api,progress}=client({}, {dataDir:dir});
+ await assert.rejects(api.install({available:true}),/en cours/);assert.equal(progress.length,0);assert.equal(JSON.parse(fs.readFileSync(lock,"utf8")).pid,process.pid);
+ }finally{assert.equal(path.dirname(path.resolve(dir)),path.resolve(__dirname,".."));fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("an update refused before it starts preserves the former progress journal",async()=>{
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-active-progress-"));
+ try{fs.writeFileSync(path.join(dir,"sync.lock"),JSON.stringify({pid:process.pid,type:"sync"}));const {api,progress}=client({}, {dataDir:dir});
+ await assert.rejects(api.install({available:true}),/synchronisation/);assert.equal(progress.length,0);assert.equal(fs.existsSync(path.join(dir,"update.lock")),false);
+ }finally{assert.equal(path.dirname(path.resolve(dir)),path.resolve(__dirname,".."));fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("a corrupted but valid JSON recovery journal fails closed, not as no recovery",async()=>{
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-invalid-journal-"));
+ try{for(const text of ["null","false","0",'""',"[]","{}",'{"stage":""}']){fs.writeFileSync(path.join(dir,"update-recovery.json"),text);const {api,calls}=client({}, {dataDir:dir});assert.equal(api.recoveryPending(),true,text);await assert.rejects(api.install({available:true}),/restauration/);assert.equal(calls.length,0);}}finally{assert.equal(path.dirname(path.resolve(dir)),path.resolve(__dirname,".."));fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("invalid failure journal cannot authorize another automatic update",async()=>{
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-invalid-journal-"));
+ try{for(const text of ["null","false","[]","{}",'{"expectedVersion":"unknown"}',"{broken"]){fs.writeFileSync(path.join(dir,"update-failed.json"),text);const {api,calls}=client({[CHANNEL]:{body:JSON.stringify({version:"1.0.40",channel:TAG,app:{url:pkg("1.0.40"),sha256:"a".repeat(64),size:5}})}},{dataDir:dir});const state=await api.check();assert.equal(state.available,false,text);assert.equal(state.warning,true);assert.match(state.message,/journal/i);await assert.rejects(api.install({available:true,version:"1.0.40"}),/journal/i);assert.equal(calls.length,1);}}finally{assert.equal(path.dirname(path.resolve(dir)),path.resolve(__dirname,".."));fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("an unidentified installed version cannot start an automatic update",async()=>{
+ for(const currentVersion of ["broken","1.bad.40","0.0.0"]){const {api,calls}=client({[CHANNEL]:{body:JSON.stringify({version:"1.0.40",channel:TAG,app:{url:pkg("1.0.40"),sha256:"a".repeat(64),size:5}})}},{currentVersion});const state=await api.check();assert.equal(state.available,false,currentVersion);assert.equal(state.warning,true);assert.equal(calls.length,0);}
 });
