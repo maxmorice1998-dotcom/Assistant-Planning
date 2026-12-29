@@ -276,6 +276,22 @@ internal sealed class PremiumTimePicker:Panel {
  }
  protected override void Dispose(bool disposing){if(disposing){ClosePopup();help.Dispose();}base.Dispose(disposing);}
 }
+internal sealed class ConnectionBadge:Label {
+ bool verifiedIcon;
+ public bool VerifiedIcon { get{return verifiedIcon;} set{if(verifiedIcon==value)return;verifiedIcon=value;Invalidate();} }
+ public ConnectionBadge(){SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.ResizeRedraw,true);AccessibleRole=AccessibleRole.StaticText;}
+ protected override void OnPaint(PaintEventArgs e){
+  if(!verifiedIcon){base.OnPaint(e);return;}
+  var g=e.Graphics;var old=g.SmoothingMode;g.SmoothingMode=SmoothingMode.AntiAlias;
+  try{
+   float side=Math.Max(1f,Math.Min(ClientSize.Width,ClientSize.Height)*0.82f),x=(ClientSize.Width-side)/2f,y=(ClientSize.Height-side)/2f;
+   var circle=new RectangleF(x,y,side,side);bool hc=SystemInformation.HighContrast;
+   using(var fill=new SolidBrush(hc?SystemColors.Highlight:Color.FromArgb(229,246,236)))g.FillEllipse(fill,circle);
+   using(var rim=new Pen(hc?SystemColors.WindowText:Color.FromArgb(198,231,211),Math.Max(1f,side/34f)))g.DrawEllipse(rim,circle);
+   using(var pen=new Pen(hc?SystemColors.HighlightText:PremiumTheme.Success,Math.Max(1.7f,side*.075f))){pen.StartCap=LineCap.Round;pen.EndCap=LineCap.Round;pen.LineJoin=LineJoin.Round;g.DrawLines(pen,new[]{new PointF(x+side*.30f,y+side*.51f),new PointF(x+side*.44f,y+side*.65f),new PointF(x+side*.71f,y+side*.35f)});}
+  }finally{g.SmoothingMode=old;}
+ }
+}
 internal sealed class ServiceTile:Control {
  readonly string mark;readonly Color accent;
  public ServiceTile(string value,Color color){mark=value;accent=color;SetStyle(ControlStyles.UserPaint|ControlStyles.AllPaintingInWmPaint|ControlStyles.OptimizedDoubleBuffer,true);TabStop=false;AccessibleRole=AccessibleRole.Graphic;AccessibleName=value=="A"?"Planning AGATT":value=="G"?"Google Agenda":"Dendreo";}
@@ -322,7 +338,7 @@ internal sealed class PremiumProgressBar:Control {
 }
 internal sealed class MainForm:Form {
  readonly Label status=new Label(),summary=new Label(),lastCheck=new Label(),buildInfo=new Label(),lastRun=new Label(),upcoming=new Label(); readonly ListBox historyList=new ListBox();
- readonly Label googleBadge=new Label(),agattBadge=new Label(),dendreoBadge=new Label();
+ readonly Label googleBadge=new ConnectionBadge(),agattBadge=new ConnectionBadge(),dendreoBadge=new ConnectionBadge();
  readonly List<Button> buttons=new List<Button>();
  readonly CheckBox reposCheck=new PremiumCheckBox();
  readonly Panel reposCard=new RoundedPanel(); Panel googleCard,agattCard,dendreoCard; Button syncButton; string syncMode="google-dendreo",agattUrl="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",dendreoBaseUrl="https://formation.pompiers-14.org/"; bool profileCompatible=true,setupPrompted,setupPending; string autoSyncMode="daily",autoSyncTime="07:00";
@@ -346,7 +362,7 @@ internal sealed class MainForm:Form {
  int displayedSyncProgress;
  int targetSyncProgress;
  static readonly Color Ink=PremiumTheme.Ink,Muted=PremiumTheme.Muted,Canvas=PremiumTheme.Canvas,SurfaceColor=PremiumTheme.Surface,Line=PremiumTheme.Line,Accent=PremiumTheme.Accent;
-  Panel header,reportCard,heroCard; Button settingsButton,historyButton,resultDetailsButton;string resultDetails=""; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
+  Panel header,reportCard,heroCard; Button settingsButton,historyButton,resultDetailsButton,modeButton;string resultDetails=""; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
  readonly ToolTip help=new PremiumToolTip(); bool layoutInProgress; float layoutScale=1f; public static float PreviewScale=1f; public static bool SyntheticDpi=false;static float fontFactor=1f;
  int D(float n){return Math.Max(0,(int)Math.Round(n*layoutScale));}
  int L(int pixels){return (int)Math.Round(pixels/layoutScale);}
@@ -383,6 +399,7 @@ internal sealed class MainForm:Form {
   modeCaption=TextLabel("UDSP 14",10,FontStyle.Regular,true);modeCaption.SetBounds(95,54,390,23);header.Controls.Add(modeCaption);
   settingsButton=new PillButton{Text="Paramètres",Glyph="settings",Subtle=true,Bounds=new Rectangle(684,28,132,36),Anchor=AnchorStyles.Top|AnchorStyles.Right};StyleButton(settingsButton);settingsButton.Click+=(o,e)=>ShowSettings(false);settingsButton.AccessibleDescription="Modifier les services et adresses enregistrés";help.SetToolTip(settingsButton,"Paramètres (Ctrl+,)");buttons.Add(settingsButton);header.Controls.Add(settingsButton);
     sectionTitle=TextLabel("Connexions",19,FontStyle.Bold);Controls.Add(sectionTitle);
+    modeButton=new PillButton{Text="Choisir le mode",Subtle=true,Name="modeSettingsButton",AccessibleName="Choisir les destinations de synchronisation"};StyleButton(modeButton);modeButton.Click+=(a,b)=>ShowSettings(false);help.SetToolTip(modeButton,"AGATT obligatoire ; Google Agenda ou Dendreo ou les deux.");buttons.Add(modeButton);Controls.Add(modeButton);
     heroCard=new RoundedPanel{BackColor=PremiumTheme.Background(PremiumTheme.Hero),AccessibleName="Votre planning"};Controls.Add(heroCard);
   heroEyebrow=TextLabel("SYNCHRONISATION",8,FontStyle.Bold,true);heroEyebrow.ForeColor=PremiumTheme.Text(PremiumTheme.HeroMuted);heroEyebrow.BackColor=Color.Transparent;heroCard.Controls.Add(heroEyebrow);
   heroTitle=TextLabel("Votre planning",25,FontStyle.Bold);heroTitle.ForeColor=PremiumTheme.Text(PremiumTheme.HeroText);heroTitle.BackColor=Color.Transparent;heroCard.Controls.Add(heroTitle);
@@ -489,7 +506,7 @@ internal sealed class MainForm:Form {
   var icon=new ServiceTile(mark,accent){Name="serviceIcon"};card.Controls.Add(icon);
   var nameLabel=TextLabel(name,12,FontStyle.Bold);nameLabel.Name="serviceName";card.Controls.Add(nameLabel);
   var role=TextLabel(action=="open-agatt"?"Source obligatoire":action=="google"?"Agenda personnel":"Agenda formateur",8,FontStyle.Regular,true);role.Name="serviceRole";card.Controls.Add(role);
-  card.Paint+=(sender,args)=>{if(SystemInformation.HighContrast||!badge.Visible)return;float k=Math.Max(1f,layoutScale);using(var b=new SolidBrush(badge.ForeColor))args.Graphics.FillEllipse(b,badge.Left-D(12),badge.Top+D(6),D(6),D(6));};
+  card.Paint+=(sender,args)=>{if(SystemInformation.HighContrast||!badge.Visible||ConnectionState(badge)==ConnectionVisualState.Verified)return;using(var b=new SolidBrush(badge.ForeColor))args.Graphics.FillEllipse(b,badge.Left-D(12),badge.Top+D(6),D(6),D(6));};
   badge.Text="Non vérifié";badge.Name="serviceBadge";badge.Font=Ui(10);badge.ForeColor=UiMuted;badge.AutoEllipsis=false;badge.TextAlign=ContentAlignment.TopLeft;badge.AccessibleName=name+" : état de connexion";card.Controls.Add(badge);
   Button button=new PillButton{Text="Se connecter",Name="serviceAction",Subtle=true};StyleButton(button);button.AccessibleName="Connecter "+name;button.Tag=badge;button.Click+=(s,e)=>{if(action=="open-agatt"&&button.Text=="Vérifier"){agattRetryAttempts=0;Call("status");}else Call(action);};buttons.Add(button);card.Controls.Add(button);
 
@@ -497,8 +514,15 @@ internal sealed class MainForm:Form {
  void LayoutService(Panel card,int width,int height){
   B(card.Controls["serviceIcon"],15,(height-48)/2,48,48);
   Label badge=(Label)card.Controls["serviceBadge"];bool showAction=ConnectionState(badge)!=ConnectionVisualState.Verified;int buttonWidth=width<380?112:124,buttonLeft=showAction?width-buttonWidth-14:width-12;card.Controls["serviceAction"].Visible=showAction&&!calendarPreview.Visible;
-  B(card.Controls["serviceName"],76,8,Math.Max(72,buttonLeft-86),24);B(card.Controls["serviceRole"],76,32,Math.Max(72,buttonLeft-86),18);
-  B(card.Controls["serviceBadge"],88,53,Math.Max(60,buttonLeft-98),height-57);
+  if(!showAction){
+   int badgeLeft=width-55,cy=(height-42)/2;
+   B(card.Controls["serviceName"],76,cy,Math.Max(60,badgeLeft-86),24);
+   B(card.Controls["serviceRole"],76,cy+24,Math.Max(60,badgeLeft-86),18);
+   B(card.Controls["serviceBadge"],badgeLeft,cy,40,40);
+  }else{
+   B(card.Controls["serviceName"],76,8,Math.Max(72,buttonLeft-86),24);B(card.Controls["serviceRole"],76,32,Math.Max(72,buttonLeft-86),18);
+   B(card.Controls["serviceBadge"],88,53,Math.Max(60,buttonLeft-98),height-57);
+  }
   bool d=false;
   B(card.Controls["serviceAction"],buttonLeft,d?7:(height-38)/2,buttonWidth,d?34:38);
 
@@ -524,11 +548,11 @@ internal sealed class MainForm:Form {
    if(!calendarPreview.Visible){heroCard.Visible=!busy;busyPanel.Visible=busy;}
    if(busy){B(busyPanel,x,heroY,cw,heroH);ArrangeBusy(cw);busyPanel.BringToFront();}
    int left=wide?(int)((cw-20)*.50):cw,right=wide?cw-left-20:cw,rx=wide?x+left+20:x;
-   B(sectionTitle,x,y,left,28);sectionTitle.Text="Connexions";
+   B(sectionTitle,x,y,Math.Max(110,left-146),28);sectionTitle.Text="Connexions";B(modeButton,x+left-140,y,140,28);modeButton.Visible=!calendarPreview.Visible;
    int top=y+(compact?30:34),cy=top;
    foreach(Panel card in new Panel[]{agattCard,googleCard,dendreoCard}){
     if(card==null)continue;bool active=card==agattCard||(card==googleCard&&syncMode!="dendreo-only")||(card==dendreoCard&&syncMode!="google-only");
-    if(active){int bw=left<380?112:124;Label serviceBadge=(Label)card.Controls["serviceBadge"];int badgeW=Math.Max(72,left-(ConnectionState(serviceBadge)==ConnectionVisualState.Verified?0:bw)-100);int ch=Math.Max(84,57+TextHeight(serviceBadge,Math.Max(60,badgeW-12),23));B(card,x,cy,left,ch);LayoutService(card,left,ch);cy+=ch+(compact?7:10);}
+    if(active){int bw=left<380?112:124;Label serviceBadge=(Label)card.Controls["serviceBadge"];int badgeW=Math.Max(72,left-(ConnectionState(serviceBadge)==ConnectionVisualState.Verified?0:bw)-100);int ch=ConnectionState(serviceBadge)==ConnectionVisualState.Verified?78:Math.Max(84,57+TextHeight(serviceBadge,Math.Max(60,badgeW-12),23));B(card,x,cy,left,ch);LayoutService(card,left,ch);cy+=ch+(compact?7:10);}
     if(!calendarPreview.Visible)card.Visible=active;
    }
    if(!busy&&syncMode!="google-only"){B(reposCard,x,cy,left,compact?48:56);B(reposCheck,16,compact?4:8,left-32,40);cy+=compact?53:66;}
@@ -638,7 +662,7 @@ internal sealed class MainForm:Form {
  enum ConnectionVisualState { Pending, Verified, Attention, Error }
  readonly Dictionary<Label,ConnectionVisualState> connectionStates=new Dictionary<Label,ConnectionVisualState>();
  ConnectionVisualState ConnectionState(Label label){ConnectionVisualState value;return connectionStates.TryGetValue(label,out value)?value:ConnectionVisualState.Pending;}
- void SetConnectionState(Label label,ConnectionVisualState state){connectionStates[label]=state;if(label.Parent!=null)label.Parent.Invalidate();}
+ void SetConnectionState(Label label,ConnectionVisualState state){connectionStates[label]=state;var badge=label as ConnectionBadge;if(badge!=null){badge.VerifiedIcon=state==ConnectionVisualState.Verified;help.SetToolTip(badge,badge.VerifiedIcon?"Connect\u00e9 et v\u00e9rifi\u00e9":label.Text);}if(label.Parent!=null)label.Parent.Invalidate();}
  bool RequiredConnectionsVerified(){return ConnectionState(agattBadge)==ConnectionVisualState.Verified&&(syncMode=="dendreo-only"||ConnectionState(googleBadge)==ConnectionVisualState.Verified)&&(syncMode=="google-only"||ConnectionState(dendreoBadge)==ConnectionVisualState.Verified);}
  void UpdateConnectionSummary(){
   Label[] required=syncMode=="google-only"?new[]{agattBadge,googleBadge}:syncMode=="dendreo-only"?new[]{agattBadge,dendreoBadge}:new[]{agattBadge,googleBadge,dendreoBadge};
@@ -939,13 +963,13 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    advancedFooter=()=>{developerCredit.Visible=selectedIndex==2;B(developerCredit,17,13,Math.Max(1,L(footer.ClientSize.Width)-160),38);defaults.Visible=selectedIndex==0;save.Visible=selectedIndex!=2;cancel.Text=selectedIndex==2?"Fermer":"Annuler";cancel.AccessibleName=cancel.Text;dialog.AcceptButton=selectedIndex==2?cancel:save;int width=L(footer.ClientSize.Width);B(cancel,selectedIndex==2?width-134:width-244,13,selectedIndex==2?117:100,38);};footer.Resize+=(a,b)=>advancedFooter();
    uninstallButton.Click+=(a,b)=>{if(previewPath!=null)return;if(ShowUninstallDialog()){dialog.Close();Application.Exit();}};
    var servicesScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};servicesPage.Controls.Add(servicesScroll);
-   var serviceHeading=TextLabel("Où synchroniser le planning AGATT ?",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);
+   var serviceHeading=TextLabel("Destinations de synchronisation",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);
    var modeGroup=new RoundedPanel{BackColor=UiSurface,AccessibleName="Mode de synchronisation"};servicesScroll.Controls.Add(modeGroup);
-   var googleMode=new PremiumRadioButton{Text="AGATT → Google Agenda",Font=Ui(11),AccessibleDescription="AGATT vers Google Agenda, sans Dendreo"};
-   var dendreoMode=new PremiumRadioButton{Text="AGATT → Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers Dendreo, sans compte Gmail"};
-   var bothMode=new PremiumRadioButton{Text="AGATT → Google Agenda et Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers les deux agendas"};
+   var googleMode=new PremiumRadioButton{Text="Google Agenda uniquement",Font=Ui(11),AccessibleDescription="AGATT vers Google Agenda, sans Dendreo"};
+   var dendreoMode=new PremiumRadioButton{Text="Dendreo uniquement",Font=Ui(11),AccessibleDescription="AGATT vers Dendreo, sans compte Gmail"};
+   var bothMode=new PremiumRadioButton{Text="Google Agenda et Dendreo",Font=Ui(11),AccessibleDescription="AGATT vers les deux agendas"};
    modeGroup.Controls.AddRange(new Control[]{googleMode,dendreoMode,bothMode});
-   var subMode=TextLabel("AGATT est requis dans les trois modes.",10,FontStyle.Regular,true);modeGroup.Controls.Add(subMode);FlowText(subMode);
+   var subMode=TextLabel("AGATT : source obligatoire",10,FontStyle.Bold);modeGroup.Controls.Add(subMode);FlowText(subMode);var modeHelp=TextLabel("Choisissez un agenda ou les deux. Votre choix est m\u00e9moris\u00e9.",9,FontStyle.Regular,true);modeGroup.Controls.Add(modeHelp);FlowText(modeHelp);
    googleMode.Checked=syncMode=="google-only";dendreoMode.Checked=syncMode=="dendreo-only";bothMode.Checked=!googleMode.Checked&&!dendreoMode.Checked;
    var addressHeading=TextLabel("Adresses des portails",15,FontStyle.Bold);servicesScroll.Controls.Add(addressHeading);
    var addresses=new RoundedPanel{BackColor=UiSurface,AccessibleName="Adresses des portails"};servicesScroll.Controls.Add(addresses);
@@ -956,7 +980,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    var agBox=new PremiumField{BackColor=UiCanvas};var deBox=new PremiumField{BackColor=UiCanvas};agBox.Controls.Add(ag);deBox.Controls.Add(de);addresses.Controls.AddRange(new Control[]{agLabel,agBox,deLabel,deBox,note});agBox.Resize+=(a,b)=>B(ag,9,6,L(agBox.ClientSize.Width)-18,20);deBox.Resize+=(a,b)=>B(de,9,6,L(deBox.ClientSize.Width)-18,20);
    googleMode.CheckedChanged+=(a,b)=>de.Enabled=!googleMode.Checked;
    defaults.Click+=(a,b)=>{ag.Text="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";de.Text="https://formation.pompiers-14.org/";};
-   Action layoutServices=()=>{int w=Math.Max(300,L(servicesScroll.ClientSize.Width)-56);int m=20;int y=-L(servicesScroll.AutoScrollPosition.Y);B(serviceHeading,m,8-y,w,27);B(modeGroup,m,40-y,w,132);B(googleMode,16,8,w-32,28);B(dendreoMode,16,38,w-32,28);B(bothMode,16,68,w-32,28);B(subMode,18,100,w-36,25);B(addressHeading,m,181-y,w,28);int noteH=TextHeight(note,w-32,24);B(addresses,m,214-y,w,145+noteH+8);B(agLabel,16,11,w-32,23);B(agBox,16,38,w-32,30);B(deLabel,16,77,w-32,23);B(deBox,16,104,w-32,30);B(note,16,141,w-32,noteH);servicesScroll.AutoScrollMinSize=new Size(0,D(214+145+noteH+12));};
+   Action layoutServices=()=>{int w=Math.Max(300,L(servicesScroll.ClientSize.Width)-56);int m=20;int y=-L(servicesScroll.AutoScrollPosition.Y);B(serviceHeading,m,8-y,w,27);B(modeGroup,m,40-y,w,151);B(subMode,18,8,w-36,23);B(googleMode,16,33,w-32,27);B(dendreoMode,16,60,w-32,27);B(bothMode,16,87,w-32,27);B(modeHelp,18,119,w-36,25);B(addressHeading,m,200-y,w,28);int noteH=TextHeight(note,w-32,24);B(addresses,m,233-y,w,145+noteH+8);B(agLabel,16,11,w-32,23);B(agBox,16,38,w-32,30);B(deLabel,16,77,w-32,23);B(deBox,16,104,w-32,30);B(note,16,141,w-32,noteH);servicesScroll.AutoScrollMinSize=new Size(0,D(233+145+noteH+12));};
    servicesScroll.Resize+=(a,b)=>layoutServices();
    var timingScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};timingPage.Controls.Add(timingScroll);
    var timingHeading=TextLabel("Synchronisation automatique",15,FontStyle.Bold);timingScroll.Controls.Add(timingHeading);
@@ -1109,7 +1133,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   if(response.ContainsKey("profile"))ApplyDeployment(response["profile"] as Dictionary<string,object>); bool google=syncMode=="dendreo-only"||Badge(googleBadge,"Google",response["googleStatus"] as Dictionary<string,object>);
   bool agatt=Badge(agattBadge,"AGATT",response["agattStatus"] as Dictionary<string,object>);
   bool dendreo=syncMode=="google-only"||Badge(dendreoBadge,"Dendreo",response["dendreoStatus"] as Dictionary<string,object>);
-  UpdateConnectionSummary();if(!profileCompatible){agattBadge.Text="Adresse à valider";googleBadge.Text="Non vérifié";dendreoBadge.Text="Non vérifié";reposCard.Enabled=false;}else reposCard.Enabled=true;
+  UpdateConnectionSummary();if(!profileCompatible){SetConnectionState(agattBadge,ConnectionVisualState.Pending);SetConnectionState(googleBadge,ConnectionVisualState.Pending);SetConnectionState(dendreoBadge,ConnectionVisualState.Pending);agattBadge.Text="Adresse à valider";googleBadge.Text="Non vérifié";dendreoBadge.Text="Non vérifié";reposCard.Enabled=false;}else reposCard.Enabled=true;
   lastCheck.Text=ScheduleSummary()+"\n"+(google&&agatt&&dendreo?"Connexions vérifiées le ":"Contrôle le ")+DateTime.Now.ToString("dd/MM à HH:mm");
   deferredStatusPending=Flag(response,"statusDeferred");deferredStatusTimer.Stop();if(deferredStatusPending){lastCheck.Text=ScheduleSummary()+"\nVérification en attente d'une opération en cours.";if(deferredStatusAttempts<24)deferredStatusTimer.Start();}else{deferredStatusAttempts=0;var agattState=Child(response,"agattStatus");if(agatt)agattRetryAttempts=0;else if(profileCompatible&&Flag(agattState,"temporary")&&agattRetryAttempts<2){lastCheck.Text=ScheduleSummary()+"\nNouvelle vérification automatique d'AGATT.";deferredStatusTimer.Start();}}
   ApplyActivity(response,false);
