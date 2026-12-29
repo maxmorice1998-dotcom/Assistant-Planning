@@ -1,4 +1,4 @@
-﻿param([string[]]$Scenarios=@('success','failure','wrongjournal','background','safe-old','ambiguous-old','locked-old','worker-old','dead-worker-old','success-worker'))
+﻿param([string[]]$Scenarios=@('success','failure','wrongjournal','background','safe-old','ambiguous-old','locked-old','worker-old','dead-worker-old','success-worker','busy-window'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated test only'}
@@ -65,8 +65,9 @@ $ErrorActionPreference='Stop';if(!(Test-Path "$Case\FIXTURE_ONLY")){exit 9};$dat
 function Progress($step,$pct,$err=''){[IO.File]::WriteAllText("$data\update-progress.json",(@{stage=$step;percent=$pct;error=$err;version='1.0.72';updatedAt=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json -Compress))}
 $end=(Get-Date).AddSeconds(6);while(!(Test-Path "$data\update.lock") -and (Get-Date) -lt $end){Start-Sleep -Milliseconds 60}
 if(!(Test-Path "$data\update.lock")){exit 3};$lock=Get-Content "$data\update.lock" -Raw|ConvertFrom-Json;if($lock.pid -ne $PID){exit 4}
-Progress 'Extraction des composants' 42
+if($Scenario -eq 'busy-window'){Progress 'Fermeture de la version précédente. Fermez les fenêtres AGATT ou Dendreo encore ouvertes.' 0}else{Progress 'Extraction des composants' 42}
 Start-Sleep -Seconds 12
+if($Scenario -eq 'busy-window'){Progress 'Des fenêtres sont encore ouvertes. Fermez AGATT ou Dendreo, puis rouvrez Assistant Planning. Version actuelle conservée.' 0 'FILES_BUSY';Remove-Item -LiteralPath "$data\update.lock";exit 1}
 if($Scenario -eq 'failure'){Progress 'Mise à jour reportée. Version actuelle conservée.' 0 'HEALTH_FAILED';Remove-Item -LiteralPath "$data\update.lock";exit 1}
 if($Scenario -in @('safe-old','ambiguous-old','locked-old','worker-old','dead-worker-old')){
  $hash=if($Scenario -eq 'ambiguous-old'){'0'*64}else{(Get-FileHash -LiteralPath "$install\SDIS-Collegues.exe").Hash}
@@ -103,7 +104,7 @@ Remove-Item -LiteralPath "$data\update.lock";exit 0
  $observer=$null;Wait-During {$script:observer=Get-CimInstance Win32_Process -Filter "Name='AssistantPlanning-UpdateLauncher.exe'"|Where-Object {$_.CommandLine -like "*--observe*" -and $_.CommandLine -like "*$desc*"}|Select-Object -First 1;return $null -ne $script:observer} 10
  $op=[Diagnostics.Process]::GetProcessById([int]$observer.ProcessId)
  Wait-During {$op.Refresh();return !$op.HasExited -and $op.MainWindowHandle -ne 0} 10
- Wait-During {try{$v=Get-Content "$data\update-progress.json" -Raw|ConvertFrom-Json;return $v.percent -eq 42}catch{return $false}} 7;Capture $op "$scenario-progress"
+ Wait-During {try{$v=Get-Content "$data\update-progress.json" -Raw|ConvertFrom-Json;return $v.percent -eq $(if($scenario -eq "busy-window"){0}else{42})}catch{return $false}} 7;Capture $op "$scenario-progress"
  # A deliberate close request must not terminate the active update presentation.
  [FixtureWindow]::PostMessage($op.MainWindowHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)|Out-Null;Start-Sleep -Milliseconds 300;$op.Refresh();if($op.HasExited){throw "Active progress unexpectedly closed; outcome $(Get-Content "$desc.outcome" -Raw -ErrorAction SilentlyContinue)"}
  if($scenario -eq 'success'){

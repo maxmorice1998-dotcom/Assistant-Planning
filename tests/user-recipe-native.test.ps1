@@ -64,7 +64,7 @@ foreach($scale in @(1.0,1.25,1.5,2.0)){
    }catch{$script:errorMessage=$_.Exception.Message}finally{$dialog.DialogResult=[Windows.Forms.DialogResult]::Cancel;$dialog.Close()}
   })
   $timer.Start()
-  try{$type.GetField('modeButton',$flags).GetValue($form).PerformClick()}finally{$timer.Stop();$timer.Dispose()}
+  try{$type.GetField('settingsButton',$flags).GetValue($form).PerformClick()}finally{$timer.Stop();$timer.Dispose()}
   Assert ($script:done -and !$script:errorMessage) ("Advanced draft test failed: "+$script:errorMessage)
   Assert ($type.GetField('syncMode',$flags).GetValue($form) -eq 'google-dendreo') 'Cancel modified configured mode'
   "PASS historical scope, disabled and blocked service counts, French dates and accents, conflict grouping, advanced save and cancel: DPI $scale"

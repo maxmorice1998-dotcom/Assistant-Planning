@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -108,8 +108,8 @@ internal static class AssistantPlanningUpdateLauncher {
    var header=new Label{Text="Assistant Planning",Font=new Font("Segoe UI",13,FontStyle.Bold),ForeColor=Ink,Location=new Point(24,18),AutoSize=true};
    title.Text="Installation de la version "+c.version;title.Font=new Font("Segoe UI",17,FontStyle.Bold);title.ForeColor=Ink;title.SetBounds(24,50,482,36);
    detail.Text="Préparation de l’installation…";detail.ForeColor=Muted;detail.SetBounds(24,88,482,46);detail.AccessibleName="Étape de mise à jour";
-   bar.Minimum=0;bar.Maximum=100;bar.Value=0;bar.Style=ProgressBarStyle.Continuous;bar.SetBounds(24,140,432,18);bar.AccessibleName="Progression de l’installation";
-   percent.Text="0 %";percent.ForeColor=Ink;percent.TextAlign=ContentAlignment.MiddleRight;percent.Font=new Font("Segoe UI",10,FontStyle.Bold);percent.SetBounds(462,136,44,26);
+   bar.Minimum=0;bar.Maximum=100;bar.Value=0;bar.Style=ProgressBarStyle.Marquee;bar.MarqueeAnimationSpeed=28;bar.SetBounds(24,140,432,18);bar.AccessibleName="Progression de l’installation";
+   percent.Text="…";percent.ForeColor=Ink;percent.TextAlign=ContentAlignment.MiddleRight;percent.Font=new Font("Segoe UI",10,FontStyle.Bold);percent.SetBounds(462,136,44,26);
    elapsed.Text="";elapsed.ForeColor=Muted;elapsed.SetBounds(24,169,482,24);
    foot.Text="L’application se rouvrira automatiquement après validation.";foot.ForeColor=Muted;foot.SetBounds(24,198,482,37);
    close.Text="Fermer";close.SetBounds(395,198,111,34);close.Visible=false;close.Click+=(s,e)=>Close();
@@ -146,6 +146,7 @@ internal static class AssistantPlanningUpdateLauncher {
   void ShowOnce(){if(shown)return;shown=true;Show();Activate();}
   void Failure(string text){
    terminal=true;ShowOnce();title.Text="Mise à jour non confirmée";title.ForeColor=Error;detail.Text=text;bar.Visible=false;percent.Visible=false;elapsed.Visible=false;foot.Text="Aucun redémarrage automatique.";foot.Visible=true;close.Visible=true;reopenOld.Visible=false;AcceptButton=close;
+   var lastProgress=Read(c.progress);if(CurrentProgress(c,lastProgress)&&Field(lastProgress,"error")=="FILES_BUSY"&&Field(lastProgress,"stage").StartsWith("Des fenêtres")){title.Text="Mise à jour reportée";title.ForeColor=Color.FromArgb(153,89,13);foot.Text="La mise à jour n’a pas été installée.";}
    if(helper.HasExited&&!String.IsNullOrEmpty(SafeOldVersion(c,helper.Id,helperCode))){
     title.Text="Mise à jour reportée";detail.Text="Le téléchargement de secours a échoué. L'ancienne version a été vérifiée : vous pouvez rouvrir Assistant Planning sans relancer la mise à jour.";foot.Visible=false;reopenOld.Visible=true;
    }
@@ -166,13 +167,13 @@ internal static class AssistantPlanningUpdateLauncher {
    try{
     if(!shown){bool parentClosed=c.parent==null;try{parentClosed=parentClosed||c.parent.HasExited;}catch{parentClosed=true;}if(parentClosed)ShowOnce();}
     if(terminal){if(started&&(DateTime.UtcNow-terminalAt).TotalMilliseconds>800)Close();return;}
-    var progress=Read(c.progress);int n;if(CurrentProgress(c,progress)){if(Int32.TryParse(Field(progress,"percent"),out n)&&n>=0&&n<=100){bar.Value=n;percent.Text=n+" %";}string step=Field(progress,"stage");if(!String.IsNullOrWhiteSpace(step)&&step.Length<300)detail.Text=step;}
+    var progress=Read(c.progress);int n;if(CurrentProgress(c,progress)){if(Int32.TryParse(Field(progress,"percent"),out n)&&n>=0&&n<=100){if(n==0){bar.Style=ProgressBarStyle.Marquee;percent.Text="…";}else{bar.Style=ProgressBarStyle.Continuous;bar.Value=n;percent.Text=n+" %";}}string step=Field(progress,"stage");if(!String.IsNullOrWhiteSpace(step)&&step.Length<300)detail.Text=step;}
     elapsed.Text="Temps écoulé : "+(DateTime.UtcNow-c.created).ToString(@"mm\:ss");
     if(!helper.HasExited)return;
     helperCode=helper.ExitCode;
     string validation=ValidationError(c,helper.Id,helperCode);try{AtomicNew(c.descriptor+".outcome",String.IsNullOrEmpty(validation)?"COMPLETED":validation);}catch{}if(validation!=""){Failure(HumanError(c));return;}
     // Health has succeeded, the exact version is installed, and lock/mutex have been released.
-    ShowOnce();terminal=true;terminalAt=DateTime.UtcNow;title.Text="Mise à jour terminée";title.ForeColor=Success;bar.Value=100;percent.Text="100 %";detail.Text="Version "+c.version+" vérifiée. Ouverture d’Assistant Planning…";
+    ShowOnce();terminal=true;terminalAt=DateTime.UtcNow;title.Text="Mise à jour terminée";title.ForeColor=Success;bar.Style=ProgressBarStyle.Continuous;bar.Value=100;percent.Text="100 %";detail.Text="Version "+c.version+" vérifiée. Ouverture d’Assistant Planning…";
     if(ApplicationAlreadyOpen(c)){detail.Text="Assistant Planning est déjà ouvert.";started=true;return;}
     // One restart per observed transaction. CreateNew is fail-closed, and the next startup skips update once.
     try{

@@ -1,6 +1,6 @@
-# Assistant Planning 1.0.86
+# Assistant Planning 1.0.87
 
-- Les portails de connexion AGATT et Dendreo suivent la taille réelle de la fenêtre Chromium, sans zone de test fixe. Fermez une ancienne fenêtre de connexion encore ouverte avant de la rouvrir.
-- Changez de mode sans relancer les connexions déjà vérifiées. Un service récemment vérifié demeure disponible ; un service réactivé dont la vérification est ancienne est contrôlé séparément.
-- Les vérifications de début de synchronisation restent obligatoires ; aucune modification des règles métier ni des données personnelles.
-- Régression testée avec le véritable navigateur Chromium embarqué, mode à trois services et pannes partielles.
+- Accueil simplifié : le raccourci Adresses est supprimé. Les liens AGATT et Dendreo restent dans Paramètres > Services.
+- Changer de mode conserve le résumé réel de la dernière synchronisation.
+- Lors des prochaines mises à jour, la phase de préparation affiche une progression indéterminée au lieu d’un faux 0 %. Si une fenêtre de connexion reste ouverte, le message précise quoi fermer et comment relancer.
+- Le report préserve l’ancienne version ; aucun changement des contrôles d’intégrité, de la restauration ou des données utilisateur.

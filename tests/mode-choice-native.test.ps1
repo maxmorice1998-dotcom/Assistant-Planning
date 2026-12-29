@@ -13,8 +13,9 @@ foreach($scale in @(1.0,1.25,1.5,2.0)){
  $form=[Activator]::CreateInstance($type,[object[]]@($true,$true));$form.Opacity=0
  try{
   $form.PreviewDesign('nominal');$form.Show();[Windows.Forms.Application]::DoEvents()
-  $button=$type.GetField('modeButton',$flags).GetValue($form)
-  Assert ($button.Visible -and $button.Enabled) 'Mode shortcut not discoverable'
+  $button=$type.GetField('settingsButton',$flags).GetValue($form)
+  Assert ($button.Visible -and $button.Enabled) 'Settings button not discoverable'
+  Assert (@($form.Controls.Find('modeSettingsButton',$true)).Count -eq 0) 'Redundant addresses shortcut exists'
   foreach($name in @('agattBadge','googleBadge','dendreoBadge')){
    $badge=$type.GetField($name,$flags).GetValue($form)
    Assert ($badge.VerifiedIcon -and $badge.AccessibleDescription.Length -gt 0 -and $badge.Text.Length -gt 0) 'Verified icon is not accessible'
@@ -42,7 +43,7 @@ foreach($scale in @(1.0,1.25,1.5,2.0)){
   })
   $timer.Start()
   try{$button.PerformClick()}finally{$timer.Stop();$timer.Dispose()}
-  Assert ($script:done -and !$script:errorMessage) ("Mode shortcut and settings failed: "+$script:errorMessage)
-  "PASS native mode shortcut, required source, three mutually exclusive destination choices, conditional address, accessible checks: scale $scale"
+  Assert ($script:done -and !$script:errorMessage) ("Settings failed: "+$script:errorMessage)
+  "PASS native settings button, required source, three mutually exclusive destination choices, conditional address, accessible checks: scale $scale"
  }finally{$form.Close();$form.Dispose()}
 }

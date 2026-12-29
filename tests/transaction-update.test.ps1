@@ -1,4 +1,4 @@
-param([ValidateSet("All","Core","Recovery")][string]$Group="All")
+﻿param([ValidateSet("All","Core","Recovery")][string]$Group="All")
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated transaction only'}
@@ -35,6 +35,17 @@ function Wait-Worker($worker,[int]$seconds=35){if(!$worker.WaitForExit($seconds*
 function Check-Old($f){Assert ((Get-FileHash "$($f.install)\SDIS-Collegues.exe").Hash -eq $f.oldHash) 'old exe lost';Assert ((Get-FileHash "$($f.install)\dependency.dll").Hash -eq $f.depHash) 'old dependency lost';Assert ((Get-FileHash "$($f.case)\user-data.json").Hash -eq $f.dataHash) 'user data changed'}
 function Check-Data($f){Assert ((Get-FileHash "$($f.case)\user-data.json").Hash -eq $f.dataHash) 'user data changed'}
 if($Group -ne "Recovery"){
+# Real helper with a fixture-only process holding the previous installation.
+foreach($caseName in @('browser-closes','browser-blocks')){
+ $f=Fixture $caseName;Pack $f;$blockSource=Join-Path $f.case 'block.cs';[IO.File]::WriteAllText($blockSource,'class Waiter {static void Main(){System.Threading.Thread.Sleep(60000);}}');$blockExe=Join-Path $f.install 'fixture-browser.exe';& $compiler /nologo /target:winexe /platform:x64 /out:$blockExe $blockSource;if($LASTEXITCODE){throw 'fixture blocker compile'}
+ $blocker=Start-Process -FilePath $blockExe -WindowStyle Hidden -PassThru;$worker=Start-Worker $f
+ try{
+  $until=(Get-Date).AddSeconds(18);$message=$null;do{try{$message=Get-Content (Join-Path $f.case 'update-progress.json') -Raw -Encoding UTF8|ConvertFrom-Json}catch{};if($message.stage -match 'Fermez les fen.tres AGATT ou Dendreo') {break};Start-Sleep -Milliseconds 200}while((Get-Date) -lt $until -and !$worker.HasExited)
+  Assert ($message.stage -match 'Fermez les fen.tres AGATT ou Dendreo' -and [int]$message.percent -eq 0) 'No explicit waiting-stage feedback from real helper'
+  if($caseName -eq 'browser-closes'){$blocker.Kill();$blocker.WaitForExit(3000)|Out-Null;$code=Wait-Worker $worker;Assert ($code -eq 0) 'Update did not resume after fixture closed';Check-Data $f;'PASS actual browser wait message, update resumed after blocker closed'}
+  else{$code=Wait-Worker $worker 40;Assert ($code -ne 0) 'Busy browser accepted';$message=Get-Content (Join-Path $f.case 'update-progress.json') -Raw -Encoding UTF8|ConvertFrom-Json;Assert ($message.error -eq 'FILES_BUSY' -and $message.stage -match 'Fermez AGATT ou Dendreo') 'Busy browser terminal message not actionable';Check-Old $f;'PASS actual busy browser deferred with clear retry message, old tree and user data intact'}
+ }finally{if(!$blocker.HasExited){$blocker.Kill();$blocker.WaitForExit(5000)|Out-Null};$blocker.Dispose()}
+}
 $f=Fixture 'success';Pack $f;$code=Wait-Worker (Start-Worker $f);Assert ($code -eq 0) 'valid update failed';$j=Get-Content $f.journal -Raw|ConvertFrom-Json;Assert ($j.stage -eq 'completed' -and (Test-Path "$($j.backup)\dependency.dll")) 'backup missing or uncommitted';Check-Data $f;'PASS transaction health twice, old full backup retained, no task change'
 foreach($name in @('wrong-hash','disk-space','version-mismatch','package-incomplete','health-pre-fail','health-blocked','health-slow','health-wrong-nonce','health-wrong-version','sync-active','legacy-local-data','zip-traversal','zip-duplicate','zip-reserved','zip-long-path')){
  $behavior=switch($name){'health-pre-fail'{'return 8;'}'health-blocked'{'System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite);'}'health-slow'{'System.Threading.Thread.Sleep(4000);'}'health-wrong-nonce'{'Console.WriteLine("AP_HEALTH_OK "+a[1]+" invalid");return 0;'}'health-wrong-version'{'Console.WriteLine("AP_HEALTH_OK 1.0.66 "+a[2]);return 0;'} default{''}}
@@ -48,6 +59,17 @@ foreach($name in @('wrong-hash','disk-space','version-mismatch','package-incompl
 $f=Fixture 'health-post-fail' 'if(Environment.CurrentDirectory.EndsWith("installed"))return 8;';Pack $f;$code=Wait-Worker (Start-Worker $f);Assert ($code -ne 0) 'post health failed accepted';Check-Old $f;$j=Get-Content $f.journal -Raw|ConvertFrom-Json;Assert ($j.stage -eq 'recovered' -and $j.restoreAttempted) 'bounded auto-restore not recorded';'PASS post-install health failure restores exactly once'
 }
 if($Group -ne "Recovery"){
+# Real helper with a fixture-only process holding the previous installation.
+foreach($caseName in @('browser-closes','browser-blocks')){
+ $f=Fixture $caseName;Pack $f;$blockSource=Join-Path $f.case 'block.cs';[IO.File]::WriteAllText($blockSource,'class Waiter {static void Main(){System.Threading.Thread.Sleep(60000);}}');$blockExe=Join-Path $f.install 'fixture-browser.exe';& $compiler /nologo /target:winexe /platform:x64 /out:$blockExe $blockSource;if($LASTEXITCODE){throw 'fixture blocker compile'}
+ $blocker=Start-Process -FilePath $blockExe -WindowStyle Hidden -PassThru;$worker=Start-Worker $f
+ try{
+  $until=(Get-Date).AddSeconds(18);$message=$null;do{try{$message=Get-Content (Join-Path $f.case 'update-progress.json') -Raw -Encoding UTF8|ConvertFrom-Json}catch{};if($message.stage -match 'Fermez les fen.tres AGATT ou Dendreo') {break};Start-Sleep -Milliseconds 200}while((Get-Date) -lt $until -and !$worker.HasExited)
+  Assert ($message.stage -match 'Fermez les fen.tres AGATT ou Dendreo' -and [int]$message.percent -eq 0) 'No explicit waiting-stage feedback from real helper'
+  if($caseName -eq 'browser-closes'){$blocker.Kill();$blocker.WaitForExit(3000)|Out-Null;$code=Wait-Worker $worker;Assert ($code -eq 0) 'Update did not resume after fixture closed';Check-Data $f;'PASS actual browser wait message, update resumed after blocker closed'}
+  else{$code=Wait-Worker $worker 40;Assert ($code -ne 0) 'Busy browser accepted';$message=Get-Content (Join-Path $f.case 'update-progress.json') -Raw -Encoding UTF8|ConvertFrom-Json;Assert ($message.error -eq 'FILES_BUSY' -and $message.stage -match 'Fermez AGATT ou Dendreo') 'Busy browser terminal message not actionable';Check-Old $f;'PASS actual busy browser deferred with clear retry message, old tree and user data intact'}
+ }finally{if(!$blocker.HasExited){$blocker.Kill();$blocker.WaitForExit(5000)|Out-Null};$blocker.Dispose()}
+}
  # A prior completed journal and backup remain after uninstall with preservation.
  # The old executable in this case represents the stable version installed again.
  $f=Fixture 'reinstall-with-retained-journal';$oldBackup=$f.install+'.backup-'+[guid]::NewGuid().ToString('N');[IO.Directory]::CreateDirectory($oldBackup)|Out-Null;[IO.File]::WriteAllText((Join-Path $oldBackup 'opaque.txt'),'original retained backup');$priorHash=(Get-FileHash (Join-Path $oldBackup 'opaque.txt')).Hash

@@ -95,7 +95,7 @@ function New-FailureRecord([string]$Code) {
  $record['updatedAt']=(Get-Date).ToUniversalTime().ToString('o')
  return $record
 }
-function Wait-Closed(){ $until=(Get-Date).AddSeconds(30);while((Get-Date) -lt $until){if(!(Test-UpdateProcess $install)){return};Start-Sleep -Milliseconds 250};throw 'FILES_BUSY'}
+function Wait-Closed(){ $until=(Get-Date).AddSeconds(30);$notified=$false;$start=Get-Date;while((Get-Date) -lt $until){if(!(Test-UpdateProcess $install)){return};if(!$notified -and ((Get-Date)-$start).TotalSeconds -ge 2){Progress 'Fermeture de la version précédente. Fermez les fenêtres AGATT ou Dendreo encore ouvertes.' 0;$notified=$true};Start-Sleep -Milliseconds 250};throw 'FILES_BUSY'}
 $mutex=New-Object Threading.Mutex($false,'Local\AssistantPlanning.UpdateTransaction');$owned=$false;$state=$null;$errorCode='UPDATE_FAILED';$ok=$false
 try{
  try{$owned=$mutex.WaitOne(0)}catch [Threading.AbandonedMutexException]{$owned=$true}
@@ -167,7 +167,7 @@ try{
  if($_.Exception.Message -in $known){$errorCode=$_.Exception.Message}
  Log 'ERREUR' $errorCode
  if($state){try{Invoke-VerifiedRestore $state $install $journal $dataRoot -Automatic;Log 'OK' 'ancienne version restauree et verifiee';Progress 'Mise à jour reportée. Ancienne version conservée.' 0 $errorCode}catch{try{Set-TransactionStage $state $journal 'manual-required'}catch{};Log 'ERREUR' 'RECUPERATION_MANUELLE_REQUISE';Progress 'Restauration manuelle requise. Ne supprimez aucun dossier de sauvegarde.' 0 'RECOVERY_REQUIRED'}}
- else{if($owned -and (OwnsLock) -and $errorCode -in @('PACKAGE_INTEGRITY','PACKAGE_PATH','PACKAGE_PATH_TOO_LONG','PACKAGE_TOO_LARGE','DISK_SPACE','PACKAGE_INCOMPLETE','VERSION_MISMATCH','HEALTH_TIMEOUT','HEALTH_FAILED','LEGACY_LOCAL_DATA','FULL_FALLBACK_FAILED')){try{Write-AtomicJson (Join-Path $dataRoot "update-failed.json") (New-FailureRecord $errorCode)}catch{}};Progress 'Mise à jour reportée avant remplacement. Version actuelle conservée.' 0 $errorCode}
+ else{if($owned -and (OwnsLock) -and $errorCode -in @('PACKAGE_INTEGRITY','PACKAGE_PATH','PACKAGE_PATH_TOO_LONG','PACKAGE_TOO_LARGE','DISK_SPACE','PACKAGE_INCOMPLETE','VERSION_MISMATCH','HEALTH_TIMEOUT','HEALTH_FAILED','LEGACY_LOCAL_DATA','FULL_FALLBACK_FAILED')){try{Write-AtomicJson (Join-Path $dataRoot "update-failed.json") (New-FailureRecord $errorCode)}catch{}};if($errorCode -eq 'FILES_BUSY'){Progress 'Des fenêtres sont encore ouvertes. Fermez AGATT ou Dendreo, puis rouvrez Assistant Planning. Version actuelle conservée.' 0 $errorCode}else{Progress 'Mise à jour reportée avant remplacement. Version actuelle conservée.' 0 $errorCode}}
 }finally{
  if($owned -and (OwnsLock)){Remove-Item -LiteralPath $UpdateLock -Force -ErrorAction SilentlyContinue}
  if($owned){$mutex.ReleaseMutex()};$mutex.Dispose()
