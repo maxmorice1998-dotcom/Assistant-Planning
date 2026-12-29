@@ -2,12 +2,13 @@
 const test=require("node:test"),assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path"),vm=require("node:vm"),{PassThrough}=require("node:stream"),{EventEmitter}=require("node:events");
 const CHANNEL="https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/transactional-channel/update-manifest.json",TAG="transactional-stable",pkg=v=>"https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v"+v+"-transactional/AssistantPlanning-app.zip";
 function client(routes,settings={}){
- const calls=[],progress=[];
+ const calls=[],progress=[],requests=[];
  const https={get(url,options,callback){
   const req=new EventEmitter();req.destroy=error=>req.emit("error",error);
-  const address=String(url);calls.push(address);
+  const address=String(url);calls.push(address);requests.push({url:address,headers:{...options.headers}});
   queueMicrotask(()=>{
-   const route=routes[address];if(!route){req.emit("error",new Error("Unexpected URL "+address));return;}
+   const parsed=new URL(address),nonce=parsed.searchParams.get("_ap_nonce");const anchorRequest=parsed.origin+parsed.pathname===CHANNEL&&parsed.searchParams.size===1&&/^[a-f0-9]{32}$/.test(nonce||"");
+   const route=routes[address]||(anchorRequest?routes[CHANNEL]:null);if(!route){req.emit("error",new Error("Unexpected URL "+address));return;}
    const res=new PassThrough();res.statusCode=route.status||200;res.headers=route.headers||{};
    callback(res);if(route.cut){res.write(route.body||"");queueMicrotask(()=>res.destroy(new Error("network interrupted")));}else res.end(route.body||"");
   });return req;
@@ -15,7 +16,7 @@ function client(routes,settings={}){
  const rt={writeJson(name,value){if(name==="update-progress.json")progress.push({...value});},parseJson:JSON.parse,readProgramJson(name){return name==="app-version.json"?{version:"1.0.39"}:{manifestUrl:settings.manifestUrl||CHANNEL,channel:settings.channel||TAG};},dataDir:settings.dataDir||__dirname,dataPath:name=>path.join(settings.dataDir||__dirname,name)};
  const module={exports:{}};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","update-client.js"),"utf8"),{module,require:name=>name==="https"?https:name==="./runtime-config"?rt:name==="./operation-lock"?require("../operation-lock"):require(name),URL,Buffer,process,setTimeout:settings.setTimeout||setTimeout,console});
- return {api:module.exports,calls,progress};
+ return {api:module.exports,calls,progress,requests};
 }
 test("update check follows the GitHub manifest redirects and detects v40",async()=>{
  const {api,calls}=client({
@@ -166,4 +167,21 @@ test("interrupted differential download falls back once, and corrupted full fail
  const f=deltaFixture();f.routes[f.info.delta.url].cut=true;f.info.sha256="0".repeat(64);const {api,calls}=client(f.routes);const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));
  try{await assert.rejects(api.preparePackage(f.info,dir,{},async()=>{throw new Error("should not materialize");}),/SHA-256/);assert.deepEqual(calls,[f.info.delta.url,f.fullUrl]);}
  finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test("pinned manifest checks bypass stale cache with unique nonce; signed redirects and asset requests are unchanged",async()=>{
+ const signed="https://release-assets.githubusercontent.com/abc/manifest?sv=2026-01-01&sig=A%2FB%3D&se=2026-12-29T08%3A00%3A00Z";
+ const manifest={version:"1.0.40",channel:TAG,app:{url:pkg("1.0.40"),sha256:"a".repeat(64),size:7}};
+ const {api,calls,requests}=client({[CHANNEL]:{status:302,headers:{location:signed}},[signed]:{body:JSON.stringify(manifest)},[pkg("1.0.40")]:{body:"payload"}});
+ const first=await api.check(),second=await api.check();assert.equal(first.available,true);assert.equal(second.available,true);
+ const a=new URL(calls[0]),b=new URL(calls[2]);assert.equal(a.origin+a.pathname,CHANNEL);assert.equal(b.origin+b.pathname,CHANNEL);
+ assert.match(a.searchParams.get("_ap_nonce"),/^[a-f0-9]{32}$/);assert.match(b.searchParams.get("_ap_nonce"),/^[a-f0-9]{32}$/);assert.notEqual(a.searchParams.get("_ap_nonce"),b.searchParams.get("_ap_nonce"));assert.equal(a.searchParams.size,1);assert.equal(b.searchParams.size,1);
+ assert.equal(requests[0].headers["Cache-Control"],"no-cache");assert.equal(requests[2].headers["Cache-Control"],"no-cache");assert.equal(calls[1],signed);assert.equal(calls[3],signed);assert.equal(requests[1].headers["Cache-Control"],undefined);assert.equal(requests[3].headers["Cache-Control"],undefined);
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-manifest-cache-"));try{await api.download(first.downloadUrl,path.join(dir,"package.zip"),{trusted:true,expectedSize:7});assert.equal(calls[4],pkg("1.0.40"));assert.equal(requests[4].headers["Cache-Control"],undefined);assert.equal(new URL(calls[4]).search,"");}finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("manifest cache bypass cannot weaken the pinned config or trusted redirect restrictions",async()=>{
+ const bad=client({}, {manifestUrl:CHANNEL+"?_ap_nonce="+("a".repeat(32))});assert.equal((await bad.api.check()).available,false);assert.equal(bad.calls.length,0);
+ for(const location of ["https://fixture.invalid/manifest","https://objects.githubusercontent.com:8443/manifest","https://user@objects.githubusercontent.com/manifest","http://release-assets.githubusercontent.com/manifest","https://github.com/other/project/releases/download/manifest"]){
+  const c=client({[CHANNEL]:{status:302,headers:{location}}});assert.equal((await c.api.check()).available,false);assert.equal(c.calls.length,1);assert.equal(c.requests[0].headers["Cache-Control"],"no-cache");
+ }
 });
