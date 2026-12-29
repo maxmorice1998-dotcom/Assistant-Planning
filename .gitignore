@@ -136,3 +136,9 @@ support-status.json
 diagnostics-throttle.json
 diagnostic-status.json
 .security-test-*/
+assistant-planning-download-fixture-*/
+.native-delta-compile-diagnostic.ps1
+.observer-assembly.cs
+tests/delta-owner-benchmark-real.ps1
+
+.update-ui-fixture-*/

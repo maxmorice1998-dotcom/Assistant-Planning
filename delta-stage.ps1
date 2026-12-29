@@ -82,12 +82,140 @@ function Copy-DeltaStream([IO.Stream]$Source,[string]$Destination,$Entry) {
   $output.Flush($true)
  }finally{if($output){$output.Dispose()};$sha.Dispose();$Source.Dispose()}
 }
-function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$From,[string]$To,[string]$Sha,[long]$Size,[switch]$EmitProgress){
+
+function Initialize-NativeDeltaMaterializer {
+ if('AssistantPlanning.DeltaMaterializer' -as [type]){return $true}
+ if($script:nativeDeltaUnavailable){return $false}
+ try{
+ Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Collections.Generic;
+using System.Security.Cryptography;
+namespace AssistantPlanning {
+ public sealed class DeltaFile {
+  public string path {get;set;}
+  public long size {get;set;}
+  public string sha256 {get;set;}
+ }
+ public static class DeltaMaterializer {
+  static readonly StringComparer NameComparer=StringComparer.OrdinalIgnoreCase;
+  static string FullRoot(string root){return Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar;}
+  static string PhysicalPath(string fullRoot,string relative){
+   if(String.IsNullOrEmpty(relative)||relative.StartsWith("/")||relative.IndexOf('\\')>=0||relative.IndexOf(':')>=0)throw new IOException("DELTA_PATH");
+   foreach(string part in relative.Split('/'))if(part.Length==0||part=="."||part=="..")throw new IOException("DELTA_PATH");
+   string path=Path.GetFullPath(Path.Combine(fullRoot,relative.Replace('/',Path.DirectorySeparatorChar)));
+   if(!path.StartsWith(fullRoot,StringComparison.OrdinalIgnoreCase)||path.Length>250)throw new IOException("DELTA_PATH");
+   return path;
+  }
+  static Dictionary<string,DeltaFile> Map(DeltaFile[] entries){
+   var map=new Dictionary<string,DeltaFile>(NameComparer);long bytes=0;
+   foreach(DeltaFile e in entries){
+    if(e==null||e.size<0||e.size>536870912||String.IsNullOrEmpty(e.sha256)||e.sha256.Length!=64||map.ContainsKey(e.path))throw new IOException("DELTA_INVENTORY");
+    map.Add(e.path,e);bytes+=e.size;
+    if(map.Count>20000||bytes>2147483648L)throw new IOException("DELTA_INVENTORY_LIMIT");
+   }
+   if(map.Count==0)throw new IOException("DELTA_EMPTY");return map;
+  }
+  static void Shape(string root,Dictionary<string,DeltaFile> expected,string error){
+   string full=FullRoot(root);
+   if((File.GetAttributes(root)&FileAttributes.ReparsePoint)!=0)throw new IOException(error);
+   var pending=new Stack<string>();pending.Push(root);var seen=new HashSet<string>(NameComparer);
+   while(pending.Count>0){
+    foreach(string entry in Directory.EnumerateFileSystemEntries(pending.Pop())){
+     FileAttributes attrs=File.GetAttributes(entry);if((attrs&FileAttributes.ReparsePoint)!=0)throw new IOException(error);
+     if((attrs&FileAttributes.Directory)!=0){pending.Push(entry);continue;}
+     string path=Path.GetFullPath(entry);if(!path.StartsWith(full,StringComparison.OrdinalIgnoreCase))throw new IOException(error);
+     string rel=path.Substring(full.Length).Replace('\\','/');DeltaFile e;
+     if(!expected.TryGetValue(rel,out e)||!String.Equals(e.path,rel,StringComparison.Ordinal)||!seen.Add(rel)||new FileInfo(path).Length!=e.size)throw new IOException(error);
+    }
+   }
+   if(seen.Count!=expected.Count)throw new IOException(error);
+  }
+  static bool Equal(DeltaFile a,DeltaFile b){
+   return a!=null&&b!=null&&a.size==b.size&&String.Equals(a.path,b.path,StringComparison.Ordinal)&&String.Equals(a.sha256,b.sha256,StringComparison.OrdinalIgnoreCase);
+  }
+  static Stream ReadBase(string path){
+   if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new IOException("DELTA_BASE_MISMATCH");
+   return new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read,131072,FileOptions.SequentialScan);
+  }
+  static void VerifyAndCopy(Stream input,Stream output,DeltaFile expected,byte[] buffer,string error){
+   using(var sha=SHA256.Create()){
+    long count=0;int n;while((n=input.Read(buffer,0,buffer.Length))>0){
+     count+=n;if(count>expected.size)throw new IOException(error);
+     sha.TransformBlock(buffer,0,n,buffer,0);if(output!=null)output.Write(buffer,0,n);
+    }
+    sha.TransformFinalBlock(buffer,0,0);
+    if(count!=expected.size||!String.Equals(BitConverter.ToString(sha.Hash).Replace("-",""),expected.sha256,StringComparison.OrdinalIgnoreCase))throw new IOException(error);
+   }
+  }
+  public static void Build(string zip,string root,string stage,DeltaFile[] from,DeltaFile[] to,string shaExpected,long sizeExpected,Action<int> report){
+   if(Directory.Exists(stage)||File.Exists(stage))throw new IOException("DELTA_STAGE_EXISTS");
+   if((File.GetAttributes(zip)&FileAttributes.ReparsePoint)!=0)throw new IOException("DELTA_HASH");
+   string baseRoot=FullRoot(root),stageRoot=FullRoot(stage);
+   if(stageRoot.StartsWith(baseRoot,StringComparison.OrdinalIgnoreCase)||baseRoot.StartsWith(stageRoot,StringComparison.OrdinalIgnoreCase))throw new IOException("DELTA_STAGE_ROOT");
+   var baseMap=Map(from);var targetMap=Map(to);
+   byte[] buffer=new byte[131072];long total=0L;foreach(DeltaFile e in to)total+=e.size;
+   using(var zipStream=new FileStream(zip,FileMode.Open,FileAccess.Read,FileShare.Read,131072,FileOptions.SequentialScan)){
+    if(zipStream.Length!=sizeExpected)throw new IOException("DELTA_HASH");
+    using(var sha=SHA256.Create()){if(!String.Equals(BitConverter.ToString(sha.ComputeHash(zipStream)).Replace("-",""),shaExpected,StringComparison.OrdinalIgnoreCase))throw new IOException("DELTA_HASH");}
+    zipStream.Position=0;
+    using(var archive=new ZipArchive(zipStream,ZipArchiveMode.Read,false)){
+     Shape(root,baseMap,"DELTA_BASE_MISMATCH");
+     // Removed and changed base files are verified; reused files are verified while copying.
+     foreach(DeltaFile old in from){DeltaFile next;if(!targetMap.TryGetValue(old.path,out next)||!Equal(old,next)){
+      using(Stream input=ReadBase(PhysicalPath(baseRoot,old.path)))VerifyAndCopy(input,null,old,buffer,"DELTA_BASE_MISMATCH");
+     }}
+     var drive=new DriveInfo(Path.GetPathRoot(stage));if(drive.AvailableFreeSpace<total+134217728L)throw new IOException("DELTA_DISK_SPACE");
+     Directory.CreateDirectory(stage);var dirs=new HashSet<string>(NameComparer);
+     long copied=0;int last=-1;
+     foreach(DeltaFile next in to){
+      string destination=PhysicalPath(stageRoot,next.path),dir=Path.GetDirectoryName(destination);
+      if(dirs.Add(dir))Directory.CreateDirectory(dir);
+      DeltaFile old;bool reused=baseMap.TryGetValue(next.path,out old)&&Equal(old,next);
+      Stream source;
+      if(reused)source=ReadBase(PhysicalPath(baseRoot,old.path));
+      else {ZipArchiveEntry entry=archive.GetEntry("files/"+next.path);if(entry==null||entry.Length!=next.size)throw new IOException("DELTA_MISSING_ENTRY");source=entry.Open();}
+      using(source)using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,FileOptions.SequentialScan)){
+       VerifyAndCopy(source,output,next,buffer,reused?"DELTA_BASE_MISMATCH":"DELTA_TARGET_MISMATCH");
+       output.Flush(true);
+      }
+      copied+=next.size;int percent=total==0?100:(int)(100*copied/total);
+      if(report!=null&&percent>last){report(percent);last=percent;}
+     }
+     Shape(stage,targetMap,"DELTA_TARGET_MISMATCH");
+    }
+   }
+  }
+ }
+}
+'@ -ReferencedAssemblies System.dll,System.Core.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll -ErrorAction Stop
+ return $true
+ }catch{$script:nativeDeltaUnavailable=$true;return $false}
+}
+function Convert-NativeDeltaEntries($Entries){
+ $list=New-Object 'System.Collections.Generic.List[AssistantPlanning.DeltaFile]'
+ foreach($e in @($Entries)){$r=New-Object AssistantPlanning.DeltaFile;$r.path=[string]$e.path;$r.size=[long]$e.size;$r.sha256=[string]$e.sha256;$list.Add($r)}
+ return ,$list.ToArray()
+}
+function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$From,[string]$To,[string]$Sha,[long]$Size,[switch]$EmitProgress,[scriptblock]$ProgressCallback,[switch]$ForceLegacy){
  Assert-DeltaHash $Zip $Sha $Size
  if(Test-Path -LiteralPath $Stage){throw 'DELTA_STAGE_EXISTS'}
  $archive=[IO.Compression.ZipFile]::OpenRead($Zip)
  try{
   $d=Read-DeltaPlan $archive $From $To
+  if(!$ForceLegacy -and (Initialize-NativeDeltaMaterializer)){
+   $version=Get-Content -LiteralPath (Join-Path $Root 'app-version.json') -Raw|ConvertFrom-Json
+   if($version.version -cne $From){throw 'DELTA_BASE_MISMATCH'}
+   $fromEntries=Convert-NativeDeltaEntries $d.plan.base;$toEntries=Convert-NativeDeltaEntries $d.plan.target
+   $callback=$null;if($ProgressCallback){$callback=[Action[int]]$ProgressCallback}elseif($EmitProgress){$callback=[Action[int]]{param($progress)[Console]::WriteLine('DELTA_PROGRESS '+$progress)}}
+   # Keep the original ZIP handle open while the native scanner revalidates the
+   # compressed bytes and copies every target stream. A native failure propagates;
+   # only unavailable compilation can use the tested PowerShell fallback.
+   [AssistantPlanning.DeltaMaterializer]::Build($Zip,$Root,$Stage,$fromEntries,$toEntries,$Sha,$Size,$callback)
+   return
+  }
   $version=Get-Content -LiteralPath (Join-Path $Root 'app-version.json') -Raw|ConvertFrom-Json
   if($version.version -cne $From -or !(Test-DeltaTreeShape $Root $d.base)){throw 'DELTA_BASE_MISMATCH'}
   # Base files not reused still need their exact SHA verified; reused files
@@ -108,7 +236,7 @@ function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$Fro
     if(!$source.StartsWith($baseRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'DELTA_PATH'}
     try{Copy-DeltaStream ([IO.File]::OpenRead($source)) $destination $e}catch{if($_.Exception.Message -like '*DELTA_TARGET_MISMATCH*'){throw 'DELTA_BASE_MISMATCH'};throw}
    }
-   $copied+=[long]$e.size;if($EmitProgress -and $total -gt 0){$pct=[int][Math]::Floor(100*$copied/$total);if($pct -gt $last){Write-Output ("DELTA_PROGRESS "+$pct);$last=$pct}}
+   $copied+=[long]$e.size;if(($EmitProgress -or $ProgressCallback) -and $total -gt 0){$pct=[int][Math]::Floor(100*$copied/$total);if($pct -gt $last){if($ProgressCallback){& $ProgressCallback $pct}else{Write-Output ("DELTA_PROGRESS "+$pct)};$last=$pct}}
   }
   if(!(Test-DeltaTreeShape $Stage $d.target)){throw 'DELTA_TARGET_MISMATCH'}
  }finally{$archive.Dispose()}

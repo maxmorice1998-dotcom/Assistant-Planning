@@ -1,10 +1,11 @@
-﻿param([string[]]$Scenarios=@('success','failure','wrongjournal','background'))
+﻿param([string[]]$Scenarios=@('success','failure','wrongjournal','background','safe-old','ambiguous-old','locked-old'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated test only'}
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
+using System.Text;
 using System.Runtime.InteropServices;
 public static class FixtureWindow {
  [StructLayout(LayoutKind.Sequential)]public struct Rect{public int L,T,R,B;}
@@ -12,6 +13,21 @@ public static class FixtureWindow {
  [DllImport("user32.dll")]public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
  [DllImport("user32.dll")]public static extern bool PostMessage(IntPtr h,uint msg,IntPtr wp,IntPtr lp);
  [DllImport("user32.dll")]public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
+ public delegate bool EnumCallback(IntPtr h,IntPtr data);
+ [DllImport("user32.dll")]static extern bool EnumChildWindows(IntPtr parent,EnumCallback callback,IntPtr data);
+ [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")]static extern bool IsWindowEnabled(IntPtr h);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern int GetClassName(IntPtr h,StringBuilder name,int n);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)]static extern IntPtr SendMessageTimeout(IntPtr h,uint msg,IntPtr wp,StringBuilder lp,uint flags,uint timeout,out IntPtr result);
+ public static IntPtr FindExactButton(IntPtr parent,string text){
+  IntPtr found=IntPtr.Zero;
+  EnumChildWindows(parent,delegate(IntPtr h,IntPtr ignored){
+   if(!IsWindowVisible(h)||!IsWindowEnabled(h))return true;
+   var cls=new StringBuilder(160);GetClassName(h,cls,cls.Capacity);if(cls.ToString().IndexOf("BUTTON",StringComparison.OrdinalIgnoreCase)<0)return true;
+   var value=new StringBuilder(256);IntPtr result;if(SendMessageTimeout(h,0x000D,(IntPtr)value.Capacity,value,2,1000,out result)==IntPtr.Zero)return true;
+   if(value.ToString()==text){found=h;return false;}return true;
+  },IntPtr.Zero);return found;
+ }
 }
 '@
 [FixtureWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))|Out-Null
@@ -26,7 +42,7 @@ foreach($scenario in $Scenarios){
  $parentSrc=@'
 using System;using System.IO;using System.Threading;
 [assembly:System.Reflection.AssemblyFileVersion("1.0.71.0")]
-class Parent {static int Main(){string data=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"SDIS-Bot-Collegues");if(!File.Exists(Path.Combine(Path.GetDirectoryName(data),"FIXTURE_ONLY")))return 9;while(!File.Exists(Path.Combine(data,"parent-exit")))Thread.Sleep(60);return 0;}}
+class Parent {static int Main(string[] args){string data=Path.Combine(Environment.GetEnvironmentVariable("LOCALAPPDATA"),"SDIS-Bot-Collegues");if(!File.Exists(Path.Combine(Path.GetDirectoryName(data),"FIXTURE_ONLY")))return 9;if(args.Length==1&&args[0]=="--skip-update"){File.AppendAllText(Path.Combine(data,"restart-proof"),String.Join(" ",args)+"\n");return 0;}while(!File.Exists(Path.Combine(data,"parent-exit")))Thread.Sleep(60);return 0;}}
 '@
  $newSrc=@'
 using System;using System.IO;using System.Threading;
@@ -38,7 +54,7 @@ class NewApp {static int Main(string[] args){string data=Path.Combine(Environmen
  & $compiler /nologo /target:winexe /platform:x64 /out:"$case\new.exe" "$case\new.cs";if($LASTEXITCODE){throw 'new compile'}
  [IO.File]::WriteAllText("$install\app-version.json",'{"version":"1.0.71"}')
  $env:LOCALAPPDATA=$case
- $parent=Start-Process -FilePath "$install\SDIS-Collegues.exe" -WorkingDirectory $install -PassThru
+ $parent=Start-Process -FilePath "$install\SDIS-Collegues.exe" -WorkingDirectory $install -WindowStyle Hidden -PassThru
  $parent.Refresh()
  $token=[guid]::NewGuid().ToString('N');$desc="$temp\presentation.json";$launch="$temp\handoff.cmdline";$helper="$temp\fixture-helper.ps1"
  $json=[ordered]@{token=$token;installRoot=$install;dataRoot=$data;version='1.0.72';createdAt=[DateTime]::UtcNow.ToString('o');parentPid=[string]$parent.Id;parentStartTicks=[string]$parent.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json -Compress
@@ -52,6 +68,13 @@ if(!(Test-Path "$data\update.lock")){exit 3};$lock=Get-Content "$data\update.loc
 Progress 'Extraction des composants' 42
 Start-Sleep -Seconds 12
 if($Scenario -eq 'failure'){Progress 'Mise à jour reportée. Version actuelle conservée.' 0 'HEALTH_FAILED';Remove-Item -LiteralPath "$data\update.lock";exit 1}
+if($Scenario -in @('safe-old','ambiguous-old','locked-old')){
+ $hash=if($Scenario -eq 'ambiguous-old'){'0'*64}else{(Get-FileHash -LiteralPath "$install\SDIS-Collegues.exe").Hash}
+ $record=@{schema=2;install=$install;expectedVersion='1.0.72';pid=$PID;stage='failed-before-replace';errorCode='FULL_FALLBACK_FAILED';safeToReopen=$true;oldHealthy=$true;oldVersion='1.0.71';oldExeSha256=$hash;oldManifestSha256=('a'*64);proofAt=[DateTime]::UtcNow.ToString('o');updatedAt=[DateTime]::UtcNow.ToString('o')}
+ [IO.File]::WriteAllText("$data\update-failed.json",($record|ConvertTo-Json -Compress))
+ if($Scenario -eq 'locked-old'){[IO.File]::WriteAllText("$data\sync.lock",'fixture lock')}
+ Progress 'Mise à jour reportée. Version actuelle conservée.' 0 'FULL_FALLBACK_FAILED';Remove-Item -LiteralPath "$data\update.lock";exit 1
+}
 Progress 'Contrôle du démarrage installé' 94
 Start-Sleep -Seconds 2
 if($Scenario -eq 'background'){Remove-Item -LiteralPath "$data\update.lock";exit 0}
@@ -63,7 +86,7 @@ Remove-Item -LiteralPath "$data\update.lock";exit 0
 '@
  [IO.File]::WriteAllText($helper,$script,[Text.UTF8Encoding]::new($true));$line='"'+$ps+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$helper+'" -Case "'+$case+'" -Scenario '+$scenario;[IO.File]::WriteAllText($launch,$line)
  $args=@('"'+$launch+'"');if($scenario -ne 'background'){$args+=('"'+$desc+'"')}
- $starter=Start-Process -FilePath "$temp\AssistantPlanning-UpdateLauncher.exe" -ArgumentList $args -WorkingDirectory $temp -PassThru
+ $starter=Start-Process -FilePath "$temp\AssistantPlanning-UpdateLauncher.exe" -ArgumentList $args -WorkingDirectory $temp -WindowStyle Hidden -PassThru
  if(!$starter.WaitForExit(7000)){throw 'launcher did not return'};if($starter.ExitCode -ne 0){throw "Native launcher rejected $scenario : $($starter.ExitCode)"}
  if(!(Test-Path "$launch.pid")){throw 'No helper PID'};$helperPid=[int](Get-Content "$launch.pid" -Raw)
  [IO.File]::WriteAllText("$data\update.lock",(@{type='update';pid=$helperPid;date=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json -Compress))
@@ -90,8 +113,19 @@ Remove-Item -LiteralPath "$data\update.lock";exit 0
   Wait-During {!(Test-Path "$data\update.lock")} 30;Start-Sleep -Milliseconds 900;$op.Refresh()
   if($op.HasExited -or (Test-Path "$data\restart-proof") -or (Test-Path "$desc.restart")){throw 'Failure presentation or no-restart guard violated'}
   Capture $op "$scenario-terminal"
-  [FixtureWindow]::PostMessage($op.MainWindowHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)|Out-Null
-  if(!$op.WaitForExit(5000)){throw 'Failure window not closeable'}
-  "PASS ${scenario}: terminal error visible, no restart"
+  $reopen=[FixtureWindow]::FindExactButton($op.MainWindowHandle,"Rouvrir l'application")
+  if($scenario -eq 'safe-old'){
+   if($reopen -eq [IntPtr]::Zero){throw 'Verified previous version did not offer reopen'}
+   if(![FixtureWindow]::PostMessage($reopen,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Exact WinForms button could not be clicked'}
+   Wait-During {Test-Path "$data\restart-proof"} 10
+   if((Get-Content "$data\restart-proof" -Raw).Trim() -ne '--skip-update' -or (Get-Content "$desc.restart-old" -Raw) -ne $token -or (Test-Path "$desc.restart")){throw 'Old reopen not unique or skip flag missing'}
+   if(!$op.WaitForExit(5000)){throw 'Old reopen presentation did not close'}
+   "PASS safe-old: explicit accessible button only, one restart --skip-update after proof"
+  }else{
+   if($reopen -ne [IntPtr]::Zero){throw 'Ambiguous or unrelated failure offered old reopen'}
+   [FixtureWindow]::PostMessage($op.MainWindowHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)|Out-Null
+   if(!$op.WaitForExit(5000)){throw 'Failure window not closeable'}
+   "PASS ${scenario}: terminal error visible, no restart/reopen"
+  }
  }
 }

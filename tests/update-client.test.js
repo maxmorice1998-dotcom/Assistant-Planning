@@ -185,3 +185,23 @@ test("manifest cache bypass cannot weaken the pinned config or trusted redirect 
   const c=client({[CHANNEL]:{status:302,headers:{location}}});assert.equal((await c.api.check()).available,false);assert.equal(c.calls.length,1);assert.equal(c.requests[0].headers["Cache-Control"],"no-cache");
  }
 });
+
+test("transaction owner receives verified delta without separate materialization",async()=>{
+ const f=deltaFixture(),{api,calls}=client(f.routes),dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));
+ try{let callsToMaterialize=0;const prepared=await api.preparePackage(f.info,dir,{},async()=>{callsToMaterialize++;throw new Error("must not prepare outside helper");},"1.0.39",true);assert.equal(callsToMaterialize,0);assert.equal(prepared.usedDelta,true);assert.equal(prepared.deltaMode,true);assert.equal(prepared.deltaStage,"");assert.deepEqual(calls,[f.info.delta.url]);assert.equal(fs.existsSync(path.join(dir,"prepared-stage")),false);}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("transaction owner mode still falls back before handoff on corrupt download",async()=>{
+ const f=deltaFixture(),dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));f.info.delta.sha256="0".repeat(64);const {api,calls}=client(f.routes);
+ try{const prepared=await api.preparePackage(f.info,dir,{},async()=>{throw new Error("must not materialize");},"1.0.39",true);assert.equal(prepared.usedDelta,false);assert.equal(prepared.deltaMode,false);assert.deepEqual(calls,[f.info.delta.url,f.fullUrl]);assert.deepEqual(fs.readFileSync(prepared.selected),f.fullBody);}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test("impossible full fallback suspends automatic retry for same version, newer remains eligible",async()=>{
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-fallback-block-"));try{
+ fs.writeFileSync(path.join(dir,"update-failed.json"),JSON.stringify({stage:"failed-before-replace",expectedVersion:"1.0.40",errorCode:"FULL_FALLBACK_FAILED",safeToReopen:true}));
+ const route=v=>({[CHANNEL]:{body:JSON.stringify({version:v,channel:TAG,app:{url:pkg(v),sha256:"a".repeat(64),size:5}})}});
+ const same=client(route("1.0.40"),{dataDir:dir});const checked=await same.api.check();assert.equal(checked.available,false);assert.equal(checked.warning,true);assert.match(checked.message,/secours impossible/);await assert.rejects(same.api.install({available:true,version:"1.0.40"}),/suspendue/);assert.equal(same.calls.length,1);
+ const newer=client(route("1.0.41"),{dataDir:dir});assert.equal((await newer.api.check()).available,true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

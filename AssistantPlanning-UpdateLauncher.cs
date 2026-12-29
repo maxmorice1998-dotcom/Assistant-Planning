@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -59,6 +59,27 @@ internal static class AssistantPlanningUpdateLauncher {
  }
  static bool Completed(Context c,int helperPid,int exitCode){return ValidationError(c,helperPid,exitCode)=="";}
  static bool ApplicationAlreadyOpen(Context c){foreach(Process p in Process.GetProcessesByName("SDIS-Collegues"))try{if(!p.HasExited&&Same(p.MainModule.FileName,c.exe))return true;}catch{}finally{p.Dispose();}return false;}
+
+ static string FileSha256(string file){using(var sha=System.Security.Cryptography.SHA256.Create())using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");}}
+ static string SafeOldVersion(Context c,int helperPid,int exitCode){
+  if(exitCode==0||File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock")))return "";
+  var p=Read(c.progress);var f=Read(Path.Combine(c.data,"update-failed.json"));var journal=Read(c.journal);
+  if(!CurrentProgress(c,p)||Field(p,"error")!="FULL_FALLBACK_FAILED"||Field(f,"errorCode")!="FULL_FALLBACK_FAILED"||
+     Field(f,"stage")!="failed-before-replace"||Field(f,"expectedVersion")!=c.version||Field(f,"pid")!=helperPid.ToString()||!Same(Field(f,"install"),c.install)||
+     !String.Equals(Field(f,"safeToReopen"),"true",StringComparison.OrdinalIgnoreCase)||!String.Equals(Field(f,"oldHealthy"),"true",StringComparison.OrdinalIgnoreCase))return "";
+  if(File.Exists(c.journal)&&(journal==null||!(Field(journal,"stage")=="completed"||Field(journal,"stage")=="recovered"||Field(journal,"stage")=="failed-before-replace")))return "";
+  string v=Field(f,"oldVersion"),hash=Field(f,"oldExeSha256");DateTime proof;
+  if(!Regex.IsMatch(v,@"^\d+\.\d+\.\d+$")||!Regex.IsMatch(hash,@"^[a-fA-F0-9]{64}$")||!Regex.IsMatch(Field(f,"oldManifestSha256"),@"^[a-fA-F0-9]{64}$")||
+     !DateTime.TryParse(Field(f,"proofAt"),null,System.Globalization.DateTimeStyles.RoundtripKind,out proof)||
+     proof.ToUniversalTime()<c.created.AddSeconds(-2)||DateTime.UtcNow-proof.ToUniversalTime()>TimeSpan.FromMinutes(5)||proof.ToUniversalTime()>DateTime.UtcNow.AddSeconds(5))return "";
+  try{
+   if(new Version(v).CompareTo(new Version(c.version))>=0||Field(Read(Path.Combine(c.install,"app-version.json")),"version")!=v||
+      !File.Exists(c.exe)||FileVersionInfo.GetVersionInfo(c.exe).FileVersion!=v+".0"||!String.Equals(FileSha256(c.exe),hash,StringComparison.OrdinalIgnoreCase)||
+      !MutexFree("Local\\AssistantPlanning.UpdateTransaction")||ApplicationAlreadyOpen(c))return "";
+   if(File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock")))return "";
+   return v;
+  }catch{return "";}
+ }
  static string HumanError(Context c){var j=Read(c.journal);var p=Read(c.progress);string error=CurrentProgress(c,p)?Field(p,"error"):"";if(Field(j,"stage")=="manual-required"||error=="RECOVERY_REQUIRED")return "La restauration doit être vérifiée. Ne supprimez aucun fichier de sauvegarde. Contactez le support.";
   if(Field(j,"stage")=="recovered")return "La nouvelle version n’a pas pu démarrer. L’ancienne version a été restaurée et vérifiée. Vous pouvez la rouvrir manuellement.";
   if(CurrentProgress(c,p)&&error!=""){string message=Field(p,"stage");return String.IsNullOrWhiteSpace(message)?"La mise à jour n’a pas été confirmée. Ouvrez Assistant Planning manuellement après vérification.":message;}
@@ -66,7 +87,7 @@ internal static class AssistantPlanningUpdateLauncher {
  }
  sealed class ProgressWindow:Form {
   public readonly Label title=new Label(),detail=new Label(),percent=new Label(),elapsed=new Label(),foot=new Label();
-  public readonly ProgressBar bar=new ProgressBar();public readonly Button close=new Button();
+  public readonly ProgressBar bar=new ProgressBar();public readonly Button close=new Button(),reopenOld=new Button();
   readonly Context c;readonly Process helper;readonly System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer();readonly ApplicationContext application;bool terminal,started,shown;DateTime terminalAt;int helperCode=-1;
   static readonly Color Ink=Color.FromArgb(26,39,57),Muted=Color.FromArgb(83,98,118),Accent=Color.FromArgb(25,84,189),Success=Color.FromArgb(22,108,67),Error=Color.FromArgb(163,43,43);
   public ProgressWindow(Context context,Process proc,ApplicationContext app){c=context;helper=proc;application=app;
@@ -80,7 +101,8 @@ internal static class AssistantPlanningUpdateLauncher {
    elapsed.Text="";elapsed.ForeColor=Muted;elapsed.SetBounds(24,169,482,24);
    foot.Text="L’application se rouvrira automatiquement après validation.";foot.ForeColor=Muted;foot.SetBounds(24,198,482,37);
    close.Text="Fermer";close.SetBounds(395,198,111,34);close.Visible=false;close.Click+=(s,e)=>Close();
-   Controls.AddRange(new Control[]{header,title,detail,bar,percent,elapsed,foot,close});FormClosing+=(s,e)=>{if(!terminal&&e.CloseReason!=CloseReason.WindowsShutDown)e.Cancel=true;};FormClosed+=(s,e)=>{timer.Stop();application.ExitThread();};
+   reopenOld.Text="Rouvrir l'application";reopenOld.AccessibleName="Rouvrir Assistant Planning, version précédente vérifiée";reopenOld.BackColor=Accent;reopenOld.ForeColor=Color.White;reopenOld.FlatStyle=FlatStyle.Flat;reopenOld.Visible=false;reopenOld.Click+=(s,e)=>ReopenPrevious();
+   Controls.AddRange(new Control[]{header,title,detail,bar,percent,elapsed,foot,close,reopenOld});FormClosing+=(s,e)=>{if(!terminal&&e.CloseReason!=CloseReason.WindowsShutDown)e.Cancel=true;};FormClosed+=(s,e)=>{timer.Stop();application.ExitThread();};
    timer.Interval=250;timer.Tick+=(s,e)=>Tick();
    // Follow parent monitor/work area without setting global DPI or display settings.
    Rectangle work=Screen.PrimaryScreen.WorkingArea;try{if(c.parent!=null&&c.parent.MainWindowHandle!=IntPtr.Zero)work=Screen.FromHandle(c.parent.MainWindowHandle).WorkingArea;}catch{}
@@ -101,11 +123,33 @@ internal static class AssistantPlanningUpdateLauncher {
     bar.SetBounds(pad,D(143),Math.Max(60,width-D(86)),D(18));percent.SetBounds(Math.Max(pad,ClientSize.Width-pad-D(80)),D(138),D(80),D(28));
     elapsed.SetBounds(pad,D(173),width,D(23));foot.SetBounds(pad,Math.Max(D(193),bottom-footH),close.Visible?Math.Max(100,width-closeW-D(12)):width,footH);
     close.SetBounds(ClientSize.Width-pad-closeW,bottom-D(32),closeW,D(32));
+    if(reopenOld.Visible){
+     int actionY=bottom-D(34),reopenW=Math.Min(D(185),Math.Max(D(105),width-closeW-D(12)));
+     detail.SetBounds(pad,D(88),width,Math.Max(D(45),actionY-D(99)));close.SetBounds(pad,actionY,closeW,D(34));
+     reopenOld.SetBounds(ClientSize.Width-pad-reopenW,actionY,reopenW,D(34));
+    }
    }finally{layingOut=false;}
   }
   public void Begin(){CreateControl();var h=Handle;LayoutWindow();AtomicNew(c.descriptor+".ready",c.token);timer.Start();}
   void ShowOnce(){if(shown)return;shown=true;Show();Activate();}
-  void Failure(string text){terminal=true;ShowOnce();title.Text="Mise à jour non confirmée";title.ForeColor=Error;detail.Text=text;bar.Visible=false;percent.Visible=false;elapsed.Visible=false;foot.Text="Aucun redémarrage automatique.";close.Visible=true;AcceptButton=close;LayoutWindow();}
+  void Failure(string text){
+   terminal=true;ShowOnce();title.Text="Mise à jour non confirmée";title.ForeColor=Error;detail.Text=text;bar.Visible=false;percent.Visible=false;elapsed.Visible=false;foot.Text="Aucun redémarrage automatique.";foot.Visible=true;close.Visible=true;reopenOld.Visible=false;AcceptButton=close;
+   if(helper.HasExited&&!String.IsNullOrEmpty(SafeOldVersion(c,helper.Id,helperCode))){
+    title.Text="Mise à jour reportée";detail.Text="Le téléchargement de secours a échoué. L'ancienne version a été vérifiée : vous pouvez rouvrir Assistant Planning sans relancer la mise à jour.";foot.Visible=false;reopenOld.Visible=true;
+   }
+   LayoutWindow();
+  }
+  void ReopenPrevious(){
+   if(!terminal||!helper.HasExited)return;
+   string v=SafeOldVersion(c,helper.Id,helperCode);
+   if(String.IsNullOrEmpty(v)){reopenOld.Visible=false;foot.Visible=true;detail.Text="La vérification précédente n'est plus valable. Fermez cette fenêtre et ouvrez Assistant Planning manuellement après vérification.";LayoutWindow();return;}
+   try{
+    AtomicNew(c.descriptor+".restart-old",c.token);
+    if(SafeOldVersion(c,helper.Id,helperCode)!=v)throw new IOException("Vérification expirée.");
+    using(var launched=Process.Start(new ProcessStartInfo(c.exe,"--skip-update"){WorkingDirectory=c.install,UseShellExecute=false,CreateNoWindow=false,WindowStyle=ProcessWindowStyle.Normal})){if(launched==null)throw new IOException("Démarrage non confirmé.");}
+    Close();
+   }catch{reopenOld.Enabled=false;detail.Text="L'ancienne version a été vérifiée, mais la réouverture n'a pas pu être confirmée. Ouvrez Assistant Planning manuellement.";LayoutWindow();}
+  }
   void Tick(){
    try{
     if(!shown){bool parentClosed=c.parent==null;try{parentClosed=parentClosed||c.parent.HasExited;}catch{parentClosed=true;}if(parentClosed)ShowOnce();}
