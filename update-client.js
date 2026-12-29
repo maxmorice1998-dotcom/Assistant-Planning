@@ -10,6 +10,40 @@ function compare(a,b){const x=String(a).split(".").map(Number),y=String(b).split
 const TRANSACTION_CHANNEL_URL="https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/transactional-channel/update-manifest.json",TRANSACTION_CHANNEL="transactional-stable";
 function config(){return rt.readProgramJson("update-config.json",{});}
 function packageUrl(target){return "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v"+target+"-transactional/AssistantPlanning-app.zip";}
+function deltaUrl(from,target){return "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v"+target+"-transactional/AssistantPlanning-delta-"+from+".zip";}
+function chooseDelta(candidates,current,target,fullSize){
+ if(!Array.isArray(candidates)||candidates.length>30||!/^\d+\.\d+\.\d+$/.test(current)||!/^\d+\.\d+\.\d+$/.test(target)||compare(target,current)<=0)return null;
+ const matches=candidates.filter(d=>d&&d.fromVersion===current);
+ if(matches.length!==1)return null;
+ const d=matches[0];
+ if(d.url!==deltaUrl(current,target)||!/^[a-f0-9]{64}$/i.test(String(d.sha256||""))||!Number.isSafeInteger(d.size)||d.size<=0||d.size>=fullSize*0.7)return null;
+ return {fromVersion:current,url:d.url,sha256:String(d.sha256).toLowerCase(),size:d.size};
+}
+function stageDelta(pkg,dest,info,delta,options){
+ return new Promise((resolve,reject)=>{
+  const ps=path.join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
+  const child=spawn(ps,["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path.join(__dirname,"delta-stage.ps1"),"-Package",pkg,"-InstallRoot",__dirname,"-Destination",dest,"-FromVersion",delta.fromVersion,"-ToVersion",info.version,"-ExpectedSha",delta.sha256,"-ExpectedSize",String(delta.size)],{cwd:__dirname,windowsHide:true,stdio:["ignore","pipe","ignore"]});
+  let result="",pending="",timedOut=false;
+  const timer=setTimeout(()=>{timedOut=true;child.kill();},600000);
+  child.stdout.on("data",chunk=>{
+   pending+=chunk.toString();let split;
+   while((split=pending.indexOf("\n"))>=0){const line=pending.slice(0,split).trim();pending=pending.slice(split+1);
+    const m=/^DELTA_PROGRESS (\d{1,3})$/.exec(line);if(m&&Number(m[1])<=100)report(options,{stage:"Reconstruction et contrôle de la version complète",percent:Number(m[1])});
+    else if(line)result=line;
+   }
+   if(pending.length>2048)pending=pending.slice(-2048);
+  });
+  child.once("error",error=>{clearTimeout(timer);reject(error);});
+  child.once("close",code=>{clearTimeout(timer);if(!timedOut&&code===0&&(pending.trim()||result.trim())==="DELTA_STAGE_OK")resolve();else reject(new Error("Reconstruction différentielle non validée."));});
+ });
+}
+async function verifiedDownload(url,pkg,sha,size,options){
+ await download(url,pkg,{...options,expectedSize:size,trusted:true});
+ if(fs.statSync(pkg).size!==size)throw new Error("Taille du package différente du manifeste.");
+ const actual=(await sha256(pkg)).toLowerCase();
+ if(actual!==sha.toLowerCase())throw new Error("SHA-256 du package invalide.");
+ return actual;
+}
 function response(url,timeout,redirects=0,trusted=false){return new Promise((resolve,reject)=>{
  let address;try{address=new URL(url);if(address.protocol!=="https:"||address.username||address.password)throw new Error("Lien de mise à jour non sécurisé.");if(trusted){const host=address.hostname.toLowerCase(),github=host==="github.com"&&address.pathname.startsWith("/maxmorice1998-dotcom/Assistant-Planning/releases/download/"),cdn=["objects.githubusercontent.com","release-assets.githubusercontent.com","github-releases.githubusercontent.com"].includes(host);if((!github&&!cdn)||(address.port&&address.port!=="443"))throw new Error("Redirection hors canal transactionnel.");}}catch(e){reject(e);return;}
  const req=https.get(address,{timeout,headers:{"User-Agent":"Assistant-Planning-Updater"}},res=>{
@@ -25,11 +59,11 @@ function response(url,timeout,redirects=0,trusted=false){return new Promise((res
  req.on("timeout",()=>req.destroy(new Error("Délai de mise à jour dépassé."))).on("error",reject);
 });}
 async function fetchJson(url,trusted=false){const res=await response(url,10000,0,trusted);let chunks=[],size=0;for await(const chunk of res){size+=chunk.length;if(size>1048576)throw new Error("Manifest trop volumineux.");chunks.push(chunk);}return rt.parseJson(Buffer.concat(chunks).toString("utf8"));}
-async function check(){const current=version(),cfg=config(),url=String(cfg.manifestUrl||"").trim();if(url!==TRANSACTION_CHANNEL_URL||cfg.channel!==TRANSACTION_CHANNEL)return {available:false,currentVersion:current,warning:true,message:"Canal transactionnel non configure. Aucune mise a jour legacy lancee."};try{const m=await fetchJson(url,true),app=m.app||{},target=String(m.version||app.version||""),downloadUrl=String(app.url||""),sha256=String(app.sha256||"").toLowerCase(),size=Number(app.size||0)||null;if(m.channel!==TRANSACTION_CHANNEL||!/^\d+\.\d+\.\d+$/.test(target)||downloadUrl!==packageUrl(target)||!(/^[a-f0-9]{64}$/.test(sha256))||(!Number.isSafeInteger(size)||size<=0||size>1073741824))throw new Error("Manifest de mise a jour invalide.");const previous=recoveryState(),failed=failedState(),blockedFailure=!!failed&&String(failed.expectedVersion)===target,blocked=blockedFailure||previous&&(recoveryPending()||(previous.stage==="recovered"&&String(previous.expectedVersion)===target));const available=!blocked&&compare(target,current)>0&&/^https:\/\//i.test(downloadUrl)&&/^[a-f0-9]{64}$/.test(sha256);return {available,channel:TRANSACTION_CHANNEL,currentVersion:current,warning:!!blocked,message:blocked?(blockedFailure?failureMessage(failed):recoveryMessage()):"",version:available?target:current,downloadUrl:available?downloadUrl:"",sha256:available?sha256:"",size:available?size:null};}catch(e){log("ERREUR",e.message);return {available:false,currentVersion:current,temporary:true};}}
+async function check(){const current=version(),cfg=config(),url=String(cfg.manifestUrl||"").trim();if(url!==TRANSACTION_CHANNEL_URL||cfg.channel!==TRANSACTION_CHANNEL)return {available:false,currentVersion:current,warning:true,message:"Canal transactionnel non configure. Aucune mise a jour legacy lancee."};try{const m=await fetchJson(url,true),app=m.app||{},target=String(m.version||app.version||""),downloadUrl=String(app.url||""),sha256=String(app.sha256||"").toLowerCase(),size=Number(app.size||0)||null;if(m.channel!==TRANSACTION_CHANNEL||!/^\d+\.\d+\.\d+$/.test(target)||downloadUrl!==packageUrl(target)||!(/^[a-f0-9]{64}$/.test(sha256))||(!Number.isSafeInteger(size)||size<=0||size>1073741824))throw new Error("Manifest de mise a jour invalide.");const previous=recoveryState(),failed=failedState(),blockedFailure=!!failed&&String(failed.expectedVersion)===target,blocked=blockedFailure||previous&&(recoveryPending()||(previous.stage==="recovered"&&String(previous.expectedVersion)===target));const available=!blocked&&compare(target,current)>0&&/^https:\/\//i.test(downloadUrl)&&/^[a-f0-9]{64}$/.test(sha256);return {available,channel:TRANSACTION_CHANNEL,currentVersion:current,warning:!!blocked,message:blocked?(blockedFailure?failureMessage(failed):recoveryMessage()):"",version:available?target:current,downloadUrl:available?downloadUrl:"",sha256:available?sha256:"",size:available?size:null,delta:available?chooseDelta(m.deltas,current,target,size):null};}catch(e){log("ERREUR",e.message);return {available:false,currentVersion:current,temporary:true};}}
 function sha256(file){return new Promise((resolve,reject)=>{const h=crypto.createHash("sha256");fs.createReadStream(file).on("data",x=>h.update(x)).on("error",reject).on("end",()=>resolve(h.digest("hex")));});}
 async function download(url,target,options={}){
  const res=await response(url,60000,0,!!options.trusted);let n=0,total=Number(res.headers["content-length"]||0)||null;const limit=Number.isSafeInteger(options.expectedSize)&&options.expectedSize>0?options.expectedSize:1073741824;if(total!==null&&total>limit){res.destroy();throw new Error("Package plus volumineux que la taille autorisee.");}
- res.on("data",chunk=>{n+=chunk.length;if(n>limit){res.destroy(new Error("Package plus volumineux que la taille autorisee."));return;}report(options,{stage:"Téléchargement du package complet",downloaded:n,total});});
+ res.on("data",chunk=>{n+=chunk.length;if(n>limit){res.destroy(new Error("Package plus volumineux que la taille autorisee."));return;}report(options,{stage:options.downloadLabel||"Téléchargement du package complet",downloaded:n,total});});
  try{await require("stream/promises").pipeline(res,fs.createWriteStream(target));if(total!==null&&n!==total)throw new Error("Téléchargement incomplet.");}
  catch(error){try{fs.unlinkSync(target);}catch{}throw error;}
 }
@@ -44,7 +78,7 @@ function acquireLock(file){operationLock.ensureAvailable(file,"update");return o
 function winQuote(value){const s=String(value);return '"'+s.replace(/(\\*)"/g,'$1$1\\"').replace(/(\\*)$/,'$1$1')+'"';}
 function launchUpdater(packageFile,lockFile,expected,expectedSha,expectedSize,options={}){
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),"assistant-planning-updater-")),script=path.join(temp,"updater.ps1"),handoff=path.join(temp,"handoff.cmdline");
- fs.copyFileSync(path.join(__dirname,"update-helper.ps1"),script);fs.copyFileSync(path.join(__dirname,"recover-update.ps1"),path.join(temp,"recover-update.ps1"));
+ fs.copyFileSync(path.join(__dirname,"update-helper.ps1"),script);fs.copyFileSync(path.join(__dirname,"recover-update.ps1"),path.join(temp,"recover-update.ps1"));if(options.deltaStage)fs.copyFileSync(path.join(__dirname,"delta-stage.ps1"),path.join(temp,"delta-stage.ps1"));
  const ps=path.join(process.env.SystemRoot||"C:\\Windows","System32","WindowsPowerShell","v1.0","powershell.exe");
  const installedLauncher=path.join(__dirname,"AssistantPlanning-UpdateLauncher.exe");
  if(!fs.existsSync(installedLauncher))throw new Error("Lanceur de mise à jour absent.");
@@ -57,7 +91,7 @@ function launchUpdater(packageFile,lockFile,expected,expectedSha,expectedSize,op
   fs.writeFileSync(descriptor,JSON.stringify({token:crypto.randomBytes(16).toString("hex"),installRoot:__dirname,dataRoot:rt.dataDir,version:expected,createdAt:new Date().toISOString(),parentPid:pid,parentStartTicks:ticks}),{encoding:"utf8",flag:"wx"});
   launchArgs.push(descriptor);
  }
- const args=["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script,"-Package",packageFile,"-InstallRoot",__dirname,"-Exe",path.join(__dirname,"SDIS-Collegues.exe"),"-UpdateLock",lockFile,"-ExpectedVersion",expected,"-TempRoot",temp,"-ExpectedSha256",expectedSha,"-ExpectedSize",String(expectedSize)];
+ const args=["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",script,"-Package",packageFile,"-InstallRoot",__dirname,"-Exe",path.join(__dirname,"SDIS-Collegues.exe"),"-UpdateLock",lockFile,"-ExpectedVersion",expected,"-TempRoot",temp,"-ExpectedSha256",expectedSha,"-ExpectedSize",String(expectedSize)];if(options.deltaStage)args.push("-PreparedStage",options.deltaStage,"-DeltaFromVersion",options.deltaFromVersion);
  fs.writeFileSync(handoff,[ps,...args].map(winQuote).join(" "),"utf8");
  const worker=spawn(launcher,launchArgs,{cwd:temp,windowsHide:true,stdio:"ignore"});
  if(!worker.pid)throw new Error("Le lanceur de mise à jour n'a pas démarré.");
@@ -71,5 +105,26 @@ function launchUpdater(packageFile,lockFile,expected,expectedSha,expectedSize,op
  fs.writeFileSync(lockFile,JSON.stringify({pid:helperPid,date:new Date().toISOString(),type:"update"}),"utf8");
  worker.once("error",error=>{try{const own=operationLock.read(lockFile);if(own&&own.pid===helperPid)fs.unlinkSync(lockFile);}catch{}log("ERREUR",error.message);});worker.unref();
 }
-async function install(info,options={}){if(!info)info=await check();if(!info.available)throw new Error(info.temporary?"Mise à jour indisponible":"Aucune mise à jour disponible.");const lock=rt.dataPath("update.lock");let fd,temp="",handedOff=false;try{fd=acquireLock(lock);operationLock.ensureAvailable(rt.dataPath("sync.lock"),"sync");const recovery=rt.dataPath("update-recovery.json");if(recoveryPending())throw new Error(recoveryMessage());const previous=recoveryState(),failed=failedState();if(failed&&String(failed.expectedVersion)===String(info.version))throw new Error(failureMessage(failed));if(previous&&previous.stage==="recovered"&&String(previous.expectedVersion)===String(info.version))throw new Error("Nouvelle tentative suspendue apres restauration.");if(info.channel!==TRANSACTION_CHANNEL||!/^\d+\.\d+\.\d+$/.test(String(info.version))||compare(info.version,version())<=0||info.downloadUrl!==packageUrl(info.version)||!/^[a-f0-9]{64}$/i.test(String(info.sha256))||!Number.isSafeInteger(info.size)||info.size<=0||info.size>1073741824)throw new Error("Manifest transactionnel incompatible.");progressState={};temp=fs.mkdtempSync(path.join(os.tmpdir(),"assistant-planning-download-"));const pkg=path.join(temp,"AssistantPlanning-app.zip");report(options,{stage:"Nouvelle version détectée",version:info.version,currentVersion:info.currentVersion});if(info.size&&typeof fs.statfsSync==="function"){let disk;try{disk=fs.statfsSync(temp);}catch{}if(disk&&Number(disk.bavail)*Number(disk.bsize)<info.size+8388608)throw new Error("Espace disque insuffisant pour telecharger la mise a jour.");}await download(info.downloadUrl,pkg,{...options,expectedSize:info.size,trusted:true});if(info.size&&fs.statSync(pkg).size!==info.size)throw new Error("Taille du package differente du manifest.");report(options,{stage:"V\u00e9rification du t\u00e9l\u00e9chargement",downloaded:undefined,total:undefined});const actual=(await sha256(pkg)).toLowerCase();if(actual!==info.sha256)throw new Error("SHA-256 du package invalide.");log("OK","SHA-256 valide pour "+info.version);report(options,{stage:"SHA-256 valide",percent:100});report(options,{stage:"Préparation de la mise à jour",percent:0});launchUpdater(pkg,lock,info.version,actual,fs.statSync(pkg).size,options);handedOff=true;log("OK","updater temporaire lancé");setTimeout(()=>process.exit(0),250);return {ok:true,started:true,usedDelta:false};}catch(e){if(fd!==undefined){try{fs.closeSync(fd);fd=undefined;const own=operationLock.read(lock);if(own&&own.pid===process.pid)fs.unlinkSync(lock);}catch{}}report(options,{stage:"Mise \u00e0 jour interrompue",error:e.message});log("ERREUR",e.message);throw e;}finally{try{if(fd!==undefined)fs.closeSync(fd);}catch{}if(temp&&!handedOff){try{fs.rmSync(temp,{recursive:true,force:true});}catch{}}}}
-module.exports={version,check,install,compare,sha256,fetchJson,download,updateInProgress,recoveryPending,recoveryMessage,TRANSACTION_CHANNEL_URL,TRANSACTION_CHANNEL};
+async function preparePackage(info,temp,options={},materialize=stageDelta,current=version()){const pkg=path.join(temp,"AssistantPlanning-app.zip");let actual,selected=pkg,usedDelta=false,deltaStage="";
+ const delta=chooseDelta([info.delta],current,info.version,info.size);
+ if(delta){
+  const deltaFile=path.join(temp,"AssistantPlanning-delta-"+delta.fromVersion+".zip"),stage=path.join(temp,"prepared-stage");
+  try{
+   report(options,{stage:"Téléchargement des fichiers modifiés",percent:0});
+   actual=await verifiedDownload(delta.url,deltaFile,delta.sha256,delta.size,{...options,downloadLabel:"Téléchargement des fichiers modifiés"});
+   report(options,{stage:"Reconstruction et contrôle de la version complète",downloaded:undefined,total:undefined,percent:0});
+   await materialize(deltaFile,stage,info,delta,options);
+   selected=deltaFile;deltaStage=stage;usedDelta=true;
+  }catch(error){
+   // Fall back before handoff only, after the materializer has closed.
+   if(path.dirname(stage)!==temp)throw error;
+   try{fs.rmSync(stage,{recursive:true,force:true});}catch{}
+   try{fs.unlinkSync(deltaFile);}catch{}
+   report(options,{stage:"Téléchargement complet nécessaire",downloaded:undefined,total:undefined,percent:0});
+   log("AVERTISSEMENT","Delta non validé, téléchargement complet.");
+  }
+ }
+ if(!usedDelta)actual=await verifiedDownload(info.downloadUrl,pkg,info.sha256,info.size,options);
+ return {actual,selected,usedDelta,deltaStage,delta};}
+async function install(info,options={}){if(!info)info=await check();if(!info.available)throw new Error(info.temporary?"Mise à jour indisponible":"Aucune mise à jour disponible.");const lock=rt.dataPath("update.lock");let fd,temp="",handedOff=false;try{fd=acquireLock(lock);operationLock.ensureAvailable(rt.dataPath("sync.lock"),"sync");const recovery=rt.dataPath("update-recovery.json");if(recoveryPending())throw new Error(recoveryMessage());const previous=recoveryState(),failed=failedState();if(failed&&String(failed.expectedVersion)===String(info.version))throw new Error(failureMessage(failed));if(previous&&previous.stage==="recovered"&&String(previous.expectedVersion)===String(info.version))throw new Error("Nouvelle tentative suspendue apres restauration.");if(info.channel!==TRANSACTION_CHANNEL||!/^\d+\.\d+\.\d+$/.test(String(info.version))||compare(info.version,version())<=0||info.downloadUrl!==packageUrl(info.version)||!/^[a-f0-9]{64}$/i.test(String(info.sha256))||!Number.isSafeInteger(info.size)||info.size<=0||info.size>1073741824)throw new Error("Manifest transactionnel incompatible.");progressState={};temp=fs.mkdtempSync(path.join(os.tmpdir(),"assistant-planning-download-"));const pkg=path.join(temp,"AssistantPlanning-app.zip");report(options,{stage:"Nouvelle version détectée",version:info.version,currentVersion:info.currentVersion});if(info.size&&typeof fs.statfsSync==="function"){let disk;try{disk=fs.statfsSync(temp);}catch{}if(disk&&Number(disk.bavail)*Number(disk.bsize)<info.size+8388608)throw new Error("Espace disque insuffisant pour telecharger la mise a jour.");}const {actual,selected,usedDelta,deltaStage,delta}=await preparePackage(info,temp,options);report(options,{stage:"Vérification du téléchargement",downloaded:undefined,total:undefined});log("OK","SHA-256 valide pour "+info.version);report(options,{stage:"SHA-256 valide",percent:100});report(options,{stage:"Préparation de la mise à jour",percent:0});launchUpdater(selected,lock,info.version,actual,fs.statSync(selected).size,{...options,deltaStage,deltaFromVersion:usedDelta?delta.fromVersion:""});handedOff=true;log("OK","updater temporaire lancé");setTimeout(()=>process.exit(0),250);return {ok:true,started:true,usedDelta};}catch(e){if(fd!==undefined){try{fs.closeSync(fd);fd=undefined;const own=operationLock.read(lock);if(own&&own.pid===process.pid)fs.unlinkSync(lock);}catch{}}report(options,{stage:"Mise \u00e0 jour interrompue",error:e.message});log("ERREUR",e.message);throw e;}finally{try{if(fd!==undefined)fs.closeSync(fd);}catch{}if(temp&&!handedOff){try{fs.rmSync(temp,{recursive:true,force:true});}catch{}}}}
+module.exports={version,check,install,compare,sha256,fetchJson,download,updateInProgress,recoveryPending,recoveryMessage,TRANSACTION_CHANNEL_URL,TRANSACTION_CHANNEL,chooseDelta,deltaUrl,preparePackage};

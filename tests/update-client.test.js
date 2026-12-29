@@ -133,3 +133,37 @@ test("trusted manifest cannot redirect to another host; missing size is rejected
  const foreign=client({[CHANNEL]:{status:302,headers:{location:"https://fixture.invalid/manifest"}}});assert.equal((await foreign.api.check()).available,false);assert.equal(foreign.calls.length,1);
  const noSize=client({[CHANNEL]:{body:JSON.stringify({version:"1.0.40",channel:TAG,app:{url:pkg("1.0.40"),sha256:"a".repeat(64)}})}});assert.equal((await noSize.api.check()).available,false);
 });
+test("delta manifest accepts one small exact-version GitHub asset, rejects ambiguous, foreign or oversized",async()=>{
+ const good={fromVersion:"1.0.39",url:"https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.40-transactional/AssistantPlanning-delta-1.0.39.zip",sha256:"b".repeat(64),size:10};
+ const {api}=client({[CHANNEL]:{body:JSON.stringify({version:"1.0.40",channel:TAG,app:{url:pkg("1.0.40"),sha256:"a".repeat(64),size:100},deltas:[good]})}});
+ assert.equal((await api.check()).delta.url,good.url);
+ for(const candidates of [[good,good],[{...good,fromVersion:"1.0.38"}],[{...good,url:"https://other.invalid/delta.zip"}],[{...good,sha256:"bad"}],[{...good,size:70}],[null]]){
+  assert.equal(api.chooseDelta(candidates,"1.0.39","1.0.40",100),null);
+ }
+});
+function deltaFixture(){
+ const deltaBody=Buffer.from("delta bytes"),fullBody=Buffer.alloc(100,65),sha=b=>require("crypto").createHash("sha256").update(b).digest("hex");
+ const delta={fromVersion:"1.0.39",url:"https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.40-transactional/AssistantPlanning-delta-1.0.39.zip",sha256:sha(deltaBody),size:deltaBody.length};
+ const fullUrl=pkg("1.0.40");
+ return {info:{version:"1.0.40",downloadUrl:fullUrl,sha256:sha(fullBody),size:fullBody.length,delta},deltaBody,fullBody,fullUrl,routes:{[delta.url]:{body:deltaBody},[fullUrl]:{body:fullBody}}};
+}
+test("verified delta preparation does not download the full package",async()=>{
+ const f=deltaFixture(),{api,calls}=client(f.routes);const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));
+ try{const prepared=await api.preparePackage(f.info,dir,{},async(file,stage)=>{assert.deepEqual(fs.readFileSync(file),f.deltaBody);fs.mkdirSync(stage);});assert.equal(prepared.usedDelta,true);assert.equal(calls.length,1);assert.equal(calls[0],f.info.delta.url);assert.ok(fs.existsSync(prepared.deltaStage));}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("invalid differential SHA falls back to separately verified full package before handoff",async()=>{
+ const f=deltaFixture();f.info.delta.sha256="0".repeat(64);const {api,calls}=client(f.routes);const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));
+ try{const prepared=await api.preparePackage(f.info,dir,{},async()=>{throw new Error("should not materialize");});assert.equal(prepared.usedDelta,false);assert.deepEqual(calls,[f.info.delta.url,f.fullUrl]);assert.deepEqual(fs.readFileSync(prepared.selected),f.fullBody);assert.equal(prepared.actual,f.info.sha256);}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("exact-base mismatch during materialization removes only temporary stage and falls back",async()=>{
+ const f=deltaFixture(),{api,calls}=client(f.routes);const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));
+ try{const prepared=await api.preparePackage(f.info,dir,{},async(file,stage)=>{fs.mkdirSync(stage);fs.writeFileSync(path.join(stage,"opaque.txt"),"partial");throw new Error("DELTA_BASE_MISMATCH");});assert.equal(prepared.usedDelta,false);assert.deepEqual(calls,[f.info.delta.url,f.fullUrl]);assert.equal(fs.existsSync(path.join(dir,"prepared-stage")),false);assert.equal(fs.existsSync(path.join(dir,"AssistantPlanning-delta-1.0.39.zip")),false);}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("interrupted differential download falls back once, and corrupted full fails closed",async()=>{
+ const f=deltaFixture();f.routes[f.info.delta.url].cut=true;f.info.sha256="0".repeat(64);const {api,calls}=client(f.routes);const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-delta-"));
+ try{await assert.rejects(api.preparePackage(f.info,dir,{},async()=>{throw new Error("should not materialize");}),/SHA-256/);assert.deepEqual(calls,[f.info.delta.url,f.fullUrl]);}
+ finally{fs.rmSync(dir,{recursive:true,force:true});}
+});

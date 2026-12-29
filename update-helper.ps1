@@ -1,7 +1,7 @@
 ﻿param(
  [Parameter(Mandatory=$true)][string]$Package,[Parameter(Mandatory=$true)][string]$InstallRoot,[Parameter(Mandatory=$true)][string]$Exe,
  [Parameter(Mandatory=$true)][string]$UpdateLock,[Parameter(Mandatory=$true)][string]$ExpectedVersion,[Parameter(Mandatory=$true)][string]$TempRoot,
- [Parameter(Mandatory=$true)][string]$ExpectedSha256,[Parameter(Mandatory=$true)][long]$ExpectedSize
+ [Parameter(Mandatory=$true)][string]$ExpectedSha256,[Parameter(Mandatory=$true)][long]$ExpectedSize,[string]$PreparedStage,[string]$DeltaFromVersion
 )
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'recover-update.ps1') -Library
@@ -43,7 +43,16 @@ try{
  if(Test-Path -LiteralPath $journal){try{$prior=Get-Content -LiteralPath $journal -Raw|ConvertFrom-Json}catch{throw "RECOVERY_REQUIRED"};if($prior.stage -notin @('completed','recovered','failed-before-replace')){throw 'RECOVERY_REQUIRED'}}
  if($ExpectedVersion -notmatch '^\d+\.\d+\.\d+$' -or $ExpectedSha256 -notmatch '^[a-fA-F0-9]{64}$' -or $ExpectedSize -le 0 -or $ExpectedSize -gt 1GB){throw 'MANIFEST_INVALID'}
  if(!(Test-Path -LiteralPath $Package -PathType Leaf) -or (Get-Item -LiteralPath $Package).Length -ne $ExpectedSize -or (Get-UpdateFileHash $Package) -ne $ExpectedSha256){throw 'PACKAGE_INTEGRITY'}
- Progress 'Package vérifié' 1;Expand-Verified $Package $stage
+ $deltaPlan=$null
+ if($PreparedStage){
+  . (Join-Path $PSScriptRoot 'delta-stage.ps1') -Package $Package -InstallRoot $install -Destination $PreparedStage -FromVersion $DeltaFromVersion -ToVersion $ExpectedVersion -ExpectedSha $ExpectedSha256 -ExpectedSize $ExpectedSize -Library
+  $prepared=[IO.Path]::GetFullPath($PreparedStage).TrimEnd('\')
+  if($prepared -ne (Join-Path (Split-Path $packageFull -Parent) 'prepared-stage') -or [IO.Path]::GetPathRoot($prepared) -ne [IO.Path]::GetPathRoot($install)){throw 'PACKAGE_PATH'}
+  $archive=[IO.Compression.ZipFile]::OpenRead($packageFull);try{$deltaPlan=Read-DeltaPlan $archive $DeltaFromVersion $ExpectedVersion}finally{$archive.Dispose()}
+  if(!(Test-TreeManifest $prepared @($deltaPlan.plan.target))){throw 'PACKAGE_INTEGRITY'}
+  Progress 'Version reconstruite et vérifiée' 75
+  [IO.Directory]::Move($prepared,$stage)
+ }else{Progress 'Package vérifié' 1;Expand-Verified $Package $stage}
  foreach($required in @('SDIS-Collegues.exe','app-version.json','configure-background-task.ps1','runtime\node\node.exe','ui-backend.js','update-helper.ps1','recover-update.ps1')){if(!(Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)){throw 'PACKAGE_INCOMPLETE'}}
  $candidate=Get-Content -LiteralPath (Join-Path $stage 'app-version.json') -Raw|ConvertFrom-Json;if([string]$candidate.version -ne $ExpectedVersion){throw 'VERSION_MISMATCH'}
  $versionInfo=(Get-Item -LiteralPath (Join-Path $stage 'SDIS-Collegues.exe')).VersionInfo.FileVersion;if($versionInfo -ne ($ExpectedVersion+'.0')){throw 'VERSION_MISMATCH'}
@@ -54,6 +63,10 @@ try{
  if([version]$ExpectedVersion -le [version]$old.version){throw 'VERSION_NOT_NEWER'}
  Progress 'Vérification des fichiers et préparation de la sauvegarde (plusieurs minutes possibles)' 80
  $oldManifest=@(Get-TreeManifest $install);$newManifest=@(Get-TreeManifest $stage)
+ if($deltaPlan){
+  function Match-DeltaSet($actual,$expected){if(@($actual).Count -ne $expected.Count){return $false};foreach($a in @($actual)){$e=$expected[[string]$a.path];if(!$e -or $a.path -cne $e.path -or [long]$a.size -ne [long]$e.size -or $a.sha256 -ne $e.sha256){return $false}};return $true}
+  if([string]$old.version -cne $DeltaFromVersion -or !(Match-DeltaSet $oldManifest $deltaPlan.base) -or !(Match-DeltaSet $newManifest $deltaPlan.target)){throw 'PACKAGE_INTEGRITY'}
+ }
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'recover-update.ps1') -Destination (Join-Path $dataRoot 'recover-update.ps1') -Force
  $state=[ordered]@{schema=2;install=$install;backup=$backup;staging=$stage;oldVersion=[string]$old.version;oldManifest=$oldManifest;newManifest=$newManifest;pid=$PID;pidStart=(Get-Process -Id $PID).StartTime.ToUniversalTime().ToString("o");stage='prepared';expectedVersion=$ExpectedVersion;restoreAttempted=$false;updatedAt=(Get-Date).ToUniversalTime().ToString('o')}
  Set-TransactionStage $state $journal 'prepared';Invoke-IsolatedCheckpoint $install $dataRoot 'prepared'
@@ -78,7 +91,7 @@ try{
  # Aucun dossier de sauvegarde ou de candidat interrompu supprime automatiquement.
  if($ok -or !$state){try{Set-Location -LiteralPath $env:TEMP;[Environment]::CurrentDirectory=$env:TEMP;if(Test-Path -LiteralPath $stage){if($stage -match ('^'+[regex]::Escape($install)+'\.staging-[0-9a-f]{32}$')){Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue}}}catch{}}
 }
-if(!$env:SDIS_COLLEAGUES_TEST_DIR){try{$downloadDir=Split-Path $packageFull -Parent;if((Split-Path $downloadDir -Leaf).StartsWith("assistant-planning-download-") -and (Split-Path $packageFull -Leaf) -eq "AssistantPlanning-app.zip"){Remove-Item -LiteralPath $packageFull -Force -ErrorAction SilentlyContinue;if(!(Get-ChildItem -LiteralPath $downloadDir -Force)){Remove-Item -LiteralPath $downloadDir -Force -ErrorAction SilentlyContinue}}}catch{}}
+if(!$env:SDIS_COLLEAGUES_TEST_DIR){try{$downloadDir=Split-Path $packageFull -Parent;if((Split-Path $downloadDir -Leaf).StartsWith("assistant-planning-download-") -and ((Split-Path $packageFull -Leaf) -eq "AssistantPlanning-app.zip" -or ($PreparedStage -and (Split-Path $packageFull -Leaf) -match '^AssistantPlanning-delta-\d+\.\d+\.\d+\.zip$'))){Remove-Item -LiteralPath $packageFull -Force -ErrorAction SilentlyContinue;if(!(Get-ChildItem -LiteralPath $downloadDir -Force)){Remove-Item -LiteralPath $downloadDir -Force -ErrorAction SilentlyContinue}}}catch{}}
 if($ok -and !$env:SDIS_COLLEAGUES_TEST_DIR){try{$canonical=Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Assistant Planning';if($install -eq $canonical -and (Test-Path -LiteralPath (Join-Path $install 'register-uninstall.ps1'))){& (Join-Path $install 'register-uninstall.ps1') -InstallRoot $install;Log 'OK' 'declaration de desinstallation verifiee'}}catch{Log 'AVERTISSEMENT' 'Declaration Windows reportee, nouvelle tentative au prochain demarrage'}}
 if(!$ok){exit 1}
 exit 0

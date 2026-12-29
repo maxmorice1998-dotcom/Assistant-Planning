@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -638,7 +638,7 @@ internal sealed class MainForm:Form {
     if(Flag(response,"warning")){string detail=Field(response,"message");ShowError(String.IsNullOrWhiteSpace(detail)?"Mise à jour impossible. Consultez le journal.":detail);}
    }else if(action=="status")ApplyStatus(response);
    else if(action=="update-check"){
-    if(Flag(response,"available")){status.Text="Nouvelle version détectée : téléchargement du package complet...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en cours. La fenêtre de suivi prend le relais.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
+    if(Flag(response,"available")){status.Text="Nouvelle version détectée : préparation de la mise à jour...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en cours. La fenêtre de suivi prend le relais.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
     else status.Text=Convert.ToString(response["message"]);
    }
    else if(action=="google"||action=="simulate"||action=="synchronize"||action=="open-agatt"||action=="open-dendreo"){

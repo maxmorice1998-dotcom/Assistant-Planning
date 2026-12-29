@@ -85,3 +85,21 @@ uninstall-*-regression*.txt
 old-package/
 release-1.0.69/
 *.results.txt
+
+# Fixtures delta/scanner/startup - jamais livrees
+.delta-*/
+.scanner-fixture-*/
+.startup-*/
+.draft-tree-manifest-fast.ps1
+MATRICE-RECETTE.md
+tests/delta-benchmark-real.ps1
+
+scanner-experiment/
+tests/manifest-scanner.test.ps1
+
+.build-candidate-*.ps1
+release-safe-*/
+.google-day-qa-*/
+.google-day-unit-*/
+.schedule-test-*/
+.tmj-test-*/
