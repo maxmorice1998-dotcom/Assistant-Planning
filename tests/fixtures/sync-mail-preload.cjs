@@ -65,6 +65,7 @@ childProcess.spawn=function(exe,args,options){
  queueMicrotask(()=>{
   call(key);
   if(!faults[key]&&key==="agatt.read"){sourceSnapshot(options.env);if(faults["sync.lockReplaced"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}}
+  if(key==="google.after"&&!faults[key]){const snapshot=JSON.parse(fs.readFileSync(options.env.SDIS_RUN_CACHE,"utf8"));snapshot.googleCalendarAfter=require(path.join(rt.root,"planning-model")).googleCalendar([{date,summary:"Garde 24 h",start:date,end:date}]);fs.writeFileSync(options.env.SDIS_RUN_CACHE,JSON.stringify(snapshot));}
   if((key==="dendreo.after"||key==="dendreo.calendar")&&!faults[key]){const snapshot=JSON.parse(fs.readFileSync(options.env.SDIS_RUN_CACHE,"utf8"));const today=new Date(),from=[today.getFullYear(),String(today.getMonth()+1).padStart(2,"0"),String(today.getDate()).padStart(2,"0")].join("-");snapshot.calendarAfter={from,events:[{id:"synthetic",dates:[from],text:"Formation fictive SST",startTime:"09:00",endTime:"17:00",indispo:false}]};fs.writeFileSync(options.env.SDIS_RUN_CACHE,JSON.stringify(snapshot));}
   if(key==="agatt.read"&&!faults[key])child.stdout.emit("data","AGATT_GUARDS_ANALYZED=1 AGATT_OCCUPATIONS=1\n");
   if(writes&&key==="google.write"){

@@ -101,28 +101,40 @@ class StartupHarness{
   }
  }
  static Button FindButton(Control control,string accessible){foreach(Control child in control.Controls){Button button=child as Button;if(button!=null&&button.AccessibleName==accessible)return button;Button nested=FindButton(child,accessible);if(nested!=null)return nested;}return null;}
- static void SyncChecks(){
-  UseSync();
+ static void SetProfile(string profile){
+  string location=Path.Combine(data,"colleague-config.json");
+  var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+  var cfg=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(File.ReadAllText(location));cfg["syncMode"]=profile;File.WriteAllText(location,json.Serialize(cfg));
+ }
+ static void ResultCheck(string profile,string faults,string expectedSource,string expectedTitle){
+  SetProfile(profile);UseStartup("success",0);
   using(Form f=Open(true)){
-   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"preflight");
-   bool modal=false,correct=false;var timer=new System.Windows.Forms.Timer{Interval=100};
-   timer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f){modal=true;correct=Report(f)&&T(f,"lastRun").StartsWith("Partielle");other.Opacity=0;other.DialogResult=DialogResult.Cancel;other.Close();break;}};
-   timer.Start();
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&(profile=="dendreo-only"||Green(f,"googleBadge"))&&(profile=="google-only"||Green(f,"dendreoBadge")),40000,"initial connection "+profile);
+   UseSync();Environment.SetEnvironmentVariable("SDIS_FIXTURE_PROFILE",profile);Environment.SetEnvironmentVariable("SDIS_AUDIT_FAULTS",faults);
+   bool modal=false;var timer=new System.Windows.Forms.Timer{Interval=100};timer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f){modal=true;other.Opacity=0;other.DialogResult=DialogResult.Cancel;other.Close();break;}};timer.Start();
    try{
     F<Button>(f,"syncButton").PerformClick();
-    Until(()=>modal&&Idle(f),80000,"partial sync plus post-modal check");
-    Check(correct,"Activity not restored behind the actual partial modal");Check(Report(f),"Activity did not survive modal");
-    Console.WriteLine("PASS native Synchroniser click against real runner/mock stages: partial modal has latest report/planning behind it");
+    Until(()=>Idle(f)&&F<Panel>(f,"calendarPreview").Visible,80000,"automatic result screen "+profile+" "+faults);Check(!modal,"Unexpected modal instead of direct agenda");
+    var panel=F<Panel>(f,"calendarPreview");var title=(Label)panel.Controls.Find("resultTitle",true)[0];var mode=(Label)panel.Controls.Find("resultMode",true)[0];var source=(Label)panel.Controls.Find("resultAgendaSource",true)[0];
+    Check(title.Text==expectedTitle,"Wrong outcome "+title.Text+" expected "+expectedTitle);
+    Check(source.Text.StartsWith(expectedSource),"Wrong calendar source "+source.Text);
+    Check(mode.Text.StartsWith("AGATT")&&(profile=="google-only"?!mode.Text.Contains("Dendreo"):profile=="dendreo-only"?!mode.Text.Contains("Google"):mode.Text.Contains("Dendreo")&&mode.Text.Contains("Google")),"Wrong selected mode");
+    Check(expectedSource.StartsWith("Aucun")?panel.Controls.Find("resultUnavailable",true).Length==1&&panel.Controls.Find("resultAgenda",true).Length==0:panel.Controls.Find("resultAgenda",true).Length==1,"Calendar availability mismatch");
+    Check(T(f,"lastRun").Contains(" \u00b7 "),"Actual summary/history unavailable");Check(!File.Exists(Path.Combine(data,"sync.lock")),"Sync lock was not released");
+    Console.WriteLine("PASS native Synchroniser -> direct result "+profile+" / "+expectedTitle+" / "+expectedSource+" ("+faults+")");
    }finally{timer.Stop();timer.Dispose();f.Close();Pump(300);}
   }
-  UseStartup("success",0);
-  using(Form f=Open(true)){
-   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"reopen after actual runner");
-   Check(Report(f)&&T(f,"lastCheck").Contains("Connexions v\u00E9rifi\u00E9es"),"Post-sync report lost after restart");
-   Console.WriteLine("PASS native close/reopen after partial run: actual local report/history/planning retained, sessions checked");
-   // Previous forms were closed/reopened. End the last hidden fixture process explicitly; no Application.Run loop in this harness.
-   Environment.Exit(0);
-  }
+ }
+ static void SyncChecks(){
+  ResultCheck("google-dendreo","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");
+  ResultCheck("google-only","{}","Google Agenda","Synchronisation termin\u00e9e");
+  ResultCheck("dendreo-only","{}","Dendreo","Synchronisation termin\u00e9e");
+  ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\"}","Dendreo","Synchronisation partielle");
+  ResultCheck("google-dendreo","{\"dendreo.preflight\":\"Dendreo non authentifie\"}","Google Agenda","Synchronisation partielle");
+  ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\",\"dendreo.preflight\":\"Dendreo non authentifie\"}","AGATT","Synchronisation interrompue");
+  ResultCheck("google-dendreo","{\"agatt.preflight\":\"AGATT : planning temporairement indisponible\"}","Aucun agenda actuel","Synchronisation interrompue");
+  ResultCheck("dendreo-only","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");
+  SetProfile("google-dendreo");UseStartup("success",0);using(Form f=Open(true)){Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"reopen after actual runner");Check(T(f,"lastRun").Contains(" \u00b7 ")&&T(f,"lastCheck").Contains("Connexions v\u00e9rifi\u00e9es"),"Post-sync report lost after restart");Console.WriteLine("PASS native close/reopen after result: real local report retained");Environment.Exit(0);}
  }
  [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();AgattRetryChecks();CalendarChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
 }

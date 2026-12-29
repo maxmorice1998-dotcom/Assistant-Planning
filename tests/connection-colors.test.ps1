@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference='Stop'
+$ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated test only'}
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
@@ -16,7 +16,7 @@ function Summary($label,$rgb,[string]$name){
 try{
  $form.Opacity=0;$form.Show();[Windows.Forms.Application]::DoEvents()
  $summary=$type.GetField('summary',$flags).GetValue($form);$theme=$assembly.GetType('PremiumTheme')
- $success=$theme.GetField('Success',$sf).GetValue($null);$warning=$theme.GetField('Warning',$sf).GetValue($null);$errColor=$theme.GetField('Error',$sf).GetValue($null);$neutral=$theme.GetField('Muted',$sf).GetValue($null)
+ $success=$theme.GetField('HeroGreen',$sf).GetValue($null);$warning=$theme.GetField('HeroAmber',$sf).GetValue($null);$errColor=$theme.GetField('HeroError',$sf).GetValue($null);$neutral=$theme.GetField('HeroMuted',$sf).GetValue($null)
  function Status([string]$mode,[string]$a,[string]$g,[string]$d,[bool]$compatible=$true){
   $payload=$json.DeserializeObject('{"profile":{"syncMode":"'+$mode+'","agattUrl":"https://agatt-prod.sdis14.fr/","dendreoBaseUrl":"https://formation.pompiers-14.org/","compatible":'+$compatible.ToString().ToLowerInvariant()+'},"agattStatus":'+$a+',"googleStatus":'+$g+',"dendreoStatus":'+$d+'}')
   $type.GetMethod('ApplyStatus',$flags).Invoke($form,[object[]]@($payload))|Out-Null

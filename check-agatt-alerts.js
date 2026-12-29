@@ -1,6 +1,6 @@
 const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
 runtime.prepare(); if(!deployment.usesGoogle(deployment.assertReady(runtime.config())))throw new Error("Google desactive.");
-const { listAllEvents, readFreshSnapshot } = require("./sdis-utils");
+const { listAllEvents, readFreshSnapshot, writeExecutionSnapshot } = require("./sdis-utils");
 const googleOps=require("./calendar-operations");
 const agentId=String(runtime.config().agentId||"");
 const ownedId=id=>/^p\d+$/.test(agentId)&&String(id||"").startsWith(agentId+"_");
@@ -643,6 +643,7 @@ async function afterMode() {
     if (!DRY_RUN) {require("./operation-lock").assertParentMutation();fs.unlinkSync(BEFORE);}
   } catch {}
 
+  if(!DRY_RUN){try{writeExecutionSnapshot({googleCalendarAfter:require("./planning-model").googleCalendar(after)});}catch{/* Optional local display, never modify the sync result. */}}
   console.log(
     `AGATT : avant=${externalCount}, bot=${botCount}.`
   );

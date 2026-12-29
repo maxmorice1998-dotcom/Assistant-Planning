@@ -144,7 +144,7 @@ async function step(script,args=[],dryRun=true,onChunk=null,owner){
  });
 }
 function saveHistory(report){
- const prior=rt.readJson("sync-history.json",[]);if(!Array.isArray(prior))throw new Error("Historique local illisible, fichier conserve.");const record={time:report.time,ok:report.ok===true,durationMs:report.durationMs,timing:report.timing||null,summary:report.summary||{},changes:(report.results||[]).flatMap(r=>r.changes||[]).map(c=>({service:c.service,operation:c.operation,date:c.date})).slice(0,150),error:report.error?.stage||null,status:report.status,services:report.services||{}};
+ const prior=rt.readJson("sync-history.json",[]);if(!Array.isArray(prior))throw new Error("Historique local illisible, fichier conserve.");const record={time:report.time,ok:report.ok===true,durationMs:report.durationMs,syncMode:report.syncMode,mailStatus:report.mailStatus,timing:report.timing||null,summary:report.summary||{},changes:(report.results||[]).flatMap(r=>r.changes||[]).map(c=>({service:c.service,operation:c.operation,date:c.date})).slice(0,150),error:report.error?.stage||null,status:report.status,services:report.services||{}};
  rt.writeJson("sync-history.json",[record,...prior].slice(0,30));
 }
 function calendarFromSnapshot(snapshot, today=new Date()){
@@ -179,7 +179,7 @@ async function run(options={}){
  let profile,useGoogle=false,useDendreo=false,mailEnabled=false,guard,runId="",source=null,finalReport=null;
  const lock=rt.dataPath("sync.lock"),results=[],timings=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
  const lockStart=performance.now();guard=acquireSimulationLock(lock);activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";const assertRunOwned=()=>operationLock.assertOwned(lock,guard,"sync");const runOwned=()=>{try{return assertRunOwned();}catch{return false;}};const assertStepFree=()=>{assertRunOwned();if(operationLock.workerActive(lock))throw new Error("Un processus de synchronisation termine encore ses actions.");};const safeToFinalize=()=>runOwned()&&!operationLock.workerActive(lock);timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
- let calendar=null,dendreoBeforeVerified=false,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
+ let calendar=null,googleCalendar=null,dendreoBeforeVerified=false,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
  const changesFor=key=>results.flatMap(r=>r.changes||[]).filter(c=>c.service===serviceLabel(key)&&["added","updated","removed"].includes(c.operation));
  const fail=(key,error)=>{
   const message=safeMessage(error?.message||error);
@@ -227,9 +227,9 @@ async function run(options={}){
  function reportData(){
   const outcome=overall(),summary=summarize(results),failed=Object.entries(services).find(([,s])=>["error","partial","blocked"].includes(s.status));
   const error=failed?{stage:failed[1].stage||serviceLabel(failed[0]),message:failed[1].message||"",date:new Date().toISOString()}:null;
-  const message=outcome==="success"?"Synchronisation terminee.":outcome==="partial"?"Synchronisation partielle.":"Synchronisation interrompue.";
+  const conflictOnly=outcome==="partial"&&require("./planning-model").onlyDendreoConflict(services,results.flatMap(r=>r.changes||[]));const message=outcome==="success"?"Synchronisation terminee.":conflictOnly?"Synchronisation terminee avec conflit.":outcome==="partial"?"Synchronisation partielle.":"Synchronisation interrompue.";
   const totalMs=elapsed(runMono),measuredMs=timings.reduce((n,t)=>n+t.durationMs,0);const timing={scope:"throughBrowserCleanupBeforeReportWrite",phases:timings.map(t=>({...t})),measuredMs,unattributedMs:Math.max(0,totalMs-measuredMs)};
-  return {syncMode:profile?.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,runId,results,services,mailStatus,status:outcome,ok:outcome==="success",error,message:message+"\n"+serviceText(services),slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",durationMs:totalMs,timing,summary,calendar};
+  return {syncMode:profile?.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,runId,results,services,mailStatus,status:outcome,ok:outcome==="success",error,message:message+"\n"+serviceText(services),slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",durationMs:totalMs,timing,summary,calendar,calendarView:dryRun?null:require("./planning-model").selectCalendarView({dendreo:calendar,google:googleCalendar,source,services,changes:results.flatMap(r=>r.changes||[])})};
  }
  try{
   try{if(require("./update-client").recoveryPending())throw new Error("Restauration requise");operationLock.ensureAvailable(rt.dataPath("update.lock"),"update");}catch(e){if(automaticRun)return {ok:true,skipped:"update",background:true};throw new Error("Mise a jour en cours. Reessayez apres son installation.");}
@@ -256,7 +256,7 @@ async function run(options={}){
     await connect("google",dryRun?async()=>{if(!rt.oauthConfigured()||!rt.hasSecret("google-token"))throw new Error("Google : connexion a preparer.");}:preflightGoogle);
     await add("Lecture avant Google","check-agatt-alerts.js",["before"]);
     await add(label("Simulation Google","Synchronisation Google"),"sync.js",["--google-from-snapshot"],true);
-    await add("Controle Google","check-agatt-alerts.js",["after"]);
+    await add("Controle Google","check-agatt-alerts.js",["after"]);googleCalendar=dryRun?null:require("./sdis-utils").readExecutionSnapshot()?.googleCalendarAfter||null;
     services.google={status:"ok",message:"Agenda verifie."};
    }catch(error){fail("google",error);}
   }
@@ -276,7 +276,7 @@ async function run(options={}){
     await add("Controle Dendreo","check-dendreo-alerts.js",["after"]);
     calendar=dryRun?null:calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());
     services.dendreo={status:"ok",message:"Agenda verifie."};
-   }catch(error){fail("dendreo",error);if(mailEnabled&&!dryRun&&dendreoBeforeVerified){try{await add("Lecture calendrier Dendreo","check-dendreo-alerts.js",["calendar"]);calendar=calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());}catch{calendar=null;}}}
+   }catch(error){fail("dendreo",error);if(!dryRun&&dendreoBeforeVerified){try{await add("Lecture calendrier Dendreo","check-dendreo-alerts.js",["calendar"]);calendar=calendarFromSnapshot(require("./sdis-utils").readExecutionSnapshot());}catch{calendar=null;}}}
   }
   if(mailEnabled){
    try{
@@ -285,7 +285,7 @@ async function run(options={}){
     rt.writeJson("mail-status.json",{status:"pending",runId,updatedAt:new Date().toISOString()});
     const failed=Object.entries(services).filter(([key,v])=>key!=="mail"&&["error","partial","blocked"].includes(v.status));
     const partial=failed.length>0;
-    const payload={ok:!partial,calendar,durationMs:Date.now()-runStarted,services:{...services},runId,changes:results.flatMap(r=>r.changes||[]),summary:summarize(results),
+    const payload={ok:!partial,syncMode:profile.syncMode,calendar,durationMs:Date.now()-runStarted,services:{...services},runId,changes:results.flatMap(r=>r.changes||[]),summary:summarize(results),
       errorStage:failed.map(([key,v])=>v.stage||serviceLabel(key)).join(" / "),errorMessage:failed.map(([key,v])=>serviceLabel(key)+": "+v.message).join(" / ")};
     fs.writeFileSync(mailResultPath,JSON.stringify(payload),"utf8");
     await add(label("Simulation recapitulatif","Recapitulatif"),"send-combined-alerts.js",["--sync-mail",...(partial?["--error"]:[])]);

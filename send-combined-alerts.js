@@ -51,15 +51,15 @@ function changeRows(payload){
 }
 function compose(payload){
  payload=payload||{ok:false};const services=payload.services||{},changes=changeRows(payload),calendar=!["disabled","blocked","pending"].includes(services.dendreo?.status)&&validCalendar(payload.calendar)?{...payload.calendar,events:payload.calendar.events.filter(e=>e&&Array.isArray(e.dates)).map(e=>({...e,dates:e.dates.filter(safeDate)}))}:null;
- const partial=payload.ok===false;const conflictDates=new Set(changes.filter(x=>x.operation==="conflict").map(x=>x.date));
+ const partial=payload.ok===false;const conflictOnly=partial&&require("./planning-model").onlyDendreoConflict(services,changes,true);const mode=require("./planning-model").modeLabel(payload.syncMode,services);const conflictDates=new Set(changes.filter(x=>x.operation==="conflict").map(x=>x.date));
  // The calendar is a display; overlapping holidays, leave, and events do not prove a synchronization conflict.
  const conflicts=[...conflictDates].sort(),sourceBlocked=services.agatt&&["error","blocked"].includes(services.agatt.status);
- const title=partial?(sourceBlocked?"Synchronisation interrompue":"Synchronisation partielle"):(conflicts.length?"Planning à vérifier":"Planning à jour");
+ const title=conflictOnly?"Terminée avec conflit":partial?(sourceBlocked?"Synchronisation interrompue":"Synchronisation partielle"):(conflicts.length?"Planning à vérifier":"Planning à jour");
  const headline=partial?(sourceBlocked?"Aucun changement n’a été effectué faute de planning AGATT vérifié.":"Les actions confirmées sont conservées. Vérifiez les points signalés."):"La synchronisation s’est déroulée normalement.";
- const subject=partial?"Assistant Planning - synchronisation incomplète":conflicts.length?"Assistant Planning - ATTENTION : CONFLIT":"Assistant Planning - compte rendu";
+ const subject=conflictOnly?"Assistant Planning - ATTENTION : CONFLIT":partial?"Assistant Planning - synchronisation incomplète":conflicts.length?"Assistant Planning - ATTENTION : CONFLIT":"Assistant Planning - compte rendu";
  const text=[],html=[];
  if(conflicts.length){text.push("ATTENTION : CONFLIT\nDates concernées : "+conflicts.map(dateFr).join(", ")+".");html.push('<div style="background:#fff5e3;border:1px solid #e8ba72;border-radius:12px;padding:12px 14px;margin:0 0 12px;color:#764200"><strong style="font-size:19px">Conflit de planning</strong><p style="margin:5px 0 0;line-height:1.55">Dates concernées : '+escapeHtml(conflicts.map(dateFr).join(", "))+". Vérifiez les occupations avant toute modification.</p></div>");}
- text.push(title+"\n"+headline);
+ text.push(title+"\n"+headline+(mode?"\nMode : "+mode:""));
  const statuses={ok:["Vérifié","#166534","#e8f5e9"],partial:["À vérifier","#92400e","#fff3db"],error:["Non synchronisé","#991b1b","#fce8e6"],blocked:["Non exécuté","#475569","#eef2f6"],pending:["Non exécuté","#475569","#eef2f6"],skipped:["Ignoré","#475569","#eef2f6"]};
  const names={agatt:"AGATT",google:"Google Agenda",dendreo:"Dendreo",local:"Enregistrement local"};
  const rows=[];
@@ -92,7 +92,7 @@ function compose(payload){
  else if(services.dendreo&&services.dendreo.status!=="disabled"){const note="Calendrier Dendreo non disponible : aucune lecture vérifiée pour cette synchronisation. Les données précédentes ne sont pas présentées comme actualisées.";text.push(note);html.push('<div style="margin-top:16px;padding:14px;background:#eef2f6;border-radius:10px;font-size:13px;color:#42546a">'+escapeHtml(note)+'</div>');}
  const duration=Number.isFinite(payload.durationMs)&&payload.durationMs>=0?Math.round(payload.durationMs/1000)+" s":null;
  if(duration)text.push("Durée : "+duration);text.push("Assistant Planning · Développé par Morice Maxime");
- const hero='<div style="background:#172b48;color:#ffffff;border-radius:13px;padding:16px;margin-bottom:12px"><div style="font-size:11px;letter-spacing:1px;font-weight:bold;color:#d5e0ef">ASSISTANT PLANNING · COMPTE RENDU</div><h1 style="font-size:24px;line-height:1.2;margin:9px 0 6px;color:#ffffff">'+title+'</h1><p style="font-size:14px;line-height:1.55;color:#e3eaf3;margin:0">'+headline+(duration?'<br><span style="font-size:12px;color:#d5e0ef">Durée : '+duration+'</span>':"")+'</p></div>';
+ const hero='<div style="background:#172b48;color:#ffffff;border-radius:13px;padding:16px;margin-bottom:12px"><div style="font-size:11px;letter-spacing:1px;font-weight:bold;color:#d5e0ef">ASSISTANT PLANNING · COMPTE RENDU</div><h1 style="font-size:24px;line-height:1.2;margin:9px 0 6px;color:#ffffff">'+title+'</h1><p style="font-size:14px;line-height:1.55;color:#e3eaf3;margin:0">'+headline+(mode?'<br><strong>'+escapeHtml(mode)+'</strong>':"")+(duration?'<br><span style="font-size:12px;color:#d5e0ef">Durée : '+duration+'</span>':"")+'</p></div>';
  return {subject,body:text.join("\n\n"),html:'<!doctype html><html lang="fr"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>'+calendarCss+'</style></head><body style="margin:0;padding:12px;background:#f4f6f9;font-family:Arial,sans-serif;color:#172b48"><div style="max-width:780px;margin:0 auto;background:#ffffff;padding:15px;border-radius:14px">'+hero+html.join("")+'<div style="margin-top:24px;padding-top:12px;border-top:1px solid #dce3ec;font-size:11px;color:#64748b;text-align:center">Assistant Planning · Développé par Morice Maxime</div></div></body></html>'};
 }function validMailbox(email){return typeof email==="string"&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i.test(email);}
 function rawMail(mail,email){

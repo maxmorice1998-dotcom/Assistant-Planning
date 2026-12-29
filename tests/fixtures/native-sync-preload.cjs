@@ -63,6 +63,7 @@ childProcess.spawn=function(exe,args,options){
  queueMicrotask(()=>{
   call(key);
   if(!faults[key]&&key==="agatt.read")sourceSnapshot(options.env);
+  if(key==="google.after"&&!faults[key]){const snapshot=JSON.parse(fs.readFileSync(options.env.SDIS_RUN_CACHE,"utf8"));snapshot.googleCalendarAfter=require(path.join(rt.root,"planning-model")).googleCalendar([{date,summary:"Garde 24 h",start:date,end:date}]);fs.writeFileSync(options.env.SDIS_RUN_CACHE,JSON.stringify(snapshot));}
   if((key==="dendreo.after"||key==="dendreo.calendar")&&!faults[key]){const snapshot=JSON.parse(fs.readFileSync(options.env.SDIS_RUN_CACHE,"utf8"));const rows=JSON.parse(fs.readFileSync(rt.dataPath("fake-dendreo.json"),"utf8"));snapshot.calendarAfter={from:date,events:rows.map(x=>({id:x.id,dates:[x.start.slice(0,10)],text:x.title,startTime:x.start.slice(11,16),endTime:x.end.slice(11,16),indispo:!!x.isIndispo}))};fs.writeFileSync(options.env.SDIS_RUN_CACHE,JSON.stringify(snapshot));}
   if(key==="agatt.read"&&!faults[key])child.stdout.emit("data","AGATT_GUARDS_ANALYZED=1 AGATT_OCCUPATIONS=1\n");
   if(writes&&key==="google.write"){

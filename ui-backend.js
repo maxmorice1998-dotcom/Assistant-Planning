@@ -66,7 +66,7 @@ function activityData(cfg,profile){
  candidates.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
  const chosen=candidates[0]||null;
  const lastRun=chosen?{
-  time:chosen.time,ok:chosen.ok,durationMs:chosen.durationMs,summary:chosen.summary||{},
+  time:chosen.time,ok:chosen.ok,syncMode:chosen.syncMode,durationMs:chosen.durationMs,summary:chosen.summary||{},
   error:typeof chosen.error==="string"?chosen.error:chosen.error?.stage||null,
   status:["success","partial","error"].includes(chosen.status)?chosen.status:(chosen.ok?"success":"error"),
   services:chosen.services||{},message:chosen.message||"",mailStatus:chosen.mailStatus||null,
@@ -257,7 +257,7 @@ async function dispatch(req,guard=null){
  case "synchronize":{
   try {
    const result=await require("./colleague-runner").run({dryRun:false});
-   return {ok:result.ok,status:result.status|| (result.ok?"success":"error"),message:result.message||(result.ok?"Synchronisation terminee.":"Synchronisation interrompue."),services:result.services||{},results:result.results,durationMs:result.durationMs,summary:result.summary,calendar:result.calendar||null,syncMode:result.syncMode||profile.syncMode,mailStatus:result.mailStatus||null};
+   return {ok:result.ok,status:result.status|| (result.ok?"success":"error"),message:result.message||(result.ok?"Synchronisation terminee.":"Synchronisation interrompue."),services:result.services||{},results:result.results,durationMs:result.durationMs,summary:result.summary,calendar:result.calendar||null,calendarView:result.calendarView||null,time:result.time,lastPlanningAt:localRead("planning-dashboard.json",{})?.time||null,syncMode:result.syncMode||profile.syncMode,mailStatus:result.mailStatus||null};
   } catch(error) {
    return {ok:false,message:"Synchronisation impossible : "+safeDiagnostic(error&&error.message),results:[]};
   }

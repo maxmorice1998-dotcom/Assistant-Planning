@@ -89,3 +89,10 @@ test("calendar overlap between leave and school holidays is not a synchronizatio
  const other=compose({ok:false,calendar:synthetic,services:{dendreo:{status:"partial",stage:"Synchronisation Dendreo",message:"Network error"}}});assert.match(other.body,/Dendreo : \u00c0 v\u00e9rifier \u2014 Network error/);assert.doesNotMatch(other.html,/Conflit de planning|class="conflict"/);
  const success=compose({ok:true,calendar:synthetic,services:{dendreo:{status:"ok"}}});assert.match(success.body,/Dendreo : V\u00e9rifi\u00e9/);assert.doesNotMatch(success.html,/Conflit de planning|class="conflict"/);
 });
+test("only a genuine Dendreo planning conflict has the explicit result instead of generic incomplete mail",()=>{
+ const services={agatt:{status:"ok"},google:{status:"ok"},dendreo:{status:"partial",stage:"Conflits Dendreo"},mail:{status:"pending"}},changes=[{service:"Dendreo",operation:"conflict",date:"2026-10-10"}];
+ const r=compose({ok:false,syncMode:"google-dendreo",services,changes,calendar});
+ assert.match(r.html,/Terminée avec conflit/);assert.match(r.body,/Mode : AGATT → Google Agenda \+ Dendreo/);assert.match(r.subject,/ATTENTION : CONFLIT/);
+ const broken=compose({ok:false,syncMode:"google-dendreo",services:{...services,google:{status:"error"}},changes,calendar});
+ assert.match(broken.html,/Synchronisation partielle/);assert.match(broken.subject,/incomplète/);
+});

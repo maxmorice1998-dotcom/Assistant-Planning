@@ -317,7 +317,7 @@ internal sealed class MainForm:Form {
  int displayedSyncProgress;
  int targetSyncProgress;
  static readonly Color Ink=PremiumTheme.Ink,Muted=PremiumTheme.Muted,Canvas=PremiumTheme.Canvas,SurfaceColor=PremiumTheme.Surface,Line=PremiumTheme.Line,Accent=PremiumTheme.Accent;
-  Panel header,reportCard,heroCard; Button settingsButton,historyButton,resultDetailsButton;string resultDetails=""; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
+  bool verifyAfterResult; Panel header,reportCard,heroCard; Button settingsButton,historyButton,resultDetailsButton;string resultDetails=""; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
  readonly ToolTip help=new PremiumToolTip(); bool layoutInProgress; float layoutScale=1f; public static float PreviewScale=1f; public static bool SyntheticDpi=false;static float fontFactor=1f;
  int D(float n){return Math.Max(0,(int)Math.Round(n*layoutScale));}
  int L(int pixels){return (int)Math.Round(pixels/layoutScale);}
@@ -357,7 +357,7 @@ internal sealed class MainForm:Form {
     heroCard=new RoundedPanel{BackColor=PremiumTheme.Background(PremiumTheme.Hero),AccessibleName="Votre planning"};Controls.Add(heroCard);
   heroEyebrow=TextLabel("SYNCHRONISATION",8,FontStyle.Bold,true);heroEyebrow.ForeColor=PremiumTheme.Text(PremiumTheme.HeroMuted);heroEyebrow.BackColor=Color.Transparent;heroCard.Controls.Add(heroEyebrow);
   heroTitle=TextLabel("Votre planning",25,FontStyle.Bold);heroTitle.ForeColor=PremiumTheme.Text(PremiumTheme.HeroText);heroTitle.BackColor=Color.Transparent;heroCard.Controls.Add(heroTitle);
-  heroCaption=TextLabel("AGATT vers Google Agenda et Dendreo",10,FontStyle.Regular,true);heroCaption.ForeColor=PremiumTheme.Text(PremiumTheme.HeroMuted);heroCaption.BackColor=Color.Transparent;heroCard.Controls.Add(heroCaption);FlowText(heroCaption);
+  heroCaption=TextLabel("AGATT → Google Agenda + Dendreo",11,FontStyle.Bold,true);heroCaption.ForeColor=PremiumTheme.Text(PremiumTheme.HeroMuted);heroCaption.BackColor=Color.Transparent;heroCard.Controls.Add(heroCaption);FlowText(heroCaption);
   summary.Text="Connexions en attente de vérification";summary.Font=Ui(10,FontStyle.Bold);summary.ForeColor=PremiumTheme.Text(PremiumTheme.HeroMuted);summary.BackColor=Color.Transparent;FlowText(summary);heroCard.Controls.Add(summary);
   AddService("AGATT",agattBadge,"Connecter","open-agatt","A",Color.FromArgb(55,64,78),0);
   AddService("Google Agenda",googleBadge,"Connecter","google","G",Color.FromArgb(0,94,196),0);
@@ -522,7 +522,7 @@ internal sealed class MainForm:Form {
    int footerY=wide?cy+1:reportBottom+7,footerW=wide?left:cw,footerH=TextHeight(buildInfo,footerW,34);B(buildInfo,x,footerY,footerW,footerH);
    int contentBottom=Math.Max(reportBottom+(wide?10:34),footerY+footerH+7);AutoScrollMinSize=new Size(0,D(contentBottom));AutoScroll=!calendarPreview.Visible&&D(contentBottom)>ClientSize.Height;
    if(AutoScroll&&oldScroll>0)AutoScrollPosition=new Point(0,Math.Min(oldScroll,Math.Max(0,D(contentBottom)-ClientSize.Height)));
-   if(calendarPreview.Visible)B(calendarPreview,x,92,cw,Math.Max(350,h-112));
+   if(calendarPreview.Visible){int calendarTop=compact?64:72;B(calendarPreview,x,calendarTop,cw,Math.Max(330,h-calendarTop-10));}
   }finally{ResumeLayout(false);layoutInProgress=false;}
  }
  async void ConfigureDendreo(string previewPath=null,IWin32Window owner=null){
@@ -653,18 +653,16 @@ internal sealed class MainForm:Form {
    var request=new Dictionary<string,object>{{"action",action}};
    if(action=="google"||action=="open-agatt"||action=="open-dendreo")request["windowBounds"]=LoginWindowBounds();
    var response=await Task.Run(()=>Request(request));if(IsDisposed||Disposing)return;
+   if(action=="synchronize"){
+    await RestoreActivityNow();if(IsDisposed||Disposing)return;
+    var notice=BuildSyncNotice(response);string detail=FormatSyncResult(response);
+    SetBusy(false,"",false);SetDashboardResult(response,notice.Item2+"\n\n"+detail);
+    UpdateResultConnections(response);ShowSyncResultScreen(response);return;
+   }
    if(!Flag(response,"ok")){
     if(action=="simulate"){
      var current=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","status"}}));
      if(Flag(current,"ok"))ApplyStatus(current);
-    }
-    if(action=="synchronize"){
-     // Show the actual persisted result and upcoming planning behind the modal immediately.
-     await RestoreActivityNow();if(IsDisposed||Disposing)return;
-     var notice=BuildSyncNotice(response);string detail=FormatSyncResult(response);
-     SetBusy(false,"",false);SetDashboardResult(response,notice.Item2+"\n\n"+detail);
-     ShowNotice(notice.Item1,notice.Item2,PremiumTheme.Text(Field(response,"status")=="partial"?PremiumTheme.Warning:PremiumTheme.Error),null,detail);
-     await VerifyConnectionsNow();return;
     }
     if(action=="google"||action=="open-agatt"||action=="open-dendreo")MarkConnectionUnverified(action,response);
     ShowError(Field(response,"message"));return;
@@ -678,19 +676,9 @@ internal sealed class MainForm:Form {
     if(Flag(response,"available")){status.Text="Nouvelle version détectée : préparation de la mise à jour...";var installed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","update-install"}}));if(Flag(installed,"ok")){status.Text="Mise à jour en cours. La fenêtre de suivi prend le relais.";Application.Exit();}else ShowError(Convert.ToString(installed["message"]));}
     else status.Text=Convert.ToString(response["message"]);
    }
-   else if(action=="google"||action=="simulate"||action=="synchronize"||action=="open-agatt"||action=="open-dendreo"){
+   else if(action=="google"||action=="simulate"||action=="open-agatt"||action=="open-dendreo"){
     if(action=="google"||action=="open-agatt"||action=="open-dendreo"){MarkConnectionVerified(action);status.Text=Field(response,"message");status.ForeColor=PremiumTheme.Text(PremiumTheme.Success);if(RequiredConnectionsVerified())lastCheck.Text=ScheduleSummary()+"\nConnexions vérifiées le "+DateTime.Now.ToString("dd/MM à HH:mm");SetBusy(false,"",false);return;}
-    if(action=="synchronize"){
-     await RestoreActivityNow();if(IsDisposed||Disposing)return;
-     SetDashboardResult(response,FormatSyncResult(response));
-     if(syncMode!="google-only")try{
-      var calendar=response.ContainsKey("calendar")?response["calendar"] as Dictionary<string,object>:null;
-      if(!Flag(calendar,"ok"))calendar=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","dendreo-calendar"}}));
-      if(Flag(calendar,"ok"))ShowDendreoCalendarScreen(calendar);
-      else status.Text+="\nCalendrier Dendreo indisponible.";
-     }catch{ShowError("Calendrier Dendreo indisponible. Réessayez la synchronisation.");}
-     await VerifyConnectionsNow();
-    }else{
+    {
      var refreshed=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","status"}}));
      if(Flag(refreshed,"ok"))ApplyStatus(refreshed);
      else ShowError(Field(refreshed,"message"));
@@ -724,30 +712,46 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
     }));}catch{}
    },TaskScheduler.Default);
  }
- void ShowDendreoCalendarScreen(Dictionary<string,object> response){
-  AutoScrollPosition=new Point(0,0);calendarPreview.SuspendLayout();
-  if(!calendarPreview.Visible){foreach(Control control in Controls){if(control!=calendarPreview&&control!=header)control.Visible=false;}}
-  while(calendarPreview.Controls.Count>0)calendarPreview.Controls[0].Dispose();
-  AutoScroll=false;B(calendarPreview,20,83,L(ClientSize.Width)-40,L(ClientSize.Height)-98);
-  calendarPreview.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;
-  calendarPreview.Padding=new Padding(D(12));
-  Panel heading=new Panel{Dock=DockStyle.Top,Height=D(82),BackColor=UiSurface};
-  var backButton=new PillButton{Text="Retour"};StyleButton(backButton);backButton.AccessibleName="Retour au tableau de bord";backButton.Click+=(o,e)=>BackToDashboard();heading.Controls.Add(backButton);
-  var title=TextLabel("Dendreo · 28 prochains jours",15,FontStyle.Bold);heading.Controls.Add(title);
-  DateTime first=DateTime.ParseExact(Convert.ToString(response["from"]),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-  DateTime last=DateTime.ParseExact(Convert.ToString(response["to"]),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
-  var date=TextLabel(first.ToString("dd/MM/yyyy")+" au "+last.ToString("dd/MM/yyyy"),10,FontStyle.Regular,true);heading.Controls.Add(date);
-  var hint=TextLabel("Sélectionnez un jour pour les détails · Flèches du clavier · Échap pour revenir",9,FontStyle.Regular,true);heading.Controls.Add(hint);
-  heading.Resize+=(o,e)=>{int width=L(heading.ClientSize.Width);B(title,2,0,Math.Max(180,width-118),28);B(backButton,width-104,0,100,34);B(date,2,31,width-8,20);B(hint,2,54,width-8,22);};
-  Planning28Agenda agenda=new Planning28Agenda(response,layoutScale,fontFactor);
-  agenda.Dock=DockStyle.Fill;
-  heading.Height=D(82);
-  calendarPreview.Controls.Add(agenda);
-  calendarPreview.Controls.Add(heading);
-  calendarPreview.Visible=true;settingsButton.Visible=false;calendarPreview.BringToFront();
-  calendarPreview.ResumeLayout(true);
+ static string ModeLabel(string mode){return mode=="google-only"?"AGATT → Google Agenda":mode=="dendreo-only"?"AGATT → Dendreo":"AGATT → Google Agenda + Dendreo";}
+ string ResultMode(Dictionary<string,object> report){string mode=Field(report,"syncMode");if(mode=="google-only"||mode=="dendreo-only"||mode=="google-dendreo")return ModeLabel(mode);var services=Child(report,"services");if(services!=null){bool g=Child(services,"google")!=null&&Field(Child(services,"google"),"status")!="disabled",d=Child(services,"dendreo")!=null&&Field(Child(services,"dendreo"),"status")!="disabled";if(g||d)return ModeLabel(g&&d?"google-dendreo":g?"google-only":"dendreo-only");}return ModeLabel(syncMode);}
+ static bool HasReview(Dictionary<string,object> report){if(report==null)return false;if(report.ContainsKey("changes")){var rows=report["changes"] as IEnumerable;if(rows!=null)foreach(var row in rows)if(Field(row as Dictionary<string,object>,"operation")=="review")return true;}if(report.ContainsKey("results")){var rows=report["results"] as IEnumerable;if(rows!=null)foreach(var row in rows)if(HasReview(row as Dictionary<string,object>))return true;}return false;}
+ static bool OnlyConflict(Dictionary<string,object> response){
+  if(Field(response,"status")!="partial")return false;var services=Child(response,"services");if(services==null||Field(Child(services,"agatt"),"status")!="ok"||Field(Child(services,"dendreo"),"status")!="partial"||Field(Child(services,"dendreo"),"stage")!="Conflits Dendreo"||DendreoConflictDates(response).Length==0||HasReview(response))return false;
+  foreach(var pair in services){if(pair.Key=="dendreo")continue;string state=Field(pair.Value as Dictionary<string,object>,"status");if(state!="ok"&&state!="disabled"&&state!="skipped")return false;}return true;
  }
- void BackToDashboard(){calendarPreview.Visible=false;foreach(Control c in Controls)if(c!=calendarPreview&&c!=busyPanel)c.Visible=true;ApplyDeployment(new Dictionary<string,object>{{"syncMode",syncMode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",profileCompatible}});SetBusy(false,"",false);} public void PreviewCalendar(string file){ShowDendreoCalendarScreen(json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8)));}
+ static string ResultShort(Dictionary<string,object> response){return Flag(response,"ok")?"Réussie":OnlyConflict(response)?"Avec conflit":Field(response,"status")=="partial"?"Partielle":"Interrompue";}
+ static bool ValidResultCalendar(Dictionary<string,object> calendar){DateTime first,last;return Flag(calendar,"ok")&&DateTime.TryParseExact(Field(calendar,"from"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out first)&&DateTime.TryParseExact(Field(calendar,"to"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out last)&&(last-first).Days==27&&calendar.ContainsKey("events")&&calendar["events"] is IEnumerable&&!(calendar["events"] is string);}
+ void UpdateResultConnections(Dictionary<string,object> report){
+  var services=Child(report,"services");verifyAfterResult=!Flag(report,"ok");if(services==null)return;
+  foreach(string key in new[]{"agatt","google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),action=key=="agatt"?"open-agatt":key=="google"?"google":"open-dendreo";if(state=="disabled"||state==""||state=="blocked")continue;
+   if(state=="ok"||(key=="dendreo"&&Field(service,"stage")=="Conflits Dendreo"&&ValidResultCalendar(Child(report,"calendar")))){MarkConnectionVerified(action);}
+   else{string reason=Fold(Field(service,"message"));bool auth=reason.Contains("session expiree")||reason.Contains("non connecte")||reason.Contains("non authentifie")||reason.Contains("reconnexion necessaire");Badge(ConnectionLabel(action),key,new Dictionary<string,object>{{"connected",false},{"temporary",!auth},{"reconnect",auth},{"reason",auth?"auth_page":"temporary_error"}});}
+  }
+  UpdateConnectionSummary();if(RequiredConnectionsVerified())lastCheck.Text=ScheduleSummary()+"\nConnexions vérifiées le "+DateTime.Now.ToString("dd/MM à HH:mm");else verifyAfterResult=true;
+ }
+ void ShowSyncResultScreen(Dictionary<string,object> report){var calendar=Child(report,"calendarView");if(!ValidResultCalendar(calendar))calendar=null;ShowPlanningScreen(calendar,report);}
+ void ShowDendreoCalendarScreen(Dictionary<string,object> response){if(!ValidResultCalendar(response))return;var calendar=new Dictionary<string,object>(response);calendar["source"]="dendreo";if(!calendar.ContainsKey("conflictDates"))calendar["conflictDates"]=new string[0];ShowPlanningScreen(calendar,null);}
+ void ShowPlanningScreen(Dictionary<string,object> calendar,Dictionary<string,object> report){
+  AutoScrollPosition=new Point(0,0);calendarPreview.SuspendLayout();if(!calendarPreview.Visible)foreach(Control control in Controls)if(control!=calendarPreview&&control!=header)control.Visible=false;
+  while(calendarPreview.Controls.Count>0)calendarPreview.Controls[0].Dispose();
+  AutoScroll=false;B(calendarPreview,20,83,L(ClientSize.Width)-40,L(ClientSize.Height)-98);calendarPreview.Anchor=AnchorStyles.Top|AnchorStyles.Bottom|AnchorStyles.Left|AnchorStyles.Right;calendarPreview.Padding=new Padding(D(12));
+  bool result=report!=null;Panel heading=new Panel{Dock=DockStyle.Top,BackColor=UiSurface,Name="resultHeading"};
+  var backButton=new PillButton{Text="Retour"};StyleButton(backButton);backButton.AccessibleName="Retour au tableau de bord";backButton.Click+=(o,e)=>BackToDashboard();heading.Controls.Add(backButton);
+  string source=Field(calendar,"source");string sourceTitle=source=="google"?"Google Agenda · occupations synchronisées":source=="agatt"?(report!=null&&(Field(Child(Child(report,"services"),"google"),"status")=="ok"||Field(Child(Child(report,"services"),"dendreo"),"status")=="ok")?"AGATT · vue source (agenda de destination non affiché)":"AGATT · planning source non synchronisé"):"Dendreo · agenda vérifié";
+  var notice=result?BuildSyncNotice(report):null;string titleText=result?notice.Item1:"Dendreo · 28 prochains jours";
+  var title=TextLabel(titleText,15,FontStyle.Bold);title.Name="resultTitle";title.ForeColor=PremiumTheme.Text(result?(Flag(report,"ok")?PremiumTheme.Success:Field(report,"status")=="partial"?PremiumTheme.Warning:PremiumTheme.Error):UiInk);FlowText(title);heading.Controls.Add(title);
+  var details=new PillButton{Text="Détails",Subtle=true};StyleButton(details);details.Name="resultDetails";details.Visible=result;details.Click+=(a,b)=>{if(result)ShowNotice(notice.Item1,notice.Item2,title.ForeColor,null,FormatSyncResult(report));};heading.Controls.Add(details);
+  var mode=TextLabel(result?ResultMode(report):"",11,FontStyle.Bold);mode.Name="resultMode";FlowText(mode);heading.Controls.Add(mode);
+  var summaryLabel=TextLabel(result?BuildDashboardSummary(report).Replace("\n","  ·  "):"",9,FontStyle.Regular,true);summaryLabel.Name="resultSummary";FlowText(summaryLabel);heading.Controls.Add(summaryLabel);
+  string range="";if(calendar!=null){DateTime first=DateTime.ParseExact(Field(calendar,"from"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture),last=DateTime.ParseExact(Field(calendar,"to"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);range=sourceTitle+" · "+first.ToString("dd/MM")+" au "+last.ToString("dd/MM");}else{DateTimeOffset dt;string previous=DateTimeOffset.TryParse(Field(report,"lastPlanningAt"),out dt)?dt.ToLocalTime().ToString("dd/MM à HH:mm"):"non disponible";range="Aucun agenda actuel vérifié. Dernier planning enregistré : "+previous+".";}
+  var date=TextLabel(range,10,FontStyle.Bold,true);date.Name="resultAgendaSource";FlowText(date);heading.Controls.Add(date);
+  Action layout=()=>{int width=L(heading.ClientSize.Width),inner=Math.Max(100,width-8),right=result?190:104;int th=TextHeight(title,Math.Max(90,width-right-6),28);B(title,2,0,Math.Max(90,width-right-6),th);B(backButton,width-98,0,96,34);if(result)B(details,width-190,0,86,34);int y=Math.Max(36,th+4);if(result){int mh=TextHeight(mode,inner,23);B(mode,2,y,inner,mh);y+=mh;int sh=TextHeight(summaryLabel,inner,26);B(summaryLabel,2,y,inner,sh);y+=sh+4;}int dh=TextHeight(date,inner,24);B(date,2,y,inner,dh);y+=dh+3;if(heading.Height!=D(y))heading.Height=D(y);};heading.Resize+=(a,b)=>layout();
+  if(calendar!=null){var agenda=new Planning28Agenda(calendar,layoutScale,fontFactor);agenda.Name="resultAgenda";agenda.Dock=DockStyle.Fill;calendarPreview.Controls.Add(agenda);}
+  else{var body=new TextBox{ReadOnly=true,Multiline=true,WordWrap=true,Dock=DockStyle.Fill,BackColor=UiCanvas,ForeColor=UiInk,Font=Ui(11),BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.Vertical,Text=notice==null?"Aucun calendrier vérifié.":notice.Item2,Name="resultUnavailable",AccessibleName="Bilan et action nécessaire"};calendarPreview.Controls.Add(body);}
+  calendarPreview.Controls.Add(heading);calendarPreview.Visible=true;settingsButton.Visible=false;calendarPreview.BringToFront();calendarPreview.ResumeLayout(true);layout();
+ }
+ void BackToDashboard(){calendarPreview.Visible=false;foreach(Control c in Controls)if(c!=calendarPreview&&c!=busyPanel)c.Visible=true;ApplyDeployment(new Dictionary<string,object>{{"syncMode",syncMode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",profileCompatible}});SetBusy(false,"",false);if(verifyAfterResult){verifyAfterResult=false;Call("status");}}
+ public void PreviewCalendar(string file){ShowDendreoCalendarScreen(json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8)));}
  string CalendarValue(Dictionary<string,object> ev,string key){return Convert.ToString(ev.ContainsKey(key)?ev[key]:"");}
  IEnumerable Values(object value){
   var list=new List<object>();var items=value as IEnumerable;
@@ -777,7 +781,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   return String.Join(", ",labels.ToArray());
  }
  Tuple<string,string> BuildSyncNotice(Dictionary<string,object> response){
-  var services=Child(response,"services");var raw=Field(response,"message");bool partial=Field(response,"status")=="partial";var lines=new List<string>();string title=partial?"Synchronisation partielle":"Synchronisation interrompue";
+  var services=Child(response,"services");var raw=Field(response,"message");bool partial=Field(response,"status")=="partial";var lines=new List<string>();string title=Flag(response,"ok")?"Synchronisation terminée":OnlyConflict(response)?"Terminée avec conflit":partial?"Synchronisation partielle":"Synchronisation interrompue";
   if(services==null||services.Count==0){string plain=Fold(raw);if(plain.Contains("synchronisation")&&plain.Contains("deja en cours"))return Tuple.Create("Action à vérifier","Une synchronisation est déjà en cours. Attendez sa fin avant de réessayer.");if(plain.Contains("parametres")&&plain.Contains("en cours"))return Tuple.Create("Action à vérifier","Une connexion ou un réglage est en cours. Attendez sa fin avant de relancer.");return Tuple.Create(title,"La synchronisation n’a pas pu démarrer ou son résultat n’a pas été confirmé. Consultez les détails avant de réessayer.");}
   var agatt=Child(services,"agatt");string agattState=Field(agatt,"status"),agattReason=Fold(Field(agatt,"message"));bool expired=agattState=="error"&&(agattReason.Contains("planning non connecte")||agattReason.Contains("session expiree"));
   if(expired){title="Connexion AGATT à rétablir";lines.Add("Votre session AGATT n’est plus connectée. Reconnectez-vous à AGATT dans Assistant Planning, puis cliquez sur Synchroniser maintenant.");}
@@ -788,7 +792,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   foreach(string key in new[]{"google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),name=key=="google"?"Google Agenda":"Dendreo";if(state=="disabled"||state=="")continue;
    if(state=="blocked"){blocked.Add(name);continue;}
    if(state=="ok"){string counts="";if(m!=null){string a=key=="google"?"googleAdded":"added",u=key=="google"?"googleUpdated":"",d=key=="google"?"googleRemoved":"removed";if(m.ContainsKey(a)&&m.ContainsKey(d)){counts=" ("+Metric(m,a)+" ajout(s)"+(u.Length>0&&m.ContainsKey(u)?", "+Metric(m,u)+" modification(s)":"")+", "+Metric(m,d)+" retrait(s))";}}lines.Add(name+" : synchronisation terminée"+counts+".");}
-   else if(state=="partial"||state=="error"){string reason=Fold(Field(service,"message"));string conflicts=key=="dendreo"?DendreoConflictDates(response):"";if(conflicts.Length>0){lines.Add("Dendreo : conflit de planning le "+conflicts+". Les créneaux concernés ont été conservés et le nettoyage a été reporté. Vérifiez la formation et la garde avant de relancer.");continue;}bool reconnect=reason.Contains("session expiree")||reason.Contains("connexion requise")||reason.Contains("connexion a preparer")||reason.Contains("non connecte")||reason.Contains("reconnexion necessaire");lines.Add(name+" : "+(state=="partial"?"synchronisation partielle.":"synchronisation non confirmée.")+(reconnect?" Reconnectez-vous à "+name+", puis relancez.":" Consultez les détails avant de relancer."));if(reason.Contains("sans confirmation")||reason.Contains("ecriture manuelle"))lines.Add("Des modifications peuvent avoir été reçues sans confirmation. Ne les refaites pas manuellement.");}
+   else if(state=="partial"||state=="error"){string reason=Fold(Field(service,"message"));string conflicts=key=="dendreo"?DendreoConflictDates(response):"";if(conflicts.Length>0){lines.Add("Dendreo : conflit de planning le "+conflicts+". Les créneaux concernés ont été conservés. Vérifiez la formation et la garde avant de relancer.");if(Field(service,"stage")=="Conflits Dendreo"){lines.Add("Le nettoyage a été reporté par sécurité.");continue;}}bool reconnect=reason.Contains("session expiree")||reason.Contains("connexion requise")||reason.Contains("connexion a preparer")||reason.Contains("non connecte")||reason.Contains("reconnexion necessaire");lines.Add(name+" : "+(state=="partial"?"synchronisation partielle.":"synchronisation non confirmée.")+(reconnect?" Reconnectez-vous à "+name+", puis relancez.":" Consultez les détails avant de relancer."));if(reason.Contains("sans confirmation")||reason.Contains("ecriture manuelle"))lines.Add("Des modifications peuvent avoir été reçues sans confirmation. Ne les refaites pas manuellement.");}
    else if(state=="pending")lines.Add(name+" : résultat non confirmé.");
   }
   if(blocked.Count>0)lines.Add(String.Join(" et ",blocked.ToArray())+(blocked.Count==1?" n’a pas été modifié.":" n’ont pas été modifiés."));
@@ -798,7 +802,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  string BuildDashboardSummary(Dictionary<string,object> report){
   var services=Child(report,"services");if(services==null||services.Count==0){string text=Field(report,"message");if(String.IsNullOrWhiteSpace(text))text=Field(report,"error");if(String.IsNullOrWhiteSpace(text))return "Consultez les d\u00e9tails du dernier r\u00e9sultat.";text=Regex.Replace(text,@"\s+"," ").Trim();return text.Length<=140?text:text.Substring(0,137).TrimEnd()+"\u2026";}
   var rows=new List<string>();var summaryData=Child(report,"summary");var agatt=Child(services,"agatt");string source=Field(agatt,"status"),reason=Fold(Field(agatt,"message"));if(source=="error")rows.Add("AGATT : "+(reason.Contains("planning non connecte")||reason.Contains("session expiree")||reason.Contains("non connecte")?"reconnectez-vous":reason.Contains("autre agent")?"compte \u00e0 v\u00e9rifier":reason.Contains("temporairement indisponible")?"planning temporairement indisponible":"planning non v\u00e9rifi\u00e9"));else if(source=="partial")rows.Add("AGATT : occupations \u00e0 v\u00e9rifier");else if(source=="ok")rows.Add(summaryData!=null&&summaryData.ContainsKey("guardsAnalyzed")?"AGATT : "+Metric(summaryData,"guardsAnalyzed")+(Metric(summaryData,"guardsAnalyzed")=="1"?" garde v\u00e9rifi\u00e9e":" gardes v\u00e9rifi\u00e9es"):"AGATT : planning v\u00e9rifi\u00e9");
-  var blocked=new List<string>();foreach(string key in new[]{"google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),name=key=="google"?"Google Agenda":"Dendreo";if(state=="disabled"||state=="")continue;if(state=="blocked"){blocked.Add(name);continue;}string conflicts=key=="dendreo"?DendreoConflictDates(report):"";if(conflicts.Length>0&&(state=="partial"||state=="error")){string[] dates=conflicts.Split(',');rows.Add(name+" : conflit "+dates[0].Trim()+(dates.Length>1?" +"+(dates.Length-1):"")+" (inchang\u00e9)");continue;}if(state=="ok"){string counts="";string added=key=="google"?"googleAdded":"added",removed=key=="google"?"googleRemoved":"removed";if(summaryData!=null&&summaryData.ContainsKey(added)&&summaryData.ContainsKey(removed)){string a=Metric(summaryData,added),r=Metric(summaryData,removed),u=key=="google"?Metric(summaryData,"googleUpdated"):"0";if(a=="0"&&r=="0"&&u=="0"){rows.Add(name+" : \u00e0 jour (aucun changement)");continue;}counts=" (+"+a+(key=="google"?", "+u+" mod.":"")+", -"+r+")";}rows.Add(name+" : synchronis\u00e9"+counts);}else{string why=Fold(Field(service,"message"));rows.Add(name+" : "+(why.Contains("session expiree")||why.Contains("non connecte")||why.Contains("connexion requise")||why.Contains("reconnexion necessaire")?"reconnectez-vous":state=="partial"?"partiel":"non confirm\u00e9"));}}
+  var blocked=new List<string>();foreach(string key in new[]{"google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),name=key=="google"?"Google Agenda":"Dendreo";if(state=="disabled"||state=="")continue;if(state=="blocked"){blocked.Add(name);continue;}string conflicts=key=="dendreo"?DendreoConflictDates(report):"";if(conflicts.Length>0&&(state=="partial"||state=="error")){string[] dates=conflicts.Split(',');rows.Add(name+" : conflit "+dates[0].Trim()+(dates.Length>1?" +"+(dates.Length-1):"")+" (inchang\u00e9)");if(state=="partial"&&Field(service,"stage")=="Conflits Dendreo")continue;}if(state=="ok"){string counts="";string added=key=="google"?"googleAdded":"added",removed=key=="google"?"googleRemoved":"removed";if(summaryData!=null&&summaryData.ContainsKey(added)&&summaryData.ContainsKey(removed)){string a=Metric(summaryData,added),r=Metric(summaryData,removed),u=key=="google"?Metric(summaryData,"googleUpdated"):"0";if(a=="0"&&r=="0"&&u=="0"){rows.Add(name+" : \u00e0 jour (aucun changement)");continue;}counts=" (+"+a+(key=="google"?", "+u+" mod.":"")+", -"+r+")";}rows.Add(name+" : synchronis\u00e9"+counts);}else{string why=Fold(Field(service,"message"));rows.Add(name+" : "+(why.Contains("session expiree")||why.Contains("non connecte")||why.Contains("connexion requise")||why.Contains("reconnexion necessaire")?"reconnectez-vous":state=="partial"?"partiel":"non confirm\u00e9"));}}
   if(blocked.Count>0)rows.Add(String.Join(" et ",blocked.ToArray())+" : non modifi\u00e9"+(blocked.Count>1?"s":""));
   string mail=Field(Child(services,"mail"),"status");var mailStatus=Child(report,"mailStatus");if(mail=="ok"&&(mailStatus==null||Field(mailStatus,"status")=="sent"))rows.Add("Compte rendu : envoy\u00e9");else if(mail=="error"||mail=="blocked"||mail=="ok")rows.Add("Compte rendu : envoi non confirm\u00e9");else if(mail=="skipped")rows.Add("Compte rendu : pas de nouvel envoi");
   if(Field(Child(services,"local"),"status")=="error")rows.Add("Enregistrement local non confirm\u00e9");return rows.Count==0?"Consultez les d\u00e9tails du dernier r\u00e9sultat.":String.Join("\n",rows.ToArray());
@@ -833,7 +837,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  static string OperationLabel(string op){return op=="added"?"Ajout":op=="updated"?"Modification":op=="removed"?"Retrait":op=="conflict"?"Conflit":op;}
  string ScheduleSummary(){if(autoSyncMode=="manual")return "Manuelle";if(autoSyncMode=="startup")return "Ouverture de session";if(autoSyncMode=="both")return autoSyncTime+" + ouverture de session";return autoSyncTime+" chaque jour";} void ApplyDeployment(Dictionary<string,object> data){
   if(data==null)return;
-  syncMode=Convert.ToString(data["syncMode"]);if(heroCaption!=null)heroCaption.Text=syncMode=="google-only"?"AGATT vers Google Agenda":syncMode=="dendreo-only"?"AGATT vers Dendreo":"AGATT vers Google Agenda et Dendreo";agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);if(lastCheck!=null&&!String.IsNullOrEmpty(lastCheck.Text)){int lf=lastCheck.Text.IndexOf('\n');lastCheck.Text=ScheduleSummary()+(lf>=0?lastCheck.Text.Substring(lf):"");}
+  syncMode=Convert.ToString(data["syncMode"]);if(heroCaption!=null)heroCaption.Text=ModeLabel(syncMode);agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);if(lastCheck!=null&&!String.IsNullOrEmpty(lastCheck.Text)){int lf=lastCheck.Text.IndexOf('\n');lastCheck.Text=ScheduleSummary()+(lf>=0?lastCheck.Text.Substring(lf):"");}
   if(!calendarPreview.Visible){
    googleCard.Visible=syncMode!="dendreo-only";dendreoCard.Visible=syncMode!="google-only";reposCard.Visible=syncMode!="google-only";
    LayoutDashboard();
@@ -1061,7 +1065,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   if(last!=null){
    DateTimeOffset dt;string when=DateTimeOffset.TryParse(Field(last,"time"),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"inconnue";
    bool partial=last.ContainsKey("status")&&Convert.ToString(last["status"])=="partial";
-   lastRun.Text=(Flag(last,"ok")?"Réussie":partial?"Partielle":"Interrompue")+" · "+when;
+   lastRun.Text=ResultShort(last)+" · "+when;
    lastRun.ForeColor=PremiumTheme.Text(Flag(last,"ok")?PremiumTheme.Success:partial?PremiumTheme.Warning:PremiumTheme.Error);
    if(Child(last,"services")!=null&&Child(last,"services").Count>0)SetDashboardResult(last,BuildSyncNotice(last).Item2+"\n\n"+FormatSyncResult(last));else if(last.ContainsKey("message")&&!String.IsNullOrWhiteSpace(Convert.ToString(last["message"])))SetDashboardResult(last,Convert.ToString(last["message"]));
    else if(!Flag(last,"ok")&&last.ContainsKey("error"))status.Text="Blocage : "+Convert.ToString(last["error"]);
@@ -1082,7 +1086,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   else upcoming.Text=last!=null||Flag(response,"activityUnavailable")?"Planning local indisponible.":"En attente du premier planning.";
   DateTimeOffset planningTime,reportTime;if(dashboard!=null&&DateTimeOffset.TryParse(Field(dashboard,"time"),out planningTime)&&last!=null&&DateTimeOffset.TryParse(Field(last,"time"),out reportTime)&&planningTime<reportTime.AddSeconds(-1))upcoming.Text+="\nDernier planning vérifié le "+planningTime.ToLocalTime().ToString("dd/MM à HH:mm")+".";
   historyList.Items.Clear(); if(dashboard!=null&&dashboard.ContainsKey("monthly")){var rows=dashboard["monthly"] as IEnumerable; if(rows!=null){historyList.Items.Add("BILAN DES GARDES PLANIFIÉES (période synchronisée)");foreach(var m in rows){var d=m as Dictionary<string,object>;if(d!=null&&d.ContainsKey("plannedMinutes")&&d.ContainsKey("month")&&d.ContainsKey("guards"))historyList.Items.Add("   "+Field(d,"month")+" : "+Field(d,"guards")+" gardes • "+(Convert.ToDouble(d["plannedMinutes"])/60).ToString("0.#")+" h prévues");}}} if(dashboard!=null&&dashboard.ContainsKey("uncertainDates")){var uncertain=dashboard["uncertainDates"] as IEnumerable;if(uncertain!=null){int count=0;foreach(var x in uncertain){if(count==0)historyList.Items.Add("OCCUPATIONS NON IMPORTÉES (codes ou horaires non confirmés)");historyList.Items.Add("   "+Convert.ToString(x));count++;}}} historyList.Items.Add("HISTORIQUE");var records=response.ContainsKey("history")?response["history"] as IEnumerable:null;
-  if(records!=null)foreach(var row in records){var h=row as Dictionary<string,object>;if(h==null)continue;DateTimeOffset dt;var when=DateTimeOffset.TryParse(Field(h,"time"),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"Date inconnue";historyList.Items.Add(when+" \u2022 "+(Flag(h,"ok")?"R\u00e9ussie":h.ContainsKey("status")&&Convert.ToString(h["status"])=="partial"?"Partielle":"Interrompue"));var serviceRows=h.ContainsKey("services")?h["services"] as Dictionary<string,object>:null;if(serviceRows!=null)foreach(var pair in serviceRows){var val=pair.Value as Dictionary<string,object>;if(val!=null&&val.ContainsKey("status")&&Convert.ToString(val["status"])!="disabled"){historyList.Items.Add("   "+ServiceName(pair.Key)+" : "+ServiceState(Convert.ToString(val["status"]))+(val.ContainsKey("message")?" - "+Convert.ToString(val["message"]):""));if(val.ContainsKey("action"))historyList.Items.Add("       "+Convert.ToString(val["action"]));}}var changes=h.ContainsKey("changes")?h["changes"] as IEnumerable:null;if(changes!=null)foreach(var change in changes){var c=change as Dictionary<string,object>;if(c!=null)historyList.Items.Add("   "+Field(c,"service")+" : "+OperationLabel(Field(c,"operation"))+" • "+Field(c,"date"));}}
+  if(records!=null)foreach(var row in records){var h=row as Dictionary<string,object>;if(h==null)continue;DateTimeOffset dt;var when=DateTimeOffset.TryParse(Field(h,"time"),out dt)?dt.ToLocalTime().ToString("dd/MM HH:mm"):"Date inconnue";historyList.Items.Add(when+" \u2022 "+ResultShort(h)+" · "+ResultMode(h));var serviceRows=h.ContainsKey("services")?h["services"] as Dictionary<string,object>:null;if(serviceRows!=null)foreach(var pair in serviceRows){var val=pair.Value as Dictionary<string,object>;if(val!=null&&val.ContainsKey("status")&&Convert.ToString(val["status"])!="disabled"){historyList.Items.Add("   "+ServiceName(pair.Key)+" : "+ServiceState(Convert.ToString(val["status"]))+(val.ContainsKey("message")?" - "+Convert.ToString(val["message"]):""));if(val.ContainsKey("action"))historyList.Items.Add("       "+Convert.ToString(val["action"]));}}var changes=h.ContainsKey("changes")?h["changes"] as IEnumerable:null;if(changes!=null)foreach(var change in changes){var c=change as Dictionary<string,object>;if(c!=null)historyList.Items.Add("   "+Field(c,"service")+" : "+OperationLabel(Field(c,"operation"))+" • "+Field(c,"date"));}}
   updatingRepos=true;reposCheck.Checked=Flag(response,"reposCompensatoire");updatingRepos=false; LayoutDashboard();
  }
 }
@@ -1098,25 +1102,25 @@ internal sealed class Planning28Agenda:UserControl {
  readonly List<Entry> entries=new List<Entry>();
  readonly Rectangle[] days=new Rectangle[28];readonly Dictionary<DateTime,List<Entry>> dayEntries=new Dictionary<DateTime,List<Entry>>();readonly List<Entry> noEntries=new List<Entry>();
  readonly System.Globalization.CultureInfo french=System.Globalization.CultureInfo.GetCultureInfo("fr-FR");
- readonly DateTime first;readonly float scale,fonts;int P(float n){return Math.Max(1,(int)Math.Round(n*scale));}Font F(float n,FontStyle style=FontStyle.Regular){return new Font("Segoe UI",n*fonts,style);}
+ readonly DateTime first;readonly float scale,fonts;readonly HashSet<DateTime> conflictDays=new HashSet<DateTime>(),unverifiedDays=new HashSet<DateTime>(),ignoredDays=new HashSet<DateTime>();readonly bool explicitConflicts;readonly string source;int P(float n){return Math.Max(1,(int)Math.Round(n*scale));}Font F(float n,FontStyle style=FontStyle.Regular){return new Font("Segoe UI",n*fonts,style);}
  Entry selected;DateTime selectedDay=DateTime.MinValue;
  public Planning28Agenda(Dictionary<string,object> response):this(response,1f,1f){} public Planning28Agenda(Dictionary<string,object> response,float dpi,float fontScale){scale=dpi;fonts=fontScale;
   Font=F(10);BackColor=PremiumTheme.Background(PremiumTheme.Surface);
-  first=DateTime.ParseExact(Value(response,"from"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);
+  first=DateTime.ParseExact(Value(response,"from"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture);source=Value(response,"source");explicitConflicts=response.ContainsKey("conflictDates")||source.Length>0;foreach(var pair in new[]{Tuple.Create("conflictDates",conflictDays),Tuple.Create("unverifiedDates",unverifiedDays),Tuple.Create("ignoredDates",ignoredDays)})if(response.ContainsKey(pair.Item1))foreach(var v in Items(response[pair.Item1])){DateTime d;if(DateTime.TryParseExact(Convert.ToString(v),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out d))pair.Item2.Add(d);}
   foreach(object item in Items(response.ContainsKey("events")?response["events"]:null)){
    var ev=item as Dictionary<string,object>;if(ev==null)continue;
    string start=Value(ev,"startTime"),end=Value(ev,"endTime"),title=Value(ev,"text");
    foreach(object raw in Items(ev.ContainsKey("dates")?ev["dates"]:null)){
     DateTime day;if(!DateTime.TryParseExact(Convert.ToString(raw),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out day))continue;
     if(day<first||day>=first.AddDays(28))continue;
-    entries.Add(new Entry{Day=day,Title=String.IsNullOrWhiteSpace(title)?"Événement sans intitulé":title,Start=start,Hours=start=="00:00"&&end=="00:00"?"Toute la journée":start+" – "+end,Unavailable=ev.ContainsKey("indispo")&&Convert.ToBoolean(ev["indispo"])});
+    entries.Add(new Entry{Day=day,Title=String.IsNullOrWhiteSpace(title)?"Événement sans intitulé":title,Start=start,Hours=String.IsNullOrEmpty(start)||String.IsNullOrEmpty(end)?"Horaire non renseigné":start=="00:00"&&end=="00:00"?"Toute la journée":start+" – "+end,Unavailable=ev.ContainsKey("indispo")&&Convert.ToBoolean(ev["indispo"])});
    }
   }
   entries.Sort((a,b)=>{int day=a.Day.CompareTo(b.Day);return day!=0?day:String.CompareOrdinal(a.Start,b.Start);});foreach(var e in entries){List<Entry> list;if(!dayEntries.TryGetValue(e.Day,out list)){list=new List<Entry>();dayEntries.Add(e.Day,list);}list.Add(e);}
   detail.Dock=DockStyle.Bottom;detail.Height=P(86);detail.Multiline=true;detail.ReadOnly=true;detail.ScrollBars=ScrollBars.Vertical;detail.BackColor=PremiumTheme.Background(PremiumTheme.Canvas);detail.BorderStyle=BorderStyle.None;detail.ForeColor=PremiumTheme.Text(PremiumTheme.Ink);detail.AccessibleName="D\u00e9tails du jour s\u00e9lectionn\u00e9";detail.TabStop=true;detail.Font=F(10);
   detail.Text="Cliquez sur un événement pour lire son intitulé complet, ou sur une date pour voir tout ce qui est prévu ce jour-là.";
   canvas.Dock=DockStyle.Fill;canvas.BackColor=PremiumTheme.Background(PremiumTheme.Surface);canvas.Paint+=PaintPlanning;canvas.MouseClick+=SelectEntry;canvas.MouseMove+=HoverEntry;
-  var detailHost=new RoundedPanel{Dock=DockStyle.Bottom,Height=P(92),BackColor=PremiumTheme.Background(PremiumTheme.Canvas),Padding=new Padding(P(10),P(8),P(10),P(8))};detail.Dock=DockStyle.Fill;detailHost.Controls.Add(detail);Controls.Add(canvas);Controls.Add(detailHost);Action measureDetail=()=>{int width=Math.Max(1,detail.ClientSize.Width-P(6));int h=TextRenderer.MeasureText(detail.Text,detail.Font,new Size(width,100000),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix).Height;detail.ScrollBars=h+P(8)>detail.ClientSize.Height?ScrollBars.Vertical:ScrollBars.None;};detail.TextChanged+=(a,b)=>measureDetail();detail.Resize+=(a,b)=>measureDetail();
+  var detailHost=new RoundedPanel{Dock=DockStyle.Bottom,Height=P(70),BackColor=PremiumTheme.Background(PremiumTheme.Canvas),Padding=new Padding(P(10),P(8),P(10),P(8))};detail.Dock=DockStyle.Fill;detailHost.Controls.Add(detail);Controls.Add(canvas);Controls.Add(detailHost);Action measureDetail=()=>{int width=Math.Max(1,detail.ClientSize.Width-P(6));int h=TextRenderer.MeasureText(detail.Text,detail.Font,new Size(width,100000),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix).Height;detail.ScrollBars=h+P(8)>detail.ClientSize.Height?ScrollBars.Vertical:ScrollBars.None;};detail.TextChanged+=(a,b)=>measureDetail();detail.Resize+=(a,b)=>measureDetail();
     canvas.Resize+=(s,e)=>LayoutPlanning();
   canvas.Enter+=(s,e)=>{if(selectedDay==DateTime.MinValue)SelectDay(first);canvas.Invalidate();};
   canvas.Leave+=(s,e)=>canvas.Invalidate();
@@ -1125,13 +1129,13 @@ internal sealed class Planning28Agenda:UserControl {
    if(e.KeyCode==Keys.Left)n--;else if(e.KeyCode==Keys.Right)n++;else if(e.KeyCode==Keys.Up)n-=7;else if(e.KeyCode==Keys.Down)n+=7;else if(e.KeyCode==Keys.Home)n=0;else if(e.KeyCode==Keys.End)n=27;else return;
    e.Handled=true;e.SuppressKeyPress=true;SelectDay(first.AddDays(Math.Max(0,Math.Min(27,n))));
   };
-  LayoutPlanning();
+  LayoutPlanning();DateTime firstConflict=DateTime.MaxValue;foreach(DateTime day in conflictDays)if(day>=first&&day<first.AddDays(28)&&day<firstConflict)firstConflict=day;if(firstConflict!=DateTime.MaxValue)SelectDay(firstConflict);
  }
  static string Value(Dictionary<string,object> data,string key){return data.ContainsKey(key)?Convert.ToString(data[key]):"";}
  static IEnumerable Items(object value){return value as IEnumerable??new object[0];}
  List<Entry> ForDay(DateTime day){List<Entry> list;return dayEntries.TryGetValue(day,out list)?list:noEntries;}
- bool HasConflict(DateTime day){var events=ForDay(day);return events.Exists(entry=>entry.Unavailable)&&events.Exists(entry=>!entry.Unavailable);}
- string ConflictText(DateTime day){return HasConflict(day)?"CONFLIT : indisponibilité (rouge) et événement prévu (bleu) sur cette journée."+Environment.NewLine:"";}
+ bool HasConflict(DateTime day){if(explicitConflicts)return conflictDays.Contains(day);var events=ForDay(day);return events.Exists(entry=>entry.Unavailable)&&events.Exists(entry=>!entry.Unavailable);}
+ string ConflictText(DateTime day){return HasConflict(day)?"CONFLIT : date signalée par le bilan de synchronisation."+Environment.NewLine:"";}
  void LayoutPlanning(){
   foreach(var entry in entries)entry.Bounds=Rectangle.Empty;
   for(int index=0;index<28;index++){
@@ -1140,9 +1144,9 @@ internal sealed class Planning28Agenda:UserControl {
    int right=(col+1)*canvas.ClientSize.Width/7,bottom=(row+1)*canvas.ClientSize.Height/4;
    Rectangle cell=new Rectangle(x+2,y+2,Math.Max(1,right-x-4),Math.Max(1,bottom-y-4));days[index]=cell;
    var events=ForDay(first.AddDays(index));
-   int contentTop=HasConflict(first.AddDays(index))?P(44):P(29);
-   int available=Math.Max(0,cell.Height-contentTop-3),count=Math.Min(events.Count,available/P(35));
-   int reserved=count<events.Count?P(18):0;while(count>0&&(available-reserved)/count<P(31)){count--;reserved=P(18);}
+   int contentTop=HasConflict(first.AddDays(index))||unverifiedDays.Contains(first.AddDays(index))?P(42):P(27);
+   int available=Math.Max(0,cell.Height-contentTop-3),count=Math.Min(events.Count,available/P(21));
+   int reserved=count<events.Count?P(16):0;while(count>0&&(available-reserved)/count<P(21)){count--;reserved=P(16);}
    int cardHeight=count>0?Math.Min(P(100),(available-reserved)/count):0;
    for(int i=0;i<count;i++)events[i].Bounds=new Rectangle(cell.X+4,cell.Y+contentTop+i*cardHeight,Math.Max(1,cell.Width-8),Math.Max(1,cardHeight-3));
   }
@@ -1171,11 +1175,12 @@ internal sealed class Planning28Agenda:UserControl {
      using(var brush=new SolidBrush(entry.Unavailable?Color.FromArgb(217,48,37):Color.FromArgb(26,115,232)))g.FillRectangle(brush,entry.Bounds.X,entry.Bounds.Y,3,entry.Bounds.Height);
      if(entry==selected)using(Pen pen=new Pen(SystemInformation.HighContrast?SystemColors.Highlight:Color.FromArgb(26,115,232),2))g.DrawRectangle(pen,entry.Bounds);
      Rectangle text=new Rectangle(entry.Bounds.X+P(5),entry.Bounds.Y+P(2),Math.Max(1,entry.Bounds.Width-P(9)),Math.Max(1,entry.Bounds.Height-P(4)));
-          string hours=entry.Hours.Replace(" - ","-");if(TextRenderer.MeasureText(hours,hoursFont).Width>text.Width&&!String.IsNullOrWhiteSpace(entry.Start))hours=entry.Start;TextRenderer.DrawText(g,hours,hoursFont,new Rectangle(text.X,text.Y,text.Width,P(15)),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+     string hours=entry.Hours.Replace(" – ","–");if(TextRenderer.MeasureText(hours,hoursFont).Width>text.Width&&!String.IsNullOrWhiteSpace(entry.Start))hours=entry.Start;
      string visual=Regex.Replace(entry.Title.Replace("[SDIS-BOT]",""),@"\s+"," ").Trim();
-     TextRenderer.DrawText(g,visual,eventFont,new Rectangle(text.X,text.Y+P(15),text.Width,Math.Max(1,text.Height-P(15))),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+     if(text.Height<P(31)){TextRenderer.DrawText(g,visual,eventFont,text,PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter);}
+     else{TextRenderer.DrawText(g,hours,hoursFont,new Rectangle(text.X,text.Y,text.Width,P(15)),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);TextRenderer.DrawText(g,visual,eventFont,new Rectangle(text.X,text.Y+P(15),text.Width,Math.Max(1,text.Height-P(15))),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);}
     }
-    if(events.Count==0&&cell.Height>=P(54))TextRenderer.DrawText(g,"Libre",eventFont,new Rectangle(cell.X+P(5),cell.Y+P(34),Math.Max(1,cell.Width-P(10)),P(20)),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
+    if(!conflict&&unverifiedDays.Contains(date))TextRenderer.DrawText(g,"À vérifier",badgeFont,new Rectangle(cell.X+P(3),cell.Y+P(27),Math.Max(1,cell.Width-P(6)),P(17)),PremiumTheme.Text(PremiumTheme.Warning),TextFormatFlags.NoPrefix);if(events.Count==0&&cell.Height>=P(54))TextRenderer.DrawText(g,unverifiedDays.Contains(date)?"Non vérifié":ignoredDays.Contains(date)?"TMJ ignorée":source=="google"||source=="agatt"?"Aucun suivi":"Libre",eventFont,new Rectangle(cell.X+P(5),cell.Y+P(34),Math.Max(1,cell.Width-P(10)),P(20)),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
     if(conflict)using(Pen pen=new Pen(Color.FromArgb(234,134,0),2))g.DrawRectangle(pen,cell);
     if(visible<events.Count&&cell.Height>=P(45))TextRenderer.DrawText(g,cell.Width>=P(115)?"+ "+(events.Count-visible)+" \u00e9v\u00e9nements":"+ "+(events.Count-visible),eventFont,new Rectangle(cell.X+P(4),Math.Max(cell.Y+P(27),cell.Bottom-P(20)),Math.Max(1,cell.Width-P(8)),P(18)),PremiumTheme.Text(PremiumTheme.AccentDeep),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    }
@@ -1191,7 +1196,7 @@ internal sealed class Planning28Agenda:UserControl {
   selected=null;selectedDay=day;
   var text=new StringBuilder(ConflictText(selectedDay)+selectedDay.ToString("dddd dd MMMM yyyy",french));
   var events=ForDay(selectedDay);
-  if(events.Count==0)text.Append(Environment.NewLine+"Aucun événement prévu.");
+  if(unverifiedDays.Contains(selectedDay))text.Append(Environment.NewLine+"Date non vérifiée.");if(ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+"TMJ ignorée.");if(events.Count==0&&!unverifiedDays.Contains(selectedDay)&&!ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+(source=="google"||source=="agatt"?"Aucune occupation suivie.":"Aucun événement prévu."));
   foreach(var entry in events)text.Append(Environment.NewLine+Environment.NewLine+entry.Hours+Environment.NewLine+(entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title);
   detail.Text=text.ToString();canvas.AccessibleDescription=text.ToString();canvas.Invalidate();
  }
