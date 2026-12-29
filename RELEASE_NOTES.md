@@ -1,8 +1,6 @@
-# Assistant Planning 1.0.85
+# Assistant Planning 1.0.86
 
-- Choix visible dès l’accueil : Google Agenda, Dendreo ou les deux. AGATT reste la source obligatoire.
-- Premier lancement sans boîte de configuration imposée : choisissez les destinations puis connectez les services nécessaires. Les adresses restent accessibles dans les paramètres.
-- Une destination indisponible ne bloque pas la destination prête. Les messages précisent ce qui reste à vérifier.
-- Le choix est enregistré immédiatement et les paramètres existants sont conservés.
-- Présentation compacte à 125 % et contrôle de la lisibilité à quatre échelles d’affichage.
-- Aucun changement des règles métier ni du format de données utilisateur.
+- Les portails de connexion AGATT et Dendreo suivent la taille réelle de la fenêtre Chromium, sans zone de test fixe. Fermez une ancienne fenêtre de connexion encore ouverte avant de la rouvrir.
+- Changez de mode sans relancer les connexions déjà vérifiées. Un service récemment vérifié demeure disponible ; un service réactivé dont la vérification est ancienne est contrôlé séparément.
+- Les vérifications de début de synchronisation restent obligatoires ; aucune modification des règles métier ni des données personnelles.
+- Régression testée avec le véritable navigateur Chromium embarqué, mode à trois services et pannes partielles.

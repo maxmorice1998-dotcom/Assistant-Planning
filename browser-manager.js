@@ -185,7 +185,7 @@ function focusGoogleWindowSoon(profile,bounds){
 }
 async function inspect(kind){
  rt.verifyBrowser(kind);
- const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports[kind]});
+ const browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports[kind]});
  try{
   const pages=await browser.pages();
   if(kind==="agatt"){
@@ -216,7 +216,7 @@ async function closeDedicated(kind){
  let browser;
  try{
   rt.verifyBrowser(kind);
-  browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports[kind]});
+  browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports[kind]});
   // Demande de fermeture immédiate, sans laisser Puppeteer bloquer l'interface.
   await Promise.race([browser.close().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,900))]);
   if(await occupied(rt.ports[kind]))forceCloseDedicated(kind);
@@ -250,7 +250,7 @@ function boundedRead(task,ms){
   try{rt.verifyBrowser(kind);}catch(error){return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:false,reason:"browser_unavailable"});}
  let browser;
  try{
-  browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports[kind]});
+  browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports[kind]});
   const pages=kind==="agatt"?await boundedRead(()=>browser.pages(),3000):await browser.pages();
   if(kind==="agatt"){
    const waitMs=Math.min(15000,Math.max(0,Number(options.waitMs)||0));
@@ -319,7 +319,7 @@ function boundedRead(task,ms){
 }
 async function reconnectAgatt(){
  rt.verifyBrowser("agatt");
- const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt,protocolTimeout:15000});
+ const browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports.agatt,protocolTimeout:15000});
  try{return await require("./agatt-session").reconnect(browser);}
  catch{throw new Error("AGATT : reconnexion automatique impossible ou validation supplémentaire requise.");}
  finally{await browser.disconnect();}
@@ -327,7 +327,7 @@ async function reconnectAgatt(){
 async function captureManualAgatt(settingsGuard){
  if(settingsGuard){const locks=require("./operation-lock");locks.ensureAvailable(rt.dataPath("update.lock"),"update");locks.assertOwned(rt.dataPath("sync.lock"),settingsGuard,"settings");}
  rt.verifyBrowser("agatt");
- const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt});
+ const browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports.agatt});
  try{
   const agatt=require("./agatt-page");
   const {page,created}=await agatt.ensureAgattPage(browser);
@@ -338,7 +338,7 @@ async function captureManualAgatt(settingsGuard){
 }
 async function reconnectDendreo(reason){
  rt.verifyBrowser("dendreo");
- const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
+ const browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
  try{
   return await require("./dendreo-reconnect").reconnect({browser,rt,reason,checkConnected:async()=>Boolean((await status("dendreo")).connected)});
  }catch{return false;}

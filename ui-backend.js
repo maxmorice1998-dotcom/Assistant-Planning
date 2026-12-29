@@ -81,7 +81,7 @@ async function restoreAgattCookieOnly(){
  let browser;
  try{
   rt.verifyBrowser("agatt");
-  browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt});
+  browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports.agatt});
   if(!await require("./agatt-session").restore(browser))return false;
   const pageApi=require("./agatt-page"),{page}=await pageApi.ensureAgattPage(browser);
   return Boolean(page&&await pageApi.goToRoster(page));
@@ -91,7 +91,7 @@ async function refreshOwnedAgattPlanning(){
  let browser;
  try{
   rt.verifyBrowser("agatt");
-  browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt,protocolTimeout:15000});
+  browser=await require("puppeteer").connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports.agatt,protocolTimeout:15000});
   if(rt.hasSecret("agatt-session"))await require("./agatt-session").restore(browser);
   const api=require("./agatt-page"),{page}=await api.ensureAgattPage(browser);
   return Boolean(page&&await api.goToRoster(page));
@@ -132,9 +132,10 @@ async function verifySavedBrowser(kind,cfg,manager){
   return current;
  }finally{if(opened)try{await manager.closeDedicated(kind);}catch{}}
 }
-async function checkConnections(cfg,profile,useGoogle,useDendreo){
+async function checkConnections(cfg,profile,useGoogle,useDendreo,skipVerified=[]){
  const off={connected:false,disabled:true},waiting=pendingConnection("operation_in_progress");
- const deferred={agattStatus:waiting,dendreoStatus:useDendreo?waiting:off,googleStatus:useGoogle?waiting:off,statusDeferred:true};
+ const skip=new Set(Array.isArray(skipVerified)?skipVerified.filter(k=>['agatt','google','dendreo'].includes(k)):[]),skipped={skipped:true};
+ const deferred={agattStatus:skip.has("agatt")?skipped:waiting,dendreoStatus:useDendreo?(skip.has("dendreo")?skipped:waiting):off,googleStatus:useGoogle?(skip.has("google")?skipped:waiting):off,statusDeferred:true};
  if(!profile.compatible)return {agattStatus:{connected:false,reason:"profile_pending"},dendreoStatus:useDendreo?{connected:false,reason:"profile_pending"}:off,googleStatus:useGoogle?{connected:false,reason:"profile_pending"}:off,statusDeferred:false};
  const lock=rt.dataPath("sync.lock"),updateLock=rt.dataPath("update.lock"),op=require("./operation-lock");
  let guard;
@@ -142,9 +143,9 @@ async function checkConnections(cfg,profile,useGoogle,useDendreo){
   op.ensureAvailable(updateLock,"update");guard=op.create(lock,"settings");op.ensureAvailable(updateLock,"update");
   const manager=require("./browser-manager");
   const [agattStatus,dendreoStatus,googleStatus]=await Promise.all([
-   safeConnection(()=>verifySavedBrowser("agatt",cfg,manager)),
-   useDendreo?safeConnection(()=>verifySavedBrowser("dendreo",cfg,manager)):off,
-   useGoogle?safeConnection(()=>require("./google-oauth-v2").status()):off
+   skip.has("agatt")?skipped:safeConnection(()=>verifySavedBrowser("agatt",cfg,manager)),
+   useDendreo?(skip.has("dendreo")?skipped:safeConnection(()=>verifySavedBrowser("dendreo",cfg,manager))):off,
+   useGoogle?(skip.has("google")?skipped:safeConnection(()=>require("./google-oauth-v2").status())):off
   ]);
   return {agattStatus,dendreoStatus,googleStatus,statusDeferred:false};
  }catch{return deferred;}finally{if(guard){try{require("fs").closeSync(guard.fd);}catch{}op.release(lock,guard);}}
@@ -173,7 +174,7 @@ async function dispatch(req,guard=null){
   const cfg=stored,alerts=localRead("alert.json",{}),local=activityData(cfg,profile);
   if(local.setupRequired)return {...local,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false}};
   let browserReady=true;try{rt.browserExe();}catch{browserReady=false;}
-  const checks=await checkConnections(cfg,profile,useGoogle,useDendreo);
+  const checks=await checkConnections(cfg,profile,useGoogle,useDendreo,req.skipVerified);
   const {agattStatus,dendreoStatus,googleStatus}=checks,updateStatus=localRead("update-result.json",null);
   // Re-read activity after potentially slow checks so a newer completed run is not hidden.
   return {...activityData(cfg,profile),...checks,message:"Verification des connexions : aucune modification des agendas.",
@@ -272,7 +273,7 @@ async function dispatch(req,guard=null){
    }
    if(!status.connected)return {ok:false,message:"Dendreo : connexion à vérifier."};
    const puppeteer=require("puppeteer"),state=require("./dendreo-state"),syncDendreo=require("./sync-dendreo");
-   browser=await puppeteer.connect({browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
+   browser=await puppeteer.connect({defaultViewport:null,browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
    const page=opened?await syncDendreo.findDendreoPage(browser):(await browser.pages()).find(p=>deployment.matchesDendreoAgenda(p.url(),stored.dendreoUrl));
    if(!page)return {ok:false,message:"Agenda Dendreo absent."};
    const today=new Date(),iso=d=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,"0"),day=String(d.getDate()).padStart(2,"0");return `${y}-${m}-${day}`;};

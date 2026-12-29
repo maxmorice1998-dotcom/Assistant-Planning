@@ -67,7 +67,7 @@ async function main(){ const profile=require("./deployment-profile").assertReady
     console.log("Port 19223 : OK");
   }
 
-  const browser = await puppeteer.connect({ browserURL: DEBUG_URL });
+  const browser = await puppeteer.connect({ defaultViewport:null,browserURL: DEBUG_URL });
 
   try {
     let pages = await browser.pages();

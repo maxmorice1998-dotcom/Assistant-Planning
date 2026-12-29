@@ -191,7 +191,7 @@ async function main() {const profile=deployment.assertReady(runtime.config());if
   const release=config.dryRun?()=>{}:state.acquireWriteLock();
   let browser;
   try {
-    browser=await puppeteer.connect({browserURL:'http://127.0.0.1:19223'});
+    browser=await puppeteer.connect({defaultViewport:null,browserURL:'http://127.0.0.1:19223'});
     const page=await findDendreoPage(browser);
     if(!page)throw new Error('Agenda Dendreo absent.');
     for(const night of data.nights) {

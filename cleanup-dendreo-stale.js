@@ -18,7 +18,7 @@ async function main(){ const profile=require("./deployment-profile").assertReady
  const from=safety.isoDate(snapshot.guardWindow.start),to=safety.isoDate(snapshot.guardWindow.end); const uncertain=new Set([...(snapshot.uncertainDates||[]).map(safety.isoDate).filter(Boolean).flatMap(d=>[d,safety.nextDay(d)]),...safety.tmjCleanupDates(snapshot)]);
  const observed=new Set((snapshot.observedDates||[]).map(safety.isoDate)); const release=dryRun?()=>{}:state.acquireWriteLock();let browser;
  try{
-  browser=await puppeteer.connect({browserURL:'http://127.0.0.1:19223'});
+  browser=await puppeteer.connect({defaultViewport:null,browserURL:'http://127.0.0.1:19223'});
   const page=await findDendreoPage(browser);
   if(!page)throw new Error('Agenda Dendreo absent.');
   const events=await state.readEvents(page,from,to);

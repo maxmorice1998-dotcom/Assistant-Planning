@@ -432,7 +432,7 @@ async function main(){
  }
  let browser,page,ownsPage=false;
  try{
-  browser=await puppeteer.connect({browserURL:"http://127.0.0.1:19222"});
+  browser=await puppeteer.connect({defaultViewport:null,browserURL:"http://127.0.0.1:19222"});
   const existingPage=(await browser.pages()).find(p=>{try{return new URL(p.url()).hostname===safety.AGATT_HOST;}catch{return false;}});
   page=existingPage||await browser.newPage();ownsPage=!existingPage;
     console.log(DRY_RUN ? "TEST AGATT sans ecriture ni mail" : "Synchronisation AGATT");

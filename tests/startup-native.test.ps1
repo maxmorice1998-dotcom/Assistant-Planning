@@ -114,7 +114,7 @@ class StartupHarness{
   using(Form f=Open(true)){
    Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"googleBadge")&&Green(f,"dendreoBadge"),40000,"initial connections");
    var choices=F<RadioButton[]>(f,"homeModes");Check(choices.Length==3&&choices[2].Checked,"Initial mode not visible");
-   string[] modes={"google-only","dendreo-only","google-dendreo"};
+   string beforeCalls=File.ReadAllText(Path.Combine(data,"startup-calls"));string[] modes={"google-only","dendreo-only","google-dendreo"};
    for(int i=0;i<3;i++){
     string mode=modes[i];choices[i].Checked=true;
     Until(()=>Idle(f)&&F<string>(f,"syncMode")==mode&&Green(f,"agattBadge")&&(mode=="dendreo-only"||Green(f,"googleBadge"))&&(mode=="google-only"||Green(f,"dendreoBadge")),40000,"saved mode "+mode);
@@ -122,7 +122,12 @@ class StartupHarness{
     Check(choices[i].Checked&&F<Control>(f,"googleCard").Visible==(mode!="dendreo-only")&&F<Control>(f,"dendreoCard").Visible==(mode!="google-only"),"UI mode mismatches saved profile");
     Check(!File.Exists(Path.Combine(data,"sync.lock")),"Save lock not released");Console.WriteLine("PASS direct home choice persisted with unchanged existing settings: "+mode);
    }
-   Check(!File.ReadAllText(Path.Combine(data,"startup-calls")).Contains("calendar.read"),"Unexpected read of destination calendar");
+   Check(File.ReadAllText(Path.Combine(data,"startup-calls"))==beforeCalls,"Mode changes rechecked sessions already verified");Console.WriteLine("PASS switching all three modes without reconnecting or rechecking verified sessions");
+   choices[0].Checked=true;Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-only",40000,"google-only selected");
+   var timestamps=F<System.Collections.Generic.Dictionary<Label,DateTime>>(f,"lastVerifiedAt");timestamps[F<Label>(f,"dendreoBadge")]=DateTime.UtcNow.AddMinutes(-6);
+   File.WriteAllText(Path.Combine(data,"startup-calls"),"");choices[2].Checked=true;
+   Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-dendreo"&&Green(f,"dendreoBadge")&&File.ReadAllText(Path.Combine(data,"startup-calls")).Contains("status.dendreo"),40000,"stale newly enabled Dendreo verified");
+   var calls=File.ReadAllText(Path.Combine(data,"startup-calls"));Check(!calls.Contains("agatt")&&!calls.Contains("google")&&Green(f,"agattBadge")&&Green(f,"googleBadge"),"Newly added service rechecked unchanged services");Console.WriteLine("PASS stale re-enabled service verified alone; unchanged AGATT and Google preserved");
    Environment.Exit(0);
   }
  }

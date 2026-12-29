@@ -40,3 +40,4 @@ test("calendar read refuses disabled Dendreo or concurrent synchronization and a
 test("history calendar does not navigate a user-owned Dendreo tab displaying a different view",()=>{
  const f=setup();f.run("dendreo-calendar",{AP_STARTUP_EXISTING:"dendreo",AP_STARTUP_STATE:"dendreo-other-view"},{allowOpen:true},false);assert.ok(!f.calls().includes("calendar.page")&&!f.calls().includes("calendar.read")&&!f.calls().includes("close.dendreo"));
 });
+test("adding one destination only checks that destination; no false new verification",()=>{const f=setup();const a=f.run("status",{}, {skipVerified:["agatt","google"]});assert.equal(a.agattStatus.skipped,true);assert.equal(a.googleStatus.skipped,true);assert.equal(a.dendreoStatus.connected,true);assert.ok(f.calls().every(x=>!x.includes("agatt")&&!x.includes("google")),f.calls().join(","));assert.ok(f.calls().includes("headless.dendreo"));});

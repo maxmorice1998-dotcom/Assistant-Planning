@@ -422,7 +422,7 @@ function conflictKey(x) {
 
 async function makeSnapshot() {
   const browser = await puppeteer.connect({
-    browserURL: "http://127.0.0.1:19223",
+    defaultViewport:null,browserURL: "http://127.0.0.1:19223",
   });
 
   try {
@@ -669,7 +669,7 @@ async function calendarOnlyMode(){
   const shared=readExecutionSnapshot();if(!shared||shared.runId!==process.env.SDIS_RUN_ID)throw new Error("Lecture calendrier sans exécution vérifiée.");
   const expected=runtime.config().dendreoUrl;
   if(!deployment.isDendreoUrl(expected,true))throw new Error("Agenda Dendreo non configuré.");
-  const browser=await puppeteer.connect({browserURL:"http://127.0.0.1:19223"});
+  const browser=await puppeteer.connect({defaultViewport:null,browserURL:"http://127.0.0.1:19223"});
   try{
     // Do not open or redirect a tab during an optional read. Only the exact verified agenda is eligible.
     const page=(await browser.pages()).find(p=>deployment.matchesDendreoAgenda(p.url(),expected));
