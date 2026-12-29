@@ -74,6 +74,21 @@ function safeMessage(value){
 function acquireSimulationLock(lock){
  return operationLock.create(lock,"sync");
 }
+async function acquireAfterConnectionCheck(lock){
+ // A passive verification must not cancel a real foreground or scheduled sync.
+ // Never bypass another sync, a settings mutation, a worker, or an update.
+ const deadline=performance.now()+90000;
+ for(;;){
+  try{return acquireSimulationLock(lock);}catch(error){
+   if(error?.code!=="LOCK_ACTIVE"||operationLock.read(lock)?.type!=="status"||operationLock.workerActive(lock))throw error;
+   if(performance.now()>=deadline){
+    const timeout=new Error("Vérification des connexions toujours en cours : synchronisation reportée. Réessayez après sa fin.");
+    timeout.code="STATUS_WAIT_TIMEOUT";throw timeout;
+   }
+   await new Promise(resolve=>setTimeout(resolve,150));
+  }
+ }
+}
 function releaseSimulationLock(lock,guard){
  try{if(guard)fs.closeSync(guard.fd);}catch{}
  if(guard)return operationLock.release(lock,guard);
@@ -178,7 +193,7 @@ async function run(options={}){
  const runStarted=Date.now(),runMono=performance.now(),dryRun=options.dryRun!==false;
  let profile,useGoogle=false,useDendreo=false,mailEnabled=false,guard,runId="",source=null,finalReport=null;
  const lock=rt.dataPath("sync.lock"),results=[],timings=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
- const lockStart=performance.now();guard=acquireSimulationLock(lock);activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";const assertRunOwned=()=>operationLock.assertOwned(lock,guard,"sync");const runOwned=()=>{try{return assertRunOwned();}catch{return false;}};const assertStepFree=()=>{assertRunOwned();if(operationLock.workerActive(lock))throw new Error("Un processus de synchronisation termine encore ses actions.");};const safeToFinalize=()=>runOwned()&&!operationLock.workerActive(lock);timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
+ const lockStart=performance.now();guard=await acquireAfterConnectionCheck(lock);activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";const assertRunOwned=()=>operationLock.assertOwned(lock,guard,"sync");const runOwned=()=>{try{return assertRunOwned();}catch{return false;}};const assertStepFree=()=>{assertRunOwned();if(operationLock.workerActive(lock))throw new Error("Un processus de synchronisation termine encore ses actions.");};const safeToFinalize=()=>runOwned()&&!operationLock.workerActive(lock);timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
  let calendar=null,googleCalendar=null,dendreoBeforeVerified=false,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
  const changesFor=key=>results.flatMap(r=>r.changes||[]).filter(c=>c.service===serviceLabel(key)&&["added","updated","removed"].includes(c.operation));
  const fail=(key,error)=>{

@@ -1,5 +1,5 @@
-# Assistant Planning 1.0.88
+# Assistant Planning 1.0.89
 
-- Les changements rapides de destination attendent la fin d'une vérification de connexion en cours, sans interrompre une synchronisation ni une mise à jour.
-- La vérification est différée après le choix du mode ; le dernier bilan reste affiché en cas de refus.
-- Messages clairs et fermeture de l'indicateur d'attente avant notification.
+- Une synchronisation manuelle ou automatique attend la fin d'une vérification de connexion déjà lancée (maximum 90 secondes). Les synchronisations, réglages et mises à jour concurrents restent protégés.
+- Un changement de mode conserve les adresses AGATT et Dendreo personnalisées si elles ne sont pas modifiées.
+- Des tests de régression couvrent les démarrages simultanés et les changements de mode.

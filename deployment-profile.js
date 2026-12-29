@@ -39,7 +39,7 @@ function profile(cfg={}) {
 }
 function fromSettings(req={},old={}) {
  if(!["google-only","dendreo-only","google-dendreo"].includes(req.syncMode))throw new Error("Choisir un mode de synchronisation.");
- const p=profile({...old,syncMode:req.syncMode,agattUrl:req.agattUrl||DEFAULT_AGATT,dendreoBaseUrl:req.dendreoBaseUrl||DEFAULT_DENDREO});
+ const p=profile({...old,syncMode:req.syncMode,agattUrl:(req.agattUrl===undefined?old.agattUrl:req.agattUrl)||DEFAULT_AGATT,dendreoBaseUrl:(req.dendreoBaseUrl===undefined?old.dendreoBaseUrl:req.dendreoBaseUrl)||DEFAULT_DENDREO});
  // New URL is saved as a pending deployment profile, never receives the credentials or data from SDIS14.
  return {...old,...automaticSchedule({...old,...(Object.hasOwn(req,"autoSyncMode")?{autoSyncMode:req.autoSyncMode}:{}),...(Object.hasOwn(req,"autoSyncTime")?{autoSyncTime:req.autoSyncTime}:{})}),syncMode:p.syncMode,agattUrl:p.agattUrl,dendreoBaseUrl:p.dendreoBaseUrl,profileConfigured:true};
 }
