@@ -1,4 +1,4 @@
-param([string]$Case="")
+param([string]$Case="",[string]$NodeExe="",[string]$DependencyRoot="")
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated checkout required'}
@@ -12,9 +12,9 @@ foreach($n in @('app-version.json')){Copy-Item "$root\$n" "$fixture\$n"}
 Copy-Item "$root\tests\fixtures\startup-activity-preload.cjs" "$fixture\tests\fixtures\startup-activity-preload.cjs"
 Copy-Item "$root\tests\fixtures\sync-mail-preload.cjs" "$fixture\tests\fixtures\sync-mail-preload.cjs"
 Get-ChildItem "$root\assets" -File|ForEach-Object{Copy-Item -LiteralPath $_.FullName -Destination "$fixture\assets\$($_.Name)"}
-$node=Join-Path $root 'runtime\node\node.exe'
+$node=if($NodeExe){$NodeExe}else{Join-Path $root 'runtime\node\node.exe'}
 Copy-Item -LiteralPath $node -Destination "$fixture\runtime\node\node.exe"
-$env:NODE_PATH=Join-Path $root 'node_modules'
+$env:NODE_PATH=if($DependencyRoot){$DependencyRoot}else{Join-Path $root 'node_modules'}
 $env:SDIS_COLLEAGUES_TEST_DIR="$fixture\data"
 $env:SDIS_DIAGNOSTIC_NO_WORKER='1';$env:SDIS_COMBINED_MAIL='1'
 $utf8=New-Object Text.UTF8Encoding($false)
@@ -115,6 +115,8 @@ class StartupHarness{
    UseSync();Environment.SetEnvironmentVariable("SDIS_FIXTURE_PROFILE",profile);Environment.SetEnvironmentVariable("SDIS_AUDIT_FAULTS",faults);
    bool modal=false;var timer=new System.Windows.Forms.Timer{Interval=100};timer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f){modal=true;other.Opacity=0;other.DialogResult=DialogResult.Cancel;other.Close();break;}};timer.Start();
    try{
+    type.GetField("deferredStatusPending",flags).SetValue(f,true);
+    F<System.Windows.Forms.Timer>(f,"deferredStatusTimer").Start();
     F<Button>(f,"syncButton").PerformClick();
     Until(()=>Idle(f)&&F<Panel>(f,"calendarPreview").Visible,80000,"automatic result screen "+profile+" "+faults);Check(!modal,"Unexpected modal instead of direct agenda");
     var panel=F<Panel>(f,"calendarPreview");var title=(Label)panel.Controls.Find("resultTitle",true)[0];var mode=(Label)panel.Controls.Find("resultMode",true)[0];var source=(Label)panel.Controls.Find("resultAgendaSource",true)[0];
@@ -123,6 +125,20 @@ class StartupHarness{
     Check(mode.Text.StartsWith("AGATT")&&(profile=="google-only"?!mode.Text.Contains("Dendreo"):profile=="dendreo-only"?!mode.Text.Contains("Google"):mode.Text.Contains("Dendreo")&&mode.Text.Contains("Google")),"Wrong selected mode");
     Check(expectedSource.StartsWith("Aucun")?panel.Controls.Find("resultUnavailable",true).Length==1&&panel.Controls.Find("resultAgenda",true).Length==0:panel.Controls.Find("resultAgenda",true).Length==1,"Calendar availability mismatch");
     Check(T(f,"lastRun").Contains(" \u00b7 "),"Actual summary/history unavailable");Check(!File.Exists(Path.Combine(data,"sync.lock")),"Sync lock was not released");
+    // A settings/startup retry may have been queued before a sync. A result must cancel it.
+    Check(!F<System.Windows.Forms.Timer>(f,"deferredStatusTimer").Enabled&&!F<bool>(f,"deferredStatusPending"),"Deferred status refresh not cancelled by sync completion");
+    UseStartup("success",0);
+    File.WriteAllText(Path.Combine(data,"startup-calls"),"");
+    type.GetMethod("BackToDashboard",flags).Invoke(f,null);
+    Pump(6300);
+    Check(Idle(f),"Automatic connection check started on return to dashboard");
+    Check(File.ReadAllText(Path.Combine(data,"startup-calls")).Length==0,"Network connection recheck occurred after synchronization");
+    Check(!F<System.Windows.Forms.Timer>(f,"deferredStatusTimer").Enabled,"Automatic retry timer started after result");
+    if(expectedTitle=="Termin\u00e9e avec conflit"){Check(Green(f,"agattBadge")&&Green(f,"dendreoBadge"),"A business conflict should preserve verified connections");}
+    if(faults.Contains("Google session expiree"))Check(!Green(f,"googleBadge"),"Expired Google falsely green");
+    if(faults.Contains("Dendreo non authentifie"))Check(!Green(f,"dendreoBadge"),"Expired Dendreo falsely green");
+    if(faults.Contains("agatt.preflight"))Check(!Green(f,"agattBadge"),"Unverified AGATT falsely green");
+    Console.WriteLine("PASS return to dashboard without network recheck, correct connection badges "+profile+" "+expectedTitle);
     Console.WriteLine("PASS native Synchroniser -> direct result "+profile+" / "+expectedTitle+" / "+expectedSource+" ("+faults+")");if(!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("AP_NATIVE_RESULT_CASE")))Environment.Exit(0);
    }finally{timer.Stop();timer.Dispose();f.Close();Pump(300);}
   }

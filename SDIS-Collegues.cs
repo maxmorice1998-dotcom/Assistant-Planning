@@ -346,7 +346,7 @@ internal sealed class MainForm:Form {
  int displayedSyncProgress;
  int targetSyncProgress;
  static readonly Color Ink=PremiumTheme.Ink,Muted=PremiumTheme.Muted,Canvas=PremiumTheme.Canvas,SurfaceColor=PremiumTheme.Surface,Line=PremiumTheme.Line,Accent=PremiumTheme.Accent;
-  bool verifyAfterResult; Panel header,reportCard,heroCard; Button settingsButton,historyButton,resultDetailsButton;string resultDetails=""; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
+  Panel header,reportCard,heroCard; Button settingsButton,historyButton,resultDetailsButton;string resultDetails=""; Label modeCaption,sectionTitle,reportTitle,reportSubtitle,heroTitle,heroCaption,heroEyebrow,headerTitle,upcomingHeading,scheduleHeading,detailHeading; PictureBox brandLogo;
  readonly ToolTip help=new PremiumToolTip(); bool layoutInProgress; float layoutScale=1f; public static float PreviewScale=1f; public static bool SyntheticDpi=false;static float fontFactor=1f;
  int D(float n){return Math.Max(0,(int)Math.Round(n*layoutScale));}
  int L(int pixels){return (int)Math.Round(pixels/layoutScale);}
@@ -701,7 +701,7 @@ internal sealed class MainForm:Form {
   }catch{if(!IsDisposed&&!Disposing)lastCheck.Text=ScheduleSummary()+"\nVérification des connexions indisponible.";}
  }
  async void Call(string action){
-  if(busy)return;actionEpoch++;SetBusy(true,action=="startup"||action=="update-check"?"Recherche de mise \u00e0 jour...":BusyMessage(action),action=="synchronize",action=="startup"||action=="update-check"||action=="update-install");
+  if(busy)return;if(action=="synchronize")CancelPendingStatusChecks();actionEpoch++;SetBusy(true,action=="startup"||action=="update-check"?"Recherche de mise \u00e0 jour...":BusyMessage(action),action=="synchronize",action=="startup"||action=="update-check"||action=="update-install");
   status.ForeColor=UiInk;
   status.Text=action=="startup"?"Recherche de mise à jour.":(action=="google"?"Ouverture de Google... Terminez la connexion dans votre navigateur.":(action=="synchronize"?"Synchronisation en cours...":"Vérification en cours."));
   try{
@@ -776,13 +776,15 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  }
  static string ResultShort(Dictionary<string,object> response){return Flag(response,"ok")?"Réussie":OnlyConflict(response)?"Avec conflit":Field(response,"status")=="partial"?"Partielle":"Interrompue";}
  static bool ValidResultCalendar(Dictionary<string,object> calendar){DateTime first,last;return Flag(calendar,"ok")&&DateTime.TryParseExact(Field(calendar,"from"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out first)&&DateTime.TryParseExact(Field(calendar,"to"),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out last)&&(last-first).Days==27&&calendar.ContainsKey("events")&&calendar["events"] is IEnumerable&&!(calendar["events"] is string);}
+ void CancelPendingStatusChecks(){deferredStatusTimer.Stop();deferredStatusPending=false;deferredStatusAttempts=0;agattRetryAttempts=0;}
  void UpdateResultConnections(Dictionary<string,object> report){
-  var services=Child(report,"services");verifyAfterResult=!Flag(report,"ok");if(services==null)return;
-  foreach(string key in new[]{"agatt","google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),action=key=="agatt"?"open-agatt":key=="google"?"google":"open-dendreo";if(state=="disabled"||state==""||state=="blocked")continue;
+  CancelPendingStatusChecks();var services=Child(report,"services");if(services==null){lastCheck.Text=ScheduleSummary()+"\nConnexions non v\u00e9rifi\u00e9es lors de cette synchronisation.";return;}
+  foreach(string key in new[]{"agatt","google","dendreo"}){var service=Child(services,key);string state=Field(service,"status"),action=key=="agatt"?"open-agatt":key=="google"?"google":"open-dendreo";if(state=="disabled"||state=="")continue;
+   if(state=="blocked"){Badge(ConnectionLabel(action),key,new Dictionary<string,object>{{"connected",false},{"temporary",true},{"reason","not_checked"}});continue;}
    if(state=="ok"||(key=="dendreo"&&Field(service,"stage")=="Conflits Dendreo"&&ValidResultCalendar(Child(report,"calendar")))){MarkConnectionVerified(action);}
    else{string reason=Fold(Field(service,"message"));bool auth=reason.Contains("session expiree")||reason.Contains("non connecte")||reason.Contains("non authentifie")||reason.Contains("reconnexion necessaire");Badge(ConnectionLabel(action),key,new Dictionary<string,object>{{"connected",false},{"temporary",!auth},{"reconnect",auth},{"reason",auth?"auth_page":"temporary_error"}});}
   }
-  UpdateConnectionSummary();if(RequiredConnectionsVerified())lastCheck.Text=ScheduleSummary()+"\nConnexions vérifiées le "+DateTime.Now.ToString("dd/MM à HH:mm");else verifyAfterResult=true;
+  UpdateConnectionSummary();if(RequiredConnectionsVerified())lastCheck.Text=ScheduleSummary()+"\nConnexions vérifiées le "+DateTime.Now.ToString("dd/MM à HH:mm");else lastCheck.Text=ScheduleSummary()+"\nContr\u00f4le lors de la synchronisation le "+DateTime.Now.ToString("dd/MM \u00e0 HH:mm");
  }
  void ShowSyncResultScreen(Dictionary<string,object> report){var calendar=Child(report,"calendarView");if(!ValidResultCalendar(calendar))calendar=null;ShowPlanningScreen(calendar,report);}
  void ShowDendreoCalendarScreen(Dictionary<string,object> response){if(!ValidResultCalendar(response))return;var calendar=new Dictionary<string,object>(response);calendar["source"]="dendreo";if(!calendar.ContainsKey("conflictDates"))calendar["conflictDates"]=new string[0];ShowPlanningScreen(calendar,null);}
@@ -805,7 +807,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   else{var body=new TextBox{ReadOnly=true,Multiline=true,WordWrap=true,Dock=DockStyle.Fill,BackColor=UiCanvas,ForeColor=UiInk,Font=Ui(11),BorderStyle=BorderStyle.None,ScrollBars=ScrollBars.None,Text=notice==null?"Aucun calendrier vérifié.":notice.Item2.Replace("\r\n","\n").Replace("\n",Environment.NewLine),Name="resultUnavailable",AccessibleName="Bilan et action nécessaire"};body.SelectionStart=0;body.SelectionLength=0;Action measureBody=()=>{int width=Math.Max(1,body.ClientSize.Width-D(8));int measured=TextRenderer.MeasureText(body.Text,body.Font,new Size(width,100000),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix).Height;var needed=measured+D(8)>body.ClientSize.Height?ScrollBars.Vertical:ScrollBars.None;if(body.ScrollBars!=needed)body.ScrollBars=needed;};body.Resize+=(a,b)=>{if(body.IsHandleCreated&&!body.IsDisposed)body.BeginInvoke((Action)(()=>{if(!body.IsDisposed)measureBody();}));};calendarPreview.Controls.Add(body);body.SelectionStart=0;body.SelectionLength=0;}
   calendarPreview.Controls.Add(heading);calendarPreview.Visible=true;settingsButton.Visible=false;calendarPreview.BringToFront();calendarPreview.ResumeLayout(true);layout();if(calendar==null)backButton.Select();var motionPanel=calendarPreview as RoundedPanel;if(motionPanel!=null)motionPanel.Reveal();
  }
- void BackToDashboard(){calendarPreview.Visible=false;foreach(Control c in Controls)if(c!=calendarPreview&&c!=busyPanel)c.Visible=true;ApplyDeployment(new Dictionary<string,object>{{"syncMode",syncMode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",profileCompatible}});SetBusy(false,"",false);var motionPanel=reportCard as RoundedPanel;if(motionPanel!=null)motionPanel.Reveal();if(verifyAfterResult){verifyAfterResult=false;Call("status");}}
+ void BackToDashboard(){calendarPreview.Visible=false;foreach(Control c in Controls)if(c!=calendarPreview&&c!=busyPanel)c.Visible=true;ApplyDeployment(new Dictionary<string,object>{{"syncMode",syncMode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"compatible",profileCompatible}});SetBusy(false,"",false);var motionPanel=reportCard as RoundedPanel;if(motionPanel!=null)motionPanel.Reveal();}
  public void PreviewCalendar(string file){ShowDendreoCalendarScreen(json.Deserialize<Dictionary<string,object>>(File.ReadAllText(file,Encoding.UTF8)));}
  string CalendarValue(Dictionary<string,object> ev,string key){return Convert.ToString(ev.ContainsKey(key)?ev[key]:"");}
  IEnumerable Values(object value){
