@@ -6,7 +6,12 @@ process.on("unhandledRejection",error=>{try{diagnostic.reportError({module:"node
 async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null,settingsGuard=null){
  const manager=require("./browser-manager");
  const checkOwner=()=>{if(settingsGuard){const lock=require("./operation-lock");lock.ensureAvailable(rt.dataPath("update.lock"),"update");lock.assertOwned(rt.dataPath("sync.lock"),settingsGuard,"settings");}};
- checkOwner();await manager.open(kind,{windowBounds,settingsGuard});
+ checkOwner();
+ if(kind==="agatt"&&/^p\d+$/.test(rt.config().agentId||"")){
+  const existing=await safeConnection(()=>manager.status(kind,{waitMs:5000}));
+  if(existing.connected===true){checkOwner();await manager.inspect(kind);checkOwner();return {ok:true,message:"AGATT connecté",status:existing};}
+ }
+ await manager.open(kind,{windowBounds,settingsGuard});
  const finishCapture=kind==="agatt"?await manager.captureManualAgatt(settingsGuard):null;
  let captureFinished=false;
  try{

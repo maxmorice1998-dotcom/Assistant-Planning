@@ -212,7 +212,7 @@ internal sealed class PremiumTimePicker:Panel {
  readonly RoundedPanel housing;readonly TextBox input;readonly PillButton arrow;readonly ToolTip help=new PremiumToolTip();
  Form popup;ListBox options;DateTime committed=DateTime.Today.AddHours(7);bool updating;string lastAcceptedText="07:00";bool rejectedEdit;readonly Font menuFont;
  public PremiumTimePicker(Font valueFont,Font captionFont){
-  BackColor=PremiumTheme.Background(PremiumTheme.Surface);AccessibleName="Heure locale de synchronisation automatique";AccessibleRole=AccessibleRole.Grouping;TabStop=false;
+  BackColor=PremiumTheme.Background(PremiumTheme.Surface);AccessibleName="Heure de synchronisation automatique";AccessibleRole=AccessibleRole.Grouping;TabStop=false;
   menuFont=captionFont;housing=new PremiumField{BackColor=PremiumTheme.Background(PremiumTheme.Canvas)};
   input=new TextBox{BorderStyle=BorderStyle.None,Font=valueFont,TextAlign=HorizontalAlignment.Center,MaxLength=0,BackColor=PremiumTheme.Background(PremiumTheme.Canvas),ForeColor=PremiumTheme.Text(PremiumTheme.Ink),AccessibleName="Heure de synchronisation au format HH:mm",AccessibleDescription="Saisissez une heure complète, par exemple 07:30. Alt et flèche bas ouvre les horaires proposés."};
   arrow=new PillButton{Chevron=true,Text="⌄",Font=valueFont,AccessibleName="Afficher les horaires proposés"};arrow.AccessibleDescription="Liste des horaires par demi-heure ; vous pouvez saisir une heure précise.";
@@ -308,7 +308,7 @@ internal sealed class MainForm:Form {
 
  readonly Timer busyTimer=new Timer();
  readonly Timer progressTimer=new Timer();
- readonly Timer deferredStatusTimer=new Timer(); int deferredStatusAttempts;
+ readonly Timer deferredStatusTimer=new Timer(); int deferredStatusAttempts,agattRetryAttempts; bool deferredStatusPending;
  DateTime syncStartedAt;
  bool busy; int actionEpoch;
  Process activeRequest;
@@ -387,7 +387,7 @@ internal sealed class MainForm:Form {
   header.TabIndex=0;settingsButton.TabIndex=0;heroCard.TabIndex=1;syncButton.TabIndex=0;agattCard.TabIndex=2;googleCard.TabIndex=3;dendreoCard.TabIndex=4;reposCard.TabIndex=5;reposCheck.TabIndex=0;reportCard.TabIndex=6;historyButton.TabIndex=0;help.SetToolTip(syncButton,"Synchroniser (Ctrl+S)");help.SetToolTip(historyButton,"Historique (Ctrl+H)");
   LayoutDashboard();busyTimer.Interval=160;busyTimer.Tick+=(s,e)=>{if(!syncProgressMode&&busy)progressDuration.Text="Temps écoulé : "+(DateTime.Now-syncStartedAt).TotalSeconds.ToString("0")+" s";};
    progressTimer.Interval=100;progressTimer.Tick+=(s,e)=>PollProgress();
-   deferredStatusTimer.Interval=5000;deferredStatusTimer.Tick+=(s,e)=>{if(IsDisposed||Disposing){deferredStatusTimer.Stop();return;}if(busy)return;deferredStatusTimer.Stop();if(deferredStatusAttempts++<24)Call("status");};
+   deferredStatusTimer.Interval=5000;deferredStatusTimer.Tick+=(s,e)=>{if(IsDisposed||Disposing){deferredStatusTimer.Stop();return;}if(busy||!Enabled)return;deferredStatusTimer.Stop();if(deferredStatusPending){if(deferredStatusAttempts++<24)Call("status");}else if(agattRetryAttempts++<2)Call("status");};
   // Vérification native au démarrage (aucune action en aperçu).
   Shown+=(s,e)=>{WindowState=FormWindowState.Normal;Show();Activate();BringToFront();if(!previewOnly)InitializeDashboard(skipUpdate);};
   FormClosing+=(s,e)=>{if(updateProgressMode&&e.CloseReason==CloseReason.UserClosing){e.Cancel=true;return;}busy=false;busyTimer.Stop();progressTimer.Stop();deferredStatusTimer.Stop();deferredStatusTimer.Dispose();try{if(activeRequest!=null&&!activeRequest.HasExited)activeRequest.Kill();}catch{}};
@@ -461,8 +461,8 @@ internal sealed class MainForm:Form {
   var nameLabel=TextLabel(name,12,FontStyle.Bold);nameLabel.Name="serviceName";card.Controls.Add(nameLabel);
   var role=TextLabel(action=="open-agatt"?"Source obligatoire":action=="google"?"Agenda personnel":"Agenda formateur",8,FontStyle.Regular,true);role.Name="serviceRole";card.Controls.Add(role);
   card.Paint+=(sender,args)=>{if(SystemInformation.HighContrast||!badge.Visible)return;float k=Math.Max(1f,layoutScale);using(var b=new SolidBrush(badge.ForeColor))args.Graphics.FillEllipse(b,badge.Left-D(12),badge.Top+D(6),D(6),D(6));};
-  badge.Text="À connecter";badge.Name="serviceBadge";badge.Font=Ui(10);badge.ForeColor=UiMuted;badge.AutoEllipsis=false;badge.TextAlign=ContentAlignment.TopLeft;badge.AccessibleName=name+" : état de connexion";card.Controls.Add(badge);
-  Button button=new PillButton{Text="Se connecter",Name="serviceAction",Subtle=true};StyleButton(button);button.AccessibleName="Connecter "+name;button.Tag=badge;button.Click+=(s,e)=>Call(action);buttons.Add(button);card.Controls.Add(button);
+  badge.Text="Non vérifié";badge.Name="serviceBadge";badge.Font=Ui(10);badge.ForeColor=UiMuted;badge.AutoEllipsis=false;badge.TextAlign=ContentAlignment.TopLeft;badge.AccessibleName=name+" : état de connexion";card.Controls.Add(badge);
+  Button button=new PillButton{Text="Se connecter",Name="serviceAction",Subtle=true};StyleButton(button);button.AccessibleName="Connecter "+name;button.Tag=badge;button.Click+=(s,e)=>{if(action=="open-agatt"&&button.Text=="Vérifier"){agattRetryAttempts=0;Call("status");}else Call(action);};buttons.Add(button);card.Controls.Add(button);
 
  }
  void LayoutService(Panel card,int width,int height){
@@ -597,7 +597,7 @@ internal sealed class MainForm:Form {
   summary.AccessibleDescription=summary.Text;
  }
  Label ConnectionLabel(string action){return action=="open-agatt"?agattBadge:action=="google"?googleBadge:dendreoBadge;}
- void MarkConnectionVerified(string action){Label label=ConnectionLabel(action);label.Text="Connecté et vérifié";label.ForeColor=PremiumTheme.Text(PremiumTheme.Success);label.AccessibleDescription=label.Text;SetConnectionState(label,ConnectionVisualState.Verified);UpdateConnectionAction(label,true);UpdateConnectionSummary();}
+ void MarkConnectionVerified(string action){Label label=ConnectionLabel(action);if(label==agattBadge){agattRetryAttempts=0;if(!deferredStatusPending)deferredStatusTimer.Stop();}label.Text="Connecté et vérifié";label.ForeColor=PremiumTheme.Text(PremiumTheme.Success);label.AccessibleDescription=label.Text;SetConnectionState(label,ConnectionVisualState.Verified);UpdateConnectionAction(label,true);UpdateConnectionSummary();}
  void MarkConnectionUnverified(string action,Dictionary<string,object> response){Label label=ConnectionLabel(action);var state=Child(response,"status");if(state!=null){Badge(label,action,state);}else{label.Text="Connexion à vérifier";label.ForeColor=PremiumTheme.Text(UiMuted);label.AccessibleDescription=label.Text;SetConnectionState(label,ConnectionVisualState.Pending);UpdateConnectionAction(label,false);}UpdateConnectionSummary();}
  Dictionary<string,object> LoginWindowBounds(){Rectangle parent=Bounds,work=Screen.FromControl(this).WorkingArea;return new Dictionary<string,object>{{"x",parent.X},{"y",parent.Y},{"width",parent.Width},{"height",parent.Height},{"scale",DeviceDpi/96.0},{"work",new Dictionary<string,object>{{"x",work.X},{"y",work.Y},{"width",work.Width},{"height",work.Height}}}};}
  void ReportClientException(string action,string message){
@@ -616,7 +616,7 @@ internal sealed class MainForm:Form {
  }
  async void InitializeDashboard(bool skipUpdate){
   if(busy||IsDisposed||Disposing)return;actionEpoch++;
-  SetBusy(true,"Chargement de votre activité",false);
+  foreach(Label badge in new[]{agattBadge,googleBadge,dendreoBadge})badge.Text="Vérification…";SetBusy(true,"Chargement de votre activité",false);
   try{
    var local=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","activity"}}));
    if(IsDisposed||Disposing)return;
@@ -833,7 +833,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  static string OperationLabel(string op){return op=="added"?"Ajout":op=="updated"?"Modification":op=="removed"?"Retrait":op=="conflict"?"Conflit":op;}
  string ScheduleSummary(){if(autoSyncMode=="manual")return "Manuelle";if(autoSyncMode=="startup")return "Ouverture de session";if(autoSyncMode=="both")return autoSyncTime+" + ouverture de session";return autoSyncTime+" chaque jour";} void ApplyDeployment(Dictionary<string,object> data){
   if(data==null)return;
-  syncMode=Convert.ToString(data["syncMode"]);if(heroCaption!=null)heroCaption.Text=syncMode=="google-only"?"AGATT vers Google Agenda":syncMode=="dendreo-only"?"AGATT vers Dendreo":"AGATT vers Google Agenda et Dendreo";agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);
+  syncMode=Convert.ToString(data["syncMode"]);if(heroCaption!=null)heroCaption.Text=syncMode=="google-only"?"AGATT vers Google Agenda":syncMode=="dendreo-only"?"AGATT vers Dendreo":"AGATT vers Google Agenda et Dendreo";agattUrl=Convert.ToString(data["agattUrl"]);dendreoBaseUrl=Convert.ToString(data["dendreoBaseUrl"]);profileCompatible=Flag(data,"compatible"); if(data.ContainsKey("autoSyncMode"))autoSyncMode=Convert.ToString(data["autoSyncMode"]);if(data.ContainsKey("autoSyncTime"))autoSyncTime=Convert.ToString(data["autoSyncTime"]);if(lastCheck!=null&&!String.IsNullOrEmpty(lastCheck.Text)){int lf=lastCheck.Text.IndexOf('\n');lastCheck.Text=ScheduleSummary()+(lf>=0?lastCheck.Text.Substring(lf):"");}
   if(!calendarPreview.Visible){
    googleCard.Visible=syncMode!="dendreo-only";dendreoCard.Visible=syncMode!="google-only";reposCard.Visible=syncMode!="google-only";
    LayoutDashboard();
@@ -908,7 +908,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
    var hour=new PremiumTimePicker(Ui(14,FontStyle.Bold),Ui(10,FontStyle.Regular));
    DateTime parsed;hour.Value=DateTime.Today.Add(DateTime.TryParseExact(autoSyncTime,"HH:mm",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out parsed)?parsed.TimeOfDay:TimeSpan.FromHours(7));
    schedulePanel.Controls.Add(hour);
-   var hourLabel=TextLabel("Heure locale",10,FontStyle.Bold,true);schedulePanel.Controls.Add(hourLabel);var hourHelp=TextLabel("Saisie libre · HH:mm",9,FontStyle.Regular,true);schedulePanel.Controls.Add(hourHelp);Action timeValidity=()=>{bool valid=!hour.Enabled||hour.IsValid;hourHelp.Text=hour.RejectedEdit?"Saisie refusée · 00:00 à 23:59":valid?"Saisie libre · HH:mm":"Complétez au format HH:mm";hourHelp.ForeColor=valid&&!hour.RejectedEdit?UiMuted:PremiumTheme.Text(PremiumTheme.Error);save.Enabled=valid;};hour.ValidityChanged+=(a,b)=>timeValidity();hour.EnabledChanged+=(a,b)=>timeValidity();
+   var hourLabel=TextLabel("Heure de synchronisation",10,FontStyle.Bold,true);schedulePanel.Controls.Add(hourLabel);var hourHelp=TextLabel("",9,FontStyle.Regular,true);schedulePanel.Controls.Add(hourHelp);Action timeValidity=()=>{bool valid=!hour.Enabled||hour.IsValid;hourHelp.Text=hour.RejectedEdit?"Saisie refusée · 00:00 à 23:59":valid?"":"Saisissez une heure entre 00:00 et 23:59";hourHelp.ForeColor=valid&&!hour.RejectedEdit?UiMuted:PremiumTheme.Text(PremiumTheme.Error);save.Enabled=valid;};hour.ValidityChanged+=(a,b)=>timeValidity();hour.EnabledChanged+=(a,b)=>timeValidity();
    var timingNote=new RoundedPanel{BackColor=PremiumTheme.Background(PremiumTheme.Soft),AccessibleName="Conditions de lancement"};timingScroll.Controls.Add(timingNote);
    var conditionsTitle=TextLabel("À savoir",12,FontStyle.Bold);timingNote.Controls.Add(conditionsTitle);
    var scheduleNote=TextLabel("",10,FontStyle.Regular,true);FlowText(scheduleNote);timingNote.Controls.Add(scheduleNote);
@@ -1042,7 +1042,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   ConnectionVisualState visual=badConfiguration||wrongIdentity?ConnectionVisualState.Error:connected?ConnectionVisualState.Verified:gmailMissing||reconnect?ConnectionVisualState.Attention:ConnectionVisualState.Pending;
   label.Text=badConfiguration?"Configuration indisponible":connected?"Connect\u00e9 et v\u00e9rifi\u00e9":gmailMissing?"Agenda OK - Gmail \u00e0 reconnecter":reason=="wrong_agent"?"Compte AGATT diff\u00e9rent":reason=="wrong_agenda"?"Agenda Dendreo diff\u00e9rent":reason=="operation_in_progress"?"V\u00e9rification en attente":temporary&&label==agattBadge?(reason=="agatt_page_missing"?"Planning non affich\u00e9":reason=="saved_session_unverified"?"Session non v\u00e9rifi\u00e9e":reason=="planning_unavailable"?"Planning temporairement indisponible":"Planning non v\u00e9rifi\u00e9"):temporary?"Service \u00e0 v\u00e9rifier":reconnect?"Session \u00e0 reconnecter":"Connexion n\u00e9cessaire";
   label.ForeColor=PremiumTheme.Text(visual==ConnectionVisualState.Error?PremiumTheme.Error:visual==ConnectionVisualState.Verified?PremiumTheme.Success:visual==ConnectionVisualState.Attention?PremiumTheme.Warning:UiMuted);
-  SetConnectionState(label,visual);label.AccessibleDescription=label.Text;if(label==agattBadge&&!connected&&(temporary||wrongIdentity))UpdateConnectionAction(label,false,"Ouvrir AGATT","Ouvrir votre portail AGATT et v\u00e9rifier le planning, sans supposer que la session a expir\u00e9.");else UpdateConnectionAction(label,connected);return connected;
+  SetConnectionState(label,visual);label.AccessibleDescription=label.Text;if(label==agattBadge&&!connected&&temporary)UpdateConnectionAction(label,false,"Vérifier","Vérifier AGATT automatiquement sans ouvrir une nouvelle fenêtre ni demander de connexion.");else if(label==agattBadge&&!connected&&wrongIdentity)UpdateConnectionAction(label,false,"Ouvrir AGATT","Ouvrir votre planning personnel AGATT.");else UpdateConnectionAction(label,connected);return connected;
  }
  void ApplyStatus(Dictionary<string,object> response){
   if(response.ContainsKey("profile"))ApplyDeployment(response["profile"] as Dictionary<string,object>); bool google=syncMode=="dendreo-only"||Badge(googleBadge,"Google",response["googleStatus"] as Dictionary<string,object>);
@@ -1050,7 +1050,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   bool dendreo=syncMode=="google-only"||Badge(dendreoBadge,"Dendreo",response["dendreoStatus"] as Dictionary<string,object>);
   UpdateConnectionSummary();if(!profileCompatible){agattBadge.Text="Adresse à valider";googleBadge.Text="Non vérifié";dendreoBadge.Text="Non vérifié";reposCard.Enabled=false;}else reposCard.Enabled=true;
   lastCheck.Text=ScheduleSummary()+"\n"+(google&&agatt&&dendreo?"Connexions vérifiées le ":"Contrôle le ")+DateTime.Now.ToString("dd/MM à HH:mm");
-  if(Flag(response,"statusDeferred")){lastCheck.Text=ScheduleSummary()+"\nVérification en attente d'une opération en cours.";if(deferredStatusAttempts<24)deferredStatusTimer.Start();}else{deferredStatusTimer.Stop();deferredStatusAttempts=0;}
+  deferredStatusPending=Flag(response,"statusDeferred");deferredStatusTimer.Stop();if(deferredStatusPending){lastCheck.Text=ScheduleSummary()+"\nVérification en attente d'une opération en cours.";if(deferredStatusAttempts<24)deferredStatusTimer.Start();}else{deferredStatusAttempts=0;var agattState=Child(response,"agattStatus");if(agatt)agattRetryAttempts=0;else if(profileCompatible&&Flag(agattState,"temporary")&&agattRetryAttempts<2){lastCheck.Text=ScheduleSummary()+"\nNouvelle vérification automatique d'AGATT.";deferredStatusTimer.Start();}}
   ApplyActivity(response,false);
   if(Flag(response,"setupRequired")&&!setupPrompted)setupPending=true;MaybeShowSetup();LayoutDashboard();
  }

@@ -17,3 +17,12 @@ test("startup defers update when a sync is active, it must not close UI as an ex
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","ui-backend.js"),"utf8"),{module,require:n=>n==="./deployment-profile"?require("../deployment-profile"):n==="./runtime-config"?rt:n==="./update-client"?updater:{},process:{on(){}} ,setTimeout});
  const r=await module.exports.handle({action:"startup"});assert.equal(r.updated,false);assert.equal(r.warning,true);
 });
+
+test("AGATT already verified: opening connection neither opens nor closes a browser",async()=>{
+ const calls=[];const connected={connected:true,available:true,reason:"planning_loaded"};
+ const manager={status:async()=>{calls.push("status");return connected;},inspect:async()=>calls.push("inspect"),open:async()=>{throw Error("Unnecessary login window");},closeDedicated:async()=>{throw Error("Would close existing browser");},captureManualAgatt:async()=>{throw Error("Unnecessary capture");}};
+ const modules={"./runtime-config":{initialize(){},config:()=>({agentId:"p1"}),dataPath:name=>name},"./diagnostic-report":{},"./operation-lock":{create:()=>({fd:0}),ensureAvailable(){},assertOwned(){},release(){}},fs:{closeSync(){}},"./browser-manager":manager};
+ const module={exports:{}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","ui-backend.js"),"utf8"),{module,require:n=>n==="./deployment-profile"?require("../deployment-profile"):modules[n],process:{on(){}} ,setTimeout});
+ const r=await module.exports.handle({action:"open-agatt"});assert.equal(r.ok,true);assert.equal(r.status.connected,true);assert.deepEqual(calls,["status","inspect"]);
+});

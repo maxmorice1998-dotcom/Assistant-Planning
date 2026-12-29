@@ -41,7 +41,7 @@ class StartupHarness{
  static void Until(Func<bool> cond,int ms,string name){DateTime end=DateTime.UtcNow.AddMilliseconds(ms);while(DateTime.UtcNow<end){Application.DoEvents();if(cond())return;Thread.Sleep(40);}throw new Exception("Timeout "+name);}
  static void Check(bool value,string name){if(!value)throw new Exception(name);}
  static bool Report(Form f){return T(f,"lastRun").StartsWith("Partielle")&&!T(f,"upcoming").Contains("premier planning")&&F<ListBox>(f,"historyList").Items.Count>1;}
- static bool Green(Form f,string key){return T(f,key).Contains("v\u00E9rifi\u00E9");}
+ static bool Green(Form f,string key){return T(f,key)=="Connect\u00e9 et v\u00e9rifi\u00e9";}
  static void UseStartup(string state,int delay){Environment.SetEnvironmentVariable("NODE_OPTIONS","--require \""+Path.Combine(root,"tests","fixtures","startup-activity-preload.cjs").Replace("\\","/")+"\"");Environment.SetEnvironmentVariable("AP_STARTUP_STATE",state);Environment.SetEnvironmentVariable("AP_STARTUP_DELAY",delay.ToString());Environment.SetEnvironmentVariable("AP_STARTUP_COOKIE","1");}
  static void UseSync(){Environment.SetEnvironmentVariable("NODE_OPTIONS","--require \""+Path.Combine(root,"tests","fixtures","sync-mail-preload.cjs").Replace("\\","/")+"\"");Environment.SetEnvironmentVariable("SDIS_FIXTURE_MODE","success");Environment.SetEnvironmentVariable("SDIS_FIXTURE_PROFILE","google-dendreo");Environment.SetEnvironmentVariable("SDIS_AUDIT_FAULTS","{\"dendreo.conflict\":\"fixture conflict\"}");Environment.SetEnvironmentVariable("SDIS_AUDIT_WRITES","1");}
  static Form Open(bool skip){SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());var f=(Form)Activator.CreateInstance(type,new object[]{skip,false});f.Opacity=0;f.Show();return f;}
@@ -52,7 +52,11 @@ class StartupHarness{
    Check(!Green(f,"dendreoBadge"),"Report was not restored before live check");Check(F<bool>(f,"busy"),"Controls not guarded during first load");
    Console.WriteLine("PASS native Shown restores persisted activity before slow live check");
    Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"googleBadge")&&Green(f,"dendreoBadge"),40000,"three verified");
-   Check(T(f,"lastCheck").Contains("Connexions v\u00E9rifi\u00E9es")&&Report(f),"Verified state/report lost");
+      Check(T(f,"lastCheck").Contains("Connexions v\u00E9rifi\u00E9es")&&Report(f),"Verified state/report lost");
+   var oldText=T(f,"lastCheck");var profile=new System.Collections.Generic.Dictionary<string,object>{{"syncMode","google-dendreo"},{"agattUrl","https://agatt-prod.sdis14.fr/"},{"dendreoBaseUrl","https://formation.pompiers-14.org/"},{"compatible",true},{"autoSyncMode","startup"},{"autoSyncTime","07:00"}};
+   type.GetMethod("ApplyDeployment",flags).Invoke(f,new object[]{profile});
+   Check(T(f,"lastCheck").StartsWith("Ouverture de session\n")&&T(f,"lastCheck").Substring(T(f,"lastCheck").IndexOf('\n'))==oldText.Substring(oldText.IndexOf('\n')),"Schedule display delayed or live verification timestamp lost");
+   Console.WriteLine("PASS saved schedule displayed immediately without network recheck");
    f.Close();Pump(300);
   }
   UseStartup("dendreo-expired",0);
@@ -61,6 +65,19 @@ class StartupHarness{
    var action=(Button)F<Control>(f,"dendreoCard").Controls.Find("serviceAction",true)[0];
    Check(action.Text=="Reconnecter"&&Report(f),"Expired destination action/activity incorrect");
    Console.WriteLine("PASS native restart: expired Dendreo not green, Reconnecter explicit, other two verified, activity retained");
+   f.Close();Pump(300);
+  }
+ }
+ static void AgattRetryChecks(){
+  UseStartup("agatt-retry-after-startup",0);File.WriteAllText(Path.Combine(data,"startup-calls"),"");
+  using(Form f=Open(true)){
+   Until(()=>Idle(f)&&!Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"initial temporary AGATT");
+   var button=(Button)F<Control>(f,"agattCard").Controls["serviceAction"];
+   Check(button.Visible&&button.Text=="V\u00e9rifier","Temporary AGATT offers the wrong action");
+   Until(()=>Idle(f)&&Green(f,"agattBadge"),40000,"automatic second AGATT check");
+   Check(!button.Visible&&Report(f),"AGATT verified or activity lost after automatic retry");
+   Check(File.ReadAllText(Path.Combine(data,"startup-calls")).Split(new[]{"headless.agatt"},StringSplitOptions.None).Length==3,"AGATT must recover on exactly one automatic recheck");
+   Console.WriteLine("PASS native slow AGATT initially unverified -> automatic retry -> verified, no visible login and activity retained");
    f.Close();Pump(300);
   }
  }
@@ -107,7 +124,7 @@ class StartupHarness{
    Environment.Exit(0);
   }
  }
- [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();CalendarChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
+ [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();AgattRetryChecks();CalendarChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
 }
 '@
 [IO.File]::WriteAllText("$fixture\harness.cs",$code,$utf8)
