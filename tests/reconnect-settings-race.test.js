@@ -73,4 +73,18 @@ test("explicit replacement of a Google token cannot inherit obsolete fields",()=
   const result=rt.token();assert.equal(result.refresh_token,"new-refresh");assert.equal(result.scope,undefined);assert.equal(result.id_token,undefined);
   rt.saveSecret("google-token",JSON.stringify({access_token:"newer-access"}));assert.equal(rt.token().refresh_token,"new-refresh");
  }finally{assert.equal(path.dirname(path.resolve(dir)),root);fs.rmSync(dir,{recursive:true,force:true});}
+});test("a hidden managed calendar is reused rather than creating a duplicate on login",async()=>{
+ const f=oauthFixture();f.api.calendarList.list=async opts=>({data:{items:opts.showHidden?[{id:"old-calendar",description:"[SDIS-BOT]",accessRole:"owner",hidden:true}]:[]}});
+ const result=await f.oauth.ensureCalendar(f.auth,{calendarMarker:"[SDIS-BOT]",calendarSummary:"SDIS-BOT"},true);
+ assert.equal(result.calendarId,"old-calendar");assert.equal(result.created,false);assert.equal(f.calls.includes("insert"),false);
+});
+test("cached Google target with read-only access cannot remain falsely verified; hidden writer is recovered",async()=>{
+ const dir=fs.mkdtempSync(path.join(root,".calendar-access-"));
+ const mod={exports:{}},fakeProcess={env:{SDIS_COLLEAGUES_TEST_DIR:dir},pid:process.pid,chdir(){}};
+ try{
+  vm.runInNewContext(fs.readFileSync(path.join(root,"runtime-config.js"),"utf8"),{__dirname:root,module:mod,require,process:fakeProcess,SharedArrayBuffer,Int32Array,Atomics});
+  const rt=mod.exports;rt.initialize();rt.writeJson("google-calendar.json",{calendarId:"old-reader",summary:"[SDIS-BOT]"});
+  const api={calendars:{get:async()=>({data:{description:"[SDIS-BOT]"}})},calendarList:{get:async()=>({data:{accessRole:"reader",description:"[SDIS-BOT]"}}),list:async opts=>({data:{items:opts.showHidden?[{id:"new-writer",description:"[SDIS-BOT]",accessRole:"owner",hidden:true}]:[]}})}};
+  assert.equal(await rt.resolveCalendarId(api),"new-writer");assert.equal(rt.calendarId(),"new-writer");
+ }finally{assert.equal(path.dirname(path.resolve(dir)),root);fs.rmSync(dir,{recursive:true,force:true});}
 });

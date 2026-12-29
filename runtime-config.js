@@ -109,22 +109,30 @@ async function resolveCalendarId(api){
  const current=String(readJson("google-calendar.json",{}).calendarId||"").trim();
  const cfg=readProgramJson("google-oauth-config.json",{});
  const marker=String(cfg.calendarMarker||"[SDIS-BOT]");
- try{
-  if(current){const r=await api.calendars.get({calendarId:current});
-  const text=String(r.data?.description||"")+" "+String(r.data?.summary||"");
-  if(text.includes(marker))return current;}
- }catch(e){
-  const status=e?.response?.status;
-  if(status!==404&&status!==403)throw e;
+ const marked=entry=>(String(entry?.description||"")+" "+String(entry?.summary||"")).includes(marker);
+ const writable=entry=>["writer","owner"].includes(entry?.accessRole);
+ // A successful calendars.get proves read access only. Verify the current
+ // target against the user's calendar list, including its access role.
+ if(current&&typeof api.calendarList?.get==="function"){
+  try{
+   const r=await api.calendarList.get({calendarId:current});
+   if(marked(r.data)&&writable(r.data))return current;
+  }catch(e){if(![403,404,410].includes(e?.response?.status))throw e;}
  }
- const candidates=[];let pageToken;
+ const candidates=new Map(),seen=new Set();let pageToken;
  do{
-  const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,maxResults:250,pageToken});
-  for(const entry of r.data.items||[]){const text=String(entry.description||"")+" "+String(entry.summary||""); if(text.includes(marker)&&String(entry.id||"").trim())candidates.push(entry);}
+  const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,showHidden:true,maxResults:250,pageToken});
+  if(!r?.data||r.data.items!=null&&!Array.isArray(r.data.items))throw new Error("Liste des calendriers Google invalide.");
+  for(const entry of r.data.items||[]){
+   if(!entry||entry.accessRole&&!writable(entry)||!marked(entry)||!String(entry.id||"").trim())continue;
+   candidates.set(String(entry.id).trim(),entry);
+  }
   pageToken=r.data.nextPageToken;
+  if(pageToken){if(typeof pageToken!=="string"||seen.has(pageToken)||seen.size>=100)throw new Error("Pagination des calendriers Google invalide.");seen.add(pageToken);}
  }while(pageToken);
- if(candidates.length>1)throw new Error("Plusieurs calendriers SDIS-BOT : aucune selection automatique.");
- if(candidates.length===1){const chosen=candidates[0];writeJson("google-calendar.json",{calendarId:String(chosen.id).trim(),summary:String(chosen.summary||"")});return String(chosen.id).trim();}
+ if(candidates.has(current))return current;
+ if(candidates.size>1)throw new Error("Plusieurs calendriers SDIS-BOT : aucune selection automatique.");
+ if(candidates.size===1){const [id,chosen]=candidates.entries().next().value;writeJson("google-calendar.json",{calendarId:id,summary:String(chosen.summary||"")});return id;}
  throw new Error("Calendrier SDIS-BOT inaccessible pour ce compte Google.");
 }
 function alert(){initialize();const value=readJson("alert.json",{});delete value.smtpPass;return value;}

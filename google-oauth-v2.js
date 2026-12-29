@@ -70,7 +70,7 @@ function networkFailure(error){const status=error&&error.response&&error.respons
 async function listCalendars(api){
  const out=[],seen=new Set();let pageToken;
  do{
-  const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,maxResults:250,pageToken});
+  const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,showHidden:true,maxResults:250,pageToken});
   if(!r?.data||r.data.items!=null&&!Array.isArray(r.data.items))throw new Error("Liste des calendriers Google invalide.");
   out.push(...(r.data.items||[]).filter(x=>x&&(!x.accessRole||["writer","owner"].includes(x.accessRole))));
   pageToken=r.data.nextPageToken;
