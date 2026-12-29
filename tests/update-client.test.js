@@ -5,7 +5,7 @@ function client(routes,settings={}){
  const calls=[],progress=[],requests=[];
  const https={get(url,options,callback){
   const req=new EventEmitter();req.destroy=error=>req.emit("error",error);
-  const address=String(url);calls.push(address);requests.push({url:address,headers:{...options.headers}});
+  const address=String(url);calls.push(address);if(settings.onRequest)settings.onRequest(address);requests.push({url:address,headers:{...options.headers}});
   queueMicrotask(()=>{
    const parsed=new URL(address),nonce=parsed.searchParams.get("_ap_nonce");const anchorRequest=parsed.origin+parsed.pathname===CHANNEL&&parsed.searchParams.size===1&&/^[a-f0-9]{32}$/.test(nonce||"");
    const route=routes[address]||(anchorRequest?routes[CHANNEL]:null);if(!route){req.emit("error",new Error("Unexpected URL "+address));return;}
@@ -203,5 +203,27 @@ test("impossible full fallback suspends automatic retry for same version, newer 
  const route=v=>({[CHANNEL]:{body:JSON.stringify({version:v,channel:TAG,app:{url:pkg(v),sha256:"a".repeat(64),size:5}})}});
  const same=client(route("1.0.40"),{dataDir:dir});const checked=await same.api.check();assert.equal(checked.available,false);assert.equal(checked.warning,true);assert.match(checked.message,/secours impossible/);await assert.rejects(same.api.install({available:true,version:"1.0.40"}),/suspendue/);assert.equal(same.calls.length,1);
  const newer=client(route("1.0.41"),{dataDir:dir});assert.equal((await newer.api.check()).available,true);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+
+test("live or malformed worker lease blocks updater before download even without parent sync lock",async()=>{
+ const op=require("../operation-lock");
+ for(const data of [JSON.stringify({pid:process.pid,type:"sync-worker",date:new Date().toISOString(),nonce:"a".repeat(48)}),"{malformed"]){
+  const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-worker-"));const worker=path.join(dir,"sync-worker.lock");fs.writeFileSync(worker,data);
+  try{const {api,calls}=client({}, {dataDir:dir});await assert.rejects(api.install({available:true}),/synchronisation/);assert.equal(calls.length,0);assert.equal(fs.readFileSync(worker,"utf8"),data);assert.equal(fs.existsSync(path.join(dir,"update.lock")),false);}
+  finally{fs.rmSync(dir,{recursive:true,force:true});}
+ }
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-worker-"));const worker=path.join(dir,"sync-worker.lock");const dead=JSON.stringify({pid:2147483647,type:"sync-worker",date:new Date().toISOString(),nonce:"a".repeat(48)});fs.writeFileSync(worker,dead);
+ try{const {api}=client({}, {dataDir:dir});
+  if(typeof op.workerActive==="function")await assert.rejects(api.install({available:true}),/Manifest/);else await assert.rejects(api.install({available:true}),/synchronisation/);
+  assert.equal(fs.readFileSync(worker,"utf8"),dead);assert.equal(fs.existsSync(path.join(dir,"update.lock")),false);
+ }finally{fs.rmSync(dir,{recursive:true,force:true});}
+});
+test("worker lease appearing during download blocks handoff and remains untouched",async()=>{
+ const dir=fs.mkdtempSync(path.join(__dirname,"..",".installer-test-worker-"));const worker=path.join(dir,"sync-worker.lock");const version="1.0.40",body=Buffer.from("exact test full"),sha=require("crypto").createHash("sha256").update(body).digest("hex");
+ const data=JSON.stringify({pid:process.pid,type:"sync-worker",date:new Date().toISOString(),nonce:"b".repeat(48)});
+ try{const {api,calls}=client({[pkg(version)]:{body}}, {dataDir:dir,onRequest:()=>fs.writeFileSync(worker,data)});
+  await assert.rejects(api.install({available:true,channel:TAG,version,downloadUrl:pkg(version),sha256:sha,size:body.length}),/synchronisation/);
+  assert.deepEqual(calls,[pkg(version)]);assert.equal(fs.readFileSync(worker,"utf8"),data);assert.equal(fs.existsSync(path.join(dir,"update.lock")),false);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });

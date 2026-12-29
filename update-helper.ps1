@@ -16,7 +16,7 @@ if($env:SDIS_COLLEAGUES_TEST_DIR){if(!$temp.StartsWith($dataRoot+'\',[StringComp
 function Log([string]$result,[string]$message){try{Add-Content -LiteralPath $log -Value ('['+(Get-Date).ToString('HH:mm:ss')+'] [UPDATE] '+$result+' - '+$message) -Encoding UTF8}catch{}}
 function Progress([string]$step,[int]$percent,[string]$errorCode=''){try{Write-AtomicJson $progress ([ordered]@{stage=$step;percent=$percent;version=$ExpectedVersion;updatedAt=(Get-Date).ToUniversalTime().ToString('o');error=$errorCode})}catch{}}
 function OwnsLock(){try{$meta=Get-Content -LiteralPath $UpdateLock -Raw|ConvertFrom-Json;return $meta.pid -eq $PID -and $meta.type -eq 'update'}catch{return $false}}
-function SyncActive(){ $f=Join-Path $dataRoot 'sync.lock'; if(!(Test-Path $f)){return $false};try{$meta=Get-Content $f -Raw|ConvertFrom-Json;if(!$meta.pid -or [int]$meta.pid -le 0){return $true};return $null -ne (Get-Process -Id ([int]$meta.pid) -ErrorAction SilentlyContinue)}catch{return $true}}
+function SyncActive(){return (Test-SyncLeaseActive $dataRoot)}
 function Expand-Verified([string]$zip,[string]$destination){
  Add-Type -AssemblyName System.IO.Compression.FileSystem
  $archive=[IO.Compression.ZipFile]::OpenRead($zip);$paths=@{};$root=[IO.Path]::GetFullPath($destination).TrimEnd('\')+'\'

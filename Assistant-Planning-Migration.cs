@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Text;
 using System.Security.Cryptography;
@@ -38,11 +38,23 @@ internal static class Migration {
   }
   if(!String.Equals(Hash(destination),MigrationRelease.PackageSha256,StringComparison.OrdinalIgnoreCase))throw new IOException("Le package ne correspond pas à son empreinte officielle. Rien n'a été remplacé.");
  }
+
+ static bool WorkerActive(string data){
+  string file=Path.Combine(data,"sync-worker.lock");if(!File.Exists(file))return false;
+  try{
+   var lease=Read(file);int pid;DateTime at;
+   if(lease==null||Field(lease,"type")!="sync-worker"||!lease.ContainsKey("pid")||!(lease["pid"] is int||lease["pid"] is long)||
+      !Int32.TryParse(Field(lease,"pid"),out pid)||pid<=0||
+      !System.Text.RegularExpressions.Regex.IsMatch(Field(lease,"nonce"),@"^[a-f0-9]{48}$")||
+      !DateTime.TryParse(Field(lease,"date"),null,System.Globalization.DateTimeStyles.RoundtripKind,out at))return true;
+   try{using(var child=Process.GetProcessById(pid)){return !child.HasExited;}}catch(ArgumentException){return false;}catch{return true;}
+  }catch{return true;}
+ }
  static void ValidateRoot(bool recovery){
   if(String.IsNullOrEmpty(Local)||!Directory.Exists(Local))throw new IOException("Profil Windows indisponible.");
   if(File.Exists(Path.Combine(Install,"DEV_ONLY")))throw new IOException("Installation de développement non prise en charge.");
   if(!recovery){string current=Existing();if(!SupportsMigration(current))throw new IOException("La migration prend en charge les versions "+MigrationRange()+". Version détectée : "+(current.Length==0?"aucune":current));if(!File.Exists(Exe)||FileVersionInfo.GetVersionInfo(Exe).FileVersion!=current+".0")throw new IOException("Version installée incohérente. Aucun changement effectué.");if(Pending())throw new IOException("Une restauration est nécessaire avant une nouvelle migration.");}
-  if(File.Exists(Path.Combine(Data,"sync.lock")))throw new IOException("Une synchronisation est en cours ou son verrou doit être vérifié. Fermez Assistant Planning et réessayez.");if(!recovery){foreach(Process p in Process.GetProcesses()){try{if(p.Id!=Process.GetCurrentProcess().Id&&p.MainModule.FileName.StartsWith(Install+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("Fermez Assistant Planning et ses fenêtres de connexion avant la migration.");}catch(IOException){throw;}catch{}finally{p.Dispose();}}}
+  if(File.Exists(Path.Combine(Data,"sync.lock"))||WorkerActive(Data))throw new IOException("Une synchronisation est en cours ou son verrou doit être vérifié. Fermez Assistant Planning et réessayez.");if(!recovery){foreach(Process p in Process.GetProcesses()){try{if(p.Id!=Process.GetCurrentProcess().Id&&p.MainModule.FileName.StartsWith(Install+"\\",StringComparison.OrdinalIgnoreCase))throw new IOException("Fermez Assistant Planning et ses fenêtres de connexion avant la migration.");}catch(IOException){throw;}catch{}finally{p.Dispose();}}}
  }
  static ProcessStartInfo PowerShell(string args,string work){return new ProcessStartInfo(Path.Combine(Environment.GetEnvironmentVariable("SystemRoot"),"System32","WindowsPowerShell","v1.0","powershell.exe"),args){WorkingDirectory=work,UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true};}
  static void WriteLock(int pid,bool create){

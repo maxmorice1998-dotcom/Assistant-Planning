@@ -48,9 +48,21 @@ internal static class AssistantPlanningUpdateLauncher {
  }
  static bool CurrentProgress(Context c,Dictionary<string,object> p){DateTime at;return Field(p,"version")==c.version&&DateTime.TryParse(Field(p,"updatedAt"),null,System.Globalization.DateTimeStyles.RoundtripKind,out at)&&at.ToUniversalTime()>=c.created.AddSeconds(-2);}
  static bool MutexFree(string name){try{using(var mutex=new Mutex(false,name)){bool owned=false;try{try{owned=mutex.WaitOne(0);}catch(AbandonedMutexException){owned=true;}return owned;}finally{if(owned)mutex.ReleaseMutex();}}}catch{return false;}}
+
+ static bool WorkerActive(string data){
+  string file=Path.Combine(data,"sync-worker.lock");if(!File.Exists(file))return false;
+  try{
+   var lease=Read(file);int pid;DateTime at;
+   if(lease==null||Field(lease,"type")!="sync-worker"||!lease.ContainsKey("pid")||!(lease["pid"] is int||lease["pid"] is long)||
+      !Int32.TryParse(Field(lease,"pid"),out pid)||pid<=0||
+      !System.Text.RegularExpressions.Regex.IsMatch(Field(lease,"nonce"),@"^[a-f0-9]{48}$")||
+      !DateTime.TryParse(Field(lease,"date"),null,System.Globalization.DateTimeStyles.RoundtripKind,out at))return true;
+   try{using(var child=Process.GetProcessById(pid)){return !child.HasExited;}}catch(ArgumentException){return false;}catch{return true;}
+  }catch{return true;}
+ }
  static string ValidationError(Context c,int helperPid,int exitCode){
   if(exitCode!=0)return "HELPER_EXIT";
-  if(File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock")))return "LOCK_ACTIVE";
+  if(File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock"))||WorkerActive(c.data))return "LOCK_ACTIVE";
   var j=Read(c.journal);var p=Read(c.progress);var info=Read(Path.Combine(c.install,"app-version.json"));
   if(Field(j,"stage")!="completed"||Field(j,"expectedVersion")!=c.version||Field(j,"pid")!=helperPid.ToString()||!Same(Field(j,"install"),c.install))return "JOURNAL_MISMATCH";
   if(!CurrentProgress(c,p)||Field(p,"percent")!="100"||Field(p,"error")!="")return "PROGRESS_MISMATCH";
@@ -62,7 +74,7 @@ internal static class AssistantPlanningUpdateLauncher {
 
  static string FileSha256(string file){using(var sha=System.Security.Cryptography.SHA256.Create())using(var stream=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.Read)){return BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","");}}
  static string SafeOldVersion(Context c,int helperPid,int exitCode){
-  if(exitCode==0||File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock")))return "";
+  if(exitCode==0||File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock"))||WorkerActive(c.data))return "";
   var p=Read(c.progress);var f=Read(Path.Combine(c.data,"update-failed.json"));var journal=Read(c.journal);
   if(!CurrentProgress(c,p)||Field(p,"error")!="FULL_FALLBACK_FAILED"||Field(f,"errorCode")!="FULL_FALLBACK_FAILED"||
      Field(f,"stage")!="failed-before-replace"||Field(f,"expectedVersion")!=c.version||Field(f,"pid")!=helperPid.ToString()||!Same(Field(f,"install"),c.install)||
@@ -76,7 +88,7 @@ internal static class AssistantPlanningUpdateLauncher {
    if(new Version(v).CompareTo(new Version(c.version))>=0||Field(Read(Path.Combine(c.install,"app-version.json")),"version")!=v||
       !File.Exists(c.exe)||FileVersionInfo.GetVersionInfo(c.exe).FileVersion!=v+".0"||!String.Equals(FileSha256(c.exe),hash,StringComparison.OrdinalIgnoreCase)||
       !MutexFree("Local\\AssistantPlanning.UpdateTransaction")||ApplicationAlreadyOpen(c))return "";
-   if(File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock")))return "";
+   if(File.Exists(c.updateLock)||File.Exists(Path.Combine(c.data,"sync.lock"))||WorkerActive(c.data))return "";
    return v;
   }catch{return "";}
  }

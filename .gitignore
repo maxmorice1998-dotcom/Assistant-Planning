@@ -147,3 +147,4 @@ tests/delta-owner-benchmark-real.ps1
 .fresh-install-fixture-*/
 .fresh-installer-build-*.cs
 .migration-version-test-*/
+.worker-*/

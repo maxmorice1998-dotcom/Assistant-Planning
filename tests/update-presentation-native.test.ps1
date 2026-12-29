@@ -1,4 +1,4 @@
-﻿param([string[]]$Scenarios=@('success','failure','wrongjournal','background','safe-old','ambiguous-old','locked-old'))
+﻿param([string[]]$Scenarios=@('success','failure','wrongjournal','background','safe-old','ambiguous-old','locked-old','worker-old','dead-worker-old','success-worker'))
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated test only'}
@@ -60,7 +60,7 @@ class NewApp {static int Main(string[] args){string data=Path.Combine(Environmen
  $json=[ordered]@{token=$token;installRoot=$install;dataRoot=$data;version='1.0.72';createdAt=[DateTime]::UtcNow.ToString('o');parentPid=[string]$parent.Id;parentStartTicks=[string]$parent.StartTime.ToUniversalTime().Ticks}|ConvertTo-Json -Compress
  [IO.File]::WriteAllText($desc,$json)
  $script=@'
-param([string]$Case,[string]$Scenario)
+param([string]$Case,[string]$Scenario,[int]$WorkerPid)
 $ErrorActionPreference='Stop';if(!(Test-Path "$Case\FIXTURE_ONLY")){exit 9};$data="$Case\SDIS-Bot-Collegues";$install="$Case\Assistant Planning"
 function Progress($step,$pct,$err=''){[IO.File]::WriteAllText("$data\update-progress.json",(@{stage=$step;percent=$pct;error=$err;version='1.0.72';updatedAt=[DateTime]::UtcNow.ToString('o')}|ConvertTo-Json -Compress))}
 $end=(Get-Date).AddSeconds(6);while(!(Test-Path "$data\update.lock") -and (Get-Date) -lt $end){Start-Sleep -Milliseconds 60}
@@ -68,11 +68,12 @@ if(!(Test-Path "$data\update.lock")){exit 3};$lock=Get-Content "$data\update.loc
 Progress 'Extraction des composants' 42
 Start-Sleep -Seconds 12
 if($Scenario -eq 'failure'){Progress 'Mise à jour reportée. Version actuelle conservée.' 0 'HEALTH_FAILED';Remove-Item -LiteralPath "$data\update.lock";exit 1}
-if($Scenario -in @('safe-old','ambiguous-old','locked-old')){
+if($Scenario -in @('safe-old','ambiguous-old','locked-old','worker-old','dead-worker-old')){
  $hash=if($Scenario -eq 'ambiguous-old'){'0'*64}else{(Get-FileHash -LiteralPath "$install\SDIS-Collegues.exe").Hash}
  $record=@{schema=2;install=$install;expectedVersion='1.0.72';pid=$PID;stage='failed-before-replace';errorCode='FULL_FALLBACK_FAILED';safeToReopen=$true;oldHealthy=$true;oldVersion='1.0.71';oldExeSha256=$hash;oldManifestSha256=('a'*64);proofAt=[DateTime]::UtcNow.ToString('o');updatedAt=[DateTime]::UtcNow.ToString('o')}
  [IO.File]::WriteAllText("$data\update-failed.json",($record|ConvertTo-Json -Compress))
  if($Scenario -eq 'locked-old'){[IO.File]::WriteAllText("$data\sync.lock",'fixture lock')}
+ if($Scenario -in @('worker-old','dead-worker-old')){[IO.File]::WriteAllText("$data\sync-worker.lock",(@{pid=$(if($Scenario -eq 'dead-worker-old'){2147483647}else{$WorkerPid});type='sync-worker';date=[DateTime]::UtcNow.ToString('o');nonce=('a'*48)}|ConvertTo-Json -Compress))}
  Progress 'Mise à jour reportée. Version actuelle conservée.' 0 'FULL_FALLBACK_FAILED';Remove-Item -LiteralPath "$data\update.lock";exit 1
 }
 Progress 'Contrôle du démarrage installé' 94
@@ -82,9 +83,10 @@ Copy-Item -LiteralPath "$Case\new.exe" -Destination "$install\SDIS-Collegues.exe
 [IO.File]::WriteAllText("$install\app-version.json",'{"version":"1.0.72"}')
 [IO.File]::WriteAllText("$data\update-recovery.json",(@{stage='completed';expectedVersion='1.0.72';pid=$(if($Scenario -eq 'wrongjournal'){$PID+1}else{$PID});install=$install}|ConvertTo-Json -Compress))
 Progress 'Mise à jour validée' 100
+if($Scenario -eq 'success-worker'){[IO.File]::WriteAllText("$data\sync-worker.lock",(@{pid=$WorkerPid;type='sync-worker';date=[DateTime]::UtcNow.ToString('o');nonce=('a'*48)}|ConvertTo-Json -Compress))}
 Remove-Item -LiteralPath "$data\update.lock";exit 0
 '@
- [IO.File]::WriteAllText($helper,$script,[Text.UTF8Encoding]::new($true));$line='"'+$ps+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$helper+'" -Case "'+$case+'" -Scenario '+$scenario;[IO.File]::WriteAllText($launch,$line)
+ [IO.File]::WriteAllText($helper,$script,[Text.UTF8Encoding]::new($true));$line='"'+$ps+'" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "'+$helper+'" -Case "'+$case+'" -Scenario '+$scenario+' -WorkerPid '+$PID;[IO.File]::WriteAllText($launch,$line)
  $args=@('"'+$launch+'"');if($scenario -ne 'background'){$args+=('"'+$desc+'"')}
  $starter=Start-Process -FilePath "$temp\AssistantPlanning-UpdateLauncher.exe" -ArgumentList $args -WorkingDirectory $temp -WindowStyle Hidden -PassThru
  if(!$starter.WaitForExit(7000)){throw 'launcher did not return'};if($starter.ExitCode -ne 0){throw "Native launcher rejected $scenario : $($starter.ExitCode)"}
@@ -114,13 +116,14 @@ Remove-Item -LiteralPath "$data\update.lock";exit 0
   if($op.HasExited -or (Test-Path "$data\restart-proof") -or (Test-Path "$desc.restart")){throw 'Failure presentation or no-restart guard violated'}
   Capture $op "$scenario-terminal"
   $reopen=[FixtureWindow]::FindExactButton($op.MainWindowHandle,"Rouvrir l'application")
-  if($scenario -eq 'safe-old'){
+  if($scenario -in @('safe-old','dead-worker-old')){
    if($reopen -eq [IntPtr]::Zero){throw 'Verified previous version did not offer reopen'}
    if(![FixtureWindow]::PostMessage($reopen,0x00F5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Exact WinForms button could not be clicked'}
    Wait-During {Test-Path "$data\restart-proof"} 10
    if((Get-Content "$data\restart-proof" -Raw).Trim() -ne '--skip-update' -or (Get-Content "$desc.restart-old" -Raw) -ne $token -or (Test-Path "$desc.restart")){throw 'Old reopen not unique or skip flag missing'}
    if(!$op.WaitForExit(5000)){throw 'Old reopen presentation did not close'}
-   "PASS safe-old: explicit accessible button only, one restart --skip-update after proof"
+   if($scenario -eq 'dead-worker-old' -and !(Test-Path -LiteralPath "$data\sync-worker.lock")){throw 'Dead worker lease removed by observer'}
+   "PASS ${scenario}: explicit accessible button only, one restart --skip-update after proof"
   }else{
    if($reopen -ne [IntPtr]::Zero){throw 'Ambiguous or unrelated failure offered old reopen'}
    [FixtureWindow]::PostMessage($op.MainWindowHandle,0x0010,[IntPtr]::Zero,[IntPtr]::Zero)|Out-Null
