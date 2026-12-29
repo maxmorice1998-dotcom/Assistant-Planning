@@ -82,6 +82,16 @@ async function restoreAgattCookieOnly(){
   return Boolean(page&&await pageApi.goToRoster(page));
  }catch{return false;}finally{if(browser)try{await browser.disconnect();}catch{}}
 }
+async function refreshOwnedAgattPlanning(){
+ let browser;
+ try{
+  rt.verifyBrowser("agatt");
+  browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt,protocolTimeout:15000});
+  if(rt.hasSecret("agatt-session"))await require("./agatt-session").restore(browser);
+  const api=require("./agatt-page"),{page}=await api.ensureAgattPage(browser);
+  return Boolean(page&&await api.goToRoster(page));
+ }catch{return false;}finally{if(browser)try{await browser.disconnect();}catch{}}
+}
 async function verifySavedBrowser(kind,cfg,manager){
  const fs=require("fs");
  const configured=kind==="agatt"?/^p\d+$/.test(cfg.agentId||""):deployment.isDendreoUrl(cfg.dendreoUrl||"",true);
@@ -99,6 +109,11 @@ async function verifySavedBrowser(kind,cfg,manager){
    current=await manager.status(kind,{waitMs:15000});
    if(opened&&current.reason==="auth_page"&&current.reconnect===true){
     await restoreAgattCookieOnly();
+    current=await manager.status(kind,{waitMs:15000});
+   }else if(opened&&current.temporary===true&&["planning_unavailable","agatt_page_missing","temporary_error","saved_session_unverified"].includes(current.reason)){
+    // Retry once by navigating the official planning address in our own dedicated browser.
+    // Never navigate or close an existing user window, submit credentials, or reuse a cached green state.
+    await refreshOwnedAgattPlanning();
     current=await manager.status(kind,{waitMs:15000});
    }
   }else{
@@ -135,7 +150,7 @@ async function withSettingsLock(req){
  try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");return await dispatch(req,guard);}
  finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
 }
-const exclusiveSettings=new Set(["save-mail","save-google-secret","set-repos","open-agatt","save-dendreo-login","open-dendreo","inspect","google"]);
+const exclusiveSettings=new Set(["save-mail","save-google-secret","set-repos","open-agatt","save-dendreo-login","open-dendreo","inspect","google","dendreo-calendar"]);
 async function handle(req){
  if(req&&exclusiveSettings.has(req.action))return withSettingsLock(req);
  return dispatch(req);
@@ -242,23 +257,24 @@ async function dispatch(req,guard=null){
    return {ok:false,message:"Synchronisation impossible : "+safeDiagnostic(error&&error.message),results:[]};
   }
  }
- case "dendreo-calendar":{deployment.assertReady(stored);if(!useDendreo)return {ok:false,message:"Dendreo desactive."};
-  const manager=require("./browser-manager");
-  const status=await manager.status("dendreo");
-  if(!status.connected)throw new Error("Dendreo : connexion requise.");
-  const puppeteer=require("puppeteer");
-  const state=require("./dendreo-state");
-  const syncDendreo=require("./sync-dendreo");
-  const browser=await puppeteer.connect({browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
+ case "dendreo-calendar":{deployment.assertReady(stored);if(!useDendreo||!deployment.isDendreoUrl(stored.dendreoUrl||"",true))return {ok:false,message:"Agenda Dendreo non configuré."};
+  const manager=require("./browser-manager");let opened=false,browser;
   try{
-   const page=await syncDendreo.findDendreoPage(browser);
-   if(!page)throw new Error("Agenda Dendreo absent.");
-   const today=new Date();
-   const iso=d=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,"0"),day=String(d.getDate()).padStart(2,"0");return `${y}-${m}-${day}`;};
+   let status=await manager.status("dendreo");
+   if(!status.connected&&status.available===false&&req.allowOpen===true){
+    opened=(await manager.open("dendreo",{background:true}))==="Session persistante ouverte en arriere-plan.";
+    for(const wait of [0,350,700,1100,1500,2000]){if(wait)await new Promise(resolve=>setTimeout(resolve,wait));status=await manager.status("dendreo");if(status.connected||["wrong_agenda","api_login_page"].includes(status.reason))break;}
+   }
+   if(!status.connected)return {ok:false,message:"Dendreo : connexion à vérifier."};
+   const puppeteer=require("puppeteer"),state=require("./dendreo-state"),syncDendreo=require("./sync-dendreo");
+   browser=await puppeteer.connect({browserURL:"http://127.0.0.1:"+rt.ports.dendreo});
+   const page=opened?await syncDendreo.findDendreoPage(browser):(await browser.pages()).find(p=>deployment.matchesDendreoAgenda(p.url(),stored.dendreoUrl));
+   if(!page)return {ok:false,message:"Agenda Dendreo absent."};
+   const today=new Date(),iso=d=>{const y=d.getFullYear(),m=String(d.getMonth()+1).padStart(2,"0"),day=String(d.getDate()).padStart(2,"0");return `${y}-${m}-${day}`;};
    const from=iso(today),endDate=new Date(today);endDate.setDate(endDate.getDate()+27);
    const events=await state.readEvents(page,from,iso(endDate));
    return {ok:true,from,to:iso(endDate),events:events.map(e=>({id:e.id,dates:e.dates,text:e.text,startTime:e.startTime,endTime:e.endTime,indispo:e.indispo,botOwned:e.botOwned}))};
-  }finally{await browser.disconnect();}
+  }finally{if(browser)try{await browser.disconnect();}catch{}if(opened)try{await manager.closeDedicated("dendreo");}catch{}}
  }
  case "update-check":{
   const result=await require("./update-client").check();

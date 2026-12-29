@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference='Stop'
+$ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Synthetic fixture only'}
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
@@ -65,8 +65,18 @@ $type.GetField('PreviewScale',$sf).SetValue($null,[single]1.25);$form=[Activator
 try{
  $form.PreviewDesign('nominal');$form.Show();[Windows.Forms.Application]::DoEvents();$badge=Field $form 'agattBadge';$action=(Field $form 'agattCard').Controls['serviceAction'];
  foreach($reason in @('planning_unavailable','agatt_page_missing','saved_session_unverified','temporary_error','operation_in_progress')){$state=$json.DeserializeObject('{"connected":false,"reconnect":false,"temporary":true,"reason":"'+$reason+'"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert ($action.Text -eq 'Ouvrir AGATT' -and !$badge.Text.Contains('reconnect')) "Temporary AGATT misleading: $reason"}
- $state=$json.DeserializeObject('{"connected":false,"reconnect":true,"temporary":false,"reason":"auth_page"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert ($action.Text -eq 'Reconnecter' -and $badge.Text.Contains('reconnect')) 'Confirmed login form does not show reconnection'
+ $state=$json.DeserializeObject('{"connected":false,"reconnect":true,"temporary":false,"reason":"auth_page"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert ($action.Visible -and $action.Text -eq 'Reconnecter' -and $badge.Text.Contains('reconnect')) 'Confirmed login form does not show reconnection'
  $state=$json.DeserializeObject('{"connected":false,"reconnect":true,"temporary":true,"reason":"planning_unavailable"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert ($action.Text -eq 'Ouvrir AGATT') 'Conflicting temporary status wrongly treated as expiration'
  $state=$json.DeserializeObject('{"connected":false,"reconnect":false,"temporary":false,"reason":"wrong_agent"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert ($action.Text -eq 'Ouvrir AGATT') 'wrong agent incorrectly presented as expiration'
- $state=$json.DeserializeObject('{"connected":true,"reconnect":false,"temporary":false,"reason":"planning_loaded"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert ($action.Text -eq 'Renouveler') 'verified source action regressed';'PASS actual AGATT temporary/login/wrong-agent/verified distinctions and action labels'
+ $state=$json.DeserializeObject('{"connected":true,"reconnect":false,"temporary":false,"reason":"planning_loaded"}');Invoke-Private $form 'Badge' @($badge,'AGATT',$state)|Out-Null;Assert (!$action.Visible -and $action.Text -eq 'Se connecter') 'verified source action regressed';'PASS actual AGATT temporary/login/wrong-agent/verified distinctions and action labels'
+}finally{$form.Close();$form.Dispose()}
+$type.GetField('PreviewScale',$sf).SetValue($null,[single]1);$form=[Activator]::CreateInstance($type,[object[]]@($true,$true));$form.Opacity=0
+try{
+ $form.PreviewDesign('nominal');$form.Show();[Windows.Forms.Application]::DoEvents()
+ foreach($service in @('agattCard','googleCard','dendreoCard')){Assert (!(Field $form $service).Controls['serviceAction'].Visible) "Unneeded connect button in $service"}
+ Invoke-Private $form 'SetBusy' @($true,'Fixture',$true,$false)|Out-Null;Invoke-Private $form 'SetBusy' @($false,'',$false,$false)|Out-Null
+ foreach($service in @('agattCard','googleCard','dendreoCard')){Assert (!(Field $form $service).Controls['serviceAction'].Visible) "Verified button reappears after busy state: $service"}
+ $form.PreviewDesign('source-blocked');[Windows.Forms.Application]::DoEvents();Assert ((Field $form 'agattCard').Controls['serviceAction'].Visible) 'Expired source lacks reconnect action'
+ Assert ((Field $form 'dendreoCard').Controls['serviceCredentials'] -eq $null) 'Credentials still clutter dashboard'
+ 'PASS verified action hidden, restored when needed, persists across busy states'
 }finally{$form.Close();$form.Dispose()}

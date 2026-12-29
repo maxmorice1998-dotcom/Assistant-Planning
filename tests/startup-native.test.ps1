@@ -11,9 +11,9 @@ foreach($n in @('app-version.json')){Copy-Item "$root\$n" "$fixture\$n"}
 Copy-Item "$root\tests\fixtures\startup-activity-preload.cjs" "$fixture\tests\fixtures\startup-activity-preload.cjs"
 Copy-Item "$root\tests\fixtures\sync-mail-preload.cjs" "$fixture\tests\fixtures\sync-mail-preload.cjs"
 Get-ChildItem "$root\assets" -File|ForEach-Object{Copy-Item -LiteralPath $_.FullName -Destination "$fixture\assets\$($_.Name)"}
-$node='C:\Users\forma\AppData\Local\Assistant-Planning-1.0.69-pilot-candidate\runtime\node\node.exe'
+$node=Join-Path $root 'runtime\node\node.exe'
 Copy-Item -LiteralPath $node -Destination "$fixture\runtime\node\node.exe"
-$env:NODE_PATH='C:\Users\forma\AppData\Local\Assistant-Planning-1.0.69-pilot-candidate\node_modules'
+$env:NODE_PATH=Join-Path $root 'node_modules'
 $env:SDIS_COLLEAGUES_TEST_DIR="$fixture\data"
 $env:SDIS_DIAGNOSTIC_NO_WORKER='1';$env:SDIS_COMBINED_MAIL='1'
 $utf8=New-Object Text.UTF8Encoding($false)
@@ -64,6 +64,26 @@ class StartupHarness{
    f.Close();Pump(300);
   }
  }
+ static void CalendarChecks(){
+  UseStartup("agatt-planning-stale",0);
+  using(Form f=Open(true)){
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"retry planning on startup");
+   Check(!F<Control>(f,"agattCard").Controls["serviceAction"].Visible&&!F<Control>(f,"dendreoCard").Controls["serviceAction"].Visible,"verified actions still visible");
+   bool clicked=false;var timer=new System.Windows.Forms.Timer{Interval=100};
+   timer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f&&other.Text.Contains("Historique")){other.Opacity=0;var button=FindButton(other,"Consulter le calendrier Dendreo sans synchroniser");if(button==null){other.Close();break;}clicked=true;button.PerformClick();break;}};
+   timer.Start();
+   try{
+    F<Button>(f,"historyButton").PerformClick();
+    Until(()=>clicked&&Idle(f)&&F<Panel>(f,"calendarPreview").Visible,40000,"calendar click");
+    Check(File.ReadAllText(Path.Combine(data,"startup-calls")).Contains("calendar.read"),"calendar read missing");
+    Check(!File.Exists(Path.Combine(data,"sync.lock")),"calendar lock not released");
+    Console.WriteLine("PASS native History -> Calendar button -> guarded read-only Dendreo -> visible 28-day calendar");
+    type.GetMethod("BackToDashboard",flags).Invoke(f,null);
+    Check(!F<Control>(f,"agattCard").Controls["serviceAction"].Visible,"verified action reappeared after calendar");
+   }finally{timer.Stop();timer.Dispose();f.Close();Pump(300);}
+  }
+ }
+ static Button FindButton(Control control,string accessible){foreach(Control child in control.Controls){Button button=child as Button;if(button!=null&&button.AccessibleName==accessible)return button;Button nested=FindButton(child,accessible);if(nested!=null)return nested;}return null;}
  static void SyncChecks(){
   UseSync();
   using(Form f=Open(true)){
@@ -87,7 +107,7 @@ class StartupHarness{
    Environment.Exit(0);
   }
  }
- [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
+ [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();CalendarChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
 }
 '@
 [IO.File]::WriteAllText("$fixture\harness.cs",$code,$utf8)
