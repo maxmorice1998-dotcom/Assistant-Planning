@@ -16,7 +16,7 @@ function calendarMail(calendar,conflictDates=new Set()){
   const iso=day.toISOString().slice(0,10);
   const caption=new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"2-digit",month:"2-digit",timeZone:"UTC"}).format(day);
   const events=calendar.events.filter(e=>Array.isArray(e.dates)&&e.dates.includes(iso)).sort((a,b)=>String(a.startTime||"").localeCompare(String(b.startTime||"")));
-  const conflict=conflictDates.has(iso)||(events.some(e=>e.indispo)&&events.some(e=>!e.indispo));
+  const conflict=conflictDates.has(iso);
   const descriptions=events.map(e=>{
    const hours=e.startTime==="00:00"&&e.endTime==="00:00"?"Toute la journée":`${e.startTime||""} – ${e.endTime||""}`;
    const span=e.dates.length>1?`\nSur plusieurs jours : du ${dateFr(e.dates[0])} au ${dateFr(e.dates[e.dates.length-1])}`:"";
@@ -52,7 +52,7 @@ function changeRows(payload){
 function compose(payload){
  payload=payload||{ok:false};const services=payload.services||{},changes=changeRows(payload),calendar=!["disabled","blocked","pending"].includes(services.dendreo?.status)&&validCalendar(payload.calendar)?{...payload.calendar,events:payload.calendar.events.filter(e=>e&&Array.isArray(e.dates)).map(e=>({...e,dates:e.dates.filter(safeDate)}))}:null;
  const partial=payload.ok===false;const conflictDates=new Set(changes.filter(x=>x.operation==="conflict").map(x=>x.date));
- if(calendar)for(const e of calendar.events.filter(e=>e.indispo))for(const d of e.dates)if(calendar.events.some(o=>!o.indispo&&o.dates.includes(d)))conflictDates.add(d);
+ // The calendar is a display; overlapping holidays, leave, and events do not prove a synchronization conflict.
  const conflicts=[...conflictDates].sort(),sourceBlocked=services.agatt&&["error","blocked"].includes(services.agatt.status);
  const title=partial?(sourceBlocked?"Synchronisation interrompue":"Synchronisation partielle"):(conflicts.length?"Planning à vérifier":"Planning à jour");
  const headline=partial?(sourceBlocked?"Aucun changement n’a été effectué faute de planning AGATT vérifié.":"Les actions confirmées sont conservées. Vérifiez les points signalés."):"La synchronisation s’est déroulée normalement.";
@@ -63,12 +63,12 @@ function compose(payload){
  const statuses={ok:["Vérifié","#166534","#e8f5e9"],partial:["À vérifier","#92400e","#fff3db"],error:["Non synchronisé","#991b1b","#fce8e6"],blocked:["Non exécuté","#475569","#eef2f6"],pending:["Non exécuté","#475569","#eef2f6"],skipped:["Ignoré","#475569","#eef2f6"]};
  const names={agatt:"AGATT",google:"Google Agenda",dendreo:"Dendreo",local:"Enregistrement local"};
  const rows=[];
- for(const [key,name] of Object.entries(names)){const value=services[key];if(!value||value.status==="disabled")continue;const state=statuses[value.status]||statuses.blocked;
+ for(const [key,name] of Object.entries(names)){const value=services[key];if(!value||value.status==="disabled")continue;const dendreoConflict=key==="dendreo"&&value.status==="partial"&&value.stage==="Conflits Dendreo"&&changes.some(x=>x.service==="Dendreo"&&x.operation==="conflict");const state=dendreoConflict?statuses.ok:(statuses[value.status]||statuses.blocked);
  let message=humanText(value.message),action=humanText(value.action);
  if(value.status==="ok"&&key==="agatt"){message="Planning vérifié."+(Number.isInteger(value.tmjIgnored)&&value.tmjIgnored>0?" "+value.tmjIgnored+" journées TMJ ignorées.":"");}
  if(value.status==="ok"&&key==="google")message="Agenda vérifié.";
  if(value.status==="ok"&&key==="dendreo")message="Agenda vérifié.";
- if(key==="dendreo"&&conflicts.length&&value.status==="partial"){message="Les indisponibilités existantes ont été conservées. Le nettoyage est reporté.";action="";}
+ if(dendreoConflict){message="Agenda v\u00e9rifi\u00e9. Conflit de planning : les indisponibilit\u00e9s existantes sont conserv\u00e9es. Le nettoyage est report\u00e9 par s\u00e9curit\u00e9.";action="Seules les dates signal\u00e9es ci-dessus n\u00e9cessitent une v\u00e9rification.";}
  if(action&&message.includes(action))action="";
  rows.push('<div style="margin:0 0 6px;padding:9px 12px;border:1px solid #dfe5ec;border-radius:10px;background:#ffffff"><strong style="color:#172b48;font-size:15px">'+escapeHtml(name)+'</strong> <span style="display:inline-block;background:'+state[2]+';color:'+state[1]+';font-size:12px;font-weight:bold;border-radius:6px;padding:3px 7px;margin-left:4px">'+state[0]+'</span><div style="font-size:13px;line-height:1.45;color:#42546a;margin-top:4px">'+escapeHtml(message)+(action?'<br><strong>'+escapeHtml(action)+'</strong>':"")+'</div></div>');
  text.push(name+" : "+state[0]+(message?" — "+message:"")+(action?"\n"+action:""));

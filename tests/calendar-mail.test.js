@@ -6,7 +6,7 @@ const calendar={ok:true,from:"2026-09-18",to:"2026-10-15",events:[
  {dates:["2026-10-03"],text:"Formation <PSC> & réunion",startTime:"09:00",endTime:"17:00",indispo:false}
 ]};
 test("email shows the final 28 days including both days of an unavailability",()=>{
- const mail=compose({ok:true,calendar,changes:[{service:"Dendreo",operation:"removed",date:"2026-10-02"},{service:"Dendreo",operation:"added",date:"2026-10-02"}]});
+ const mail=compose({ok:true,calendar,changes:[{service:"Dendreo",operation:"removed",date:"2026-10-02"},{service:"Dendreo",operation:"added",date:"2026-10-02"},{service:"Dendreo",operation:"conflict",date:"2026-10-03"}]});
  assert.equal((mail.html.match(/<td /g)||[]).length,28);assert.equal((mail.html.match(/<tr>/g)||[]).length,4);
  assert.equal((mail.body.match(/Garde \+ repos compensatoire/g)||[]).length,2);
  assert.match(mail.body,/du 02\/10\/2026 au 03\/10\/2026/);assert.match(mail.body,/09:00 – 17:00/);
@@ -26,7 +26,8 @@ test("recap precedes the calendar and conflicts are prominent in both mail forma
   {service:"Dendreo",operation:"added",date:"2026-10-02"},
   {service:"Google Agenda",operation:"added",date:"2026-10-02"},
   {service:"Dendreo",operation:"removed",date:"2026-10-01"},
-  {service:"Dendreo",operation:"added",date:"2026-10-02"}
+  {service:"Dendreo",operation:"added",date:"2026-10-02"},
+  {service:"Dendreo",operation:"conflict",date:"2026-10-03"}
  ]});
  assert.match(mail.body,/GARDES AGATT\n02\/10\/2026 : garde ajoutée\./);
  assert.doesNotMatch(mail.body,/INDISPONIBILITÉS DENDREO|indisponibilité créée|indisponibilité supprimée/);
@@ -79,4 +80,12 @@ test("a stage update is not called a guard and uncertain dates are reported sepa
  assert.match(mail.body,/04\/10\/2026 : stage modifié/);
  assert.match(mail.body,/POINTS À VÉRIFIER/);
  assert.match(mail.body,/05\/10\/2026 : occupation non confirmée/);
+});
+test("calendar overlap between leave and school holidays is not a synchronization conflict",()=>{
+ const synthetic={...calendar,events:[{dates:["2026-10-02","2026-10-03"],text:"Leave",startTime:"00:00",endTime:"00:00",indispo:true},{dates:["2026-10-02","2026-10-03"],text:"School holidays",startTime:"00:00",endTime:"00:00",indispo:false},{dates:["2026-10-10"],text:"Formation SST",startTime:"09:00",endTime:"17:00",indispo:false}]};
+ const dendreo={status:"partial",stage:"Conflits Dendreo",message:"Conflits Dendreo : blocs existants conserves, nettoyage reporte."};
+ const result=compose({ok:false,services:{agatt:{status:"ok"},google:{status:"ok"},dendreo},calendar:synthetic,changes:[{service:"Dendreo",date:"2026-10-10",operation:"conflict"},{service:"Dendreo",date:"2026-10-10",operation:"conflict"}]});
+ assert.match(result.body,/Dendreo : V\u00e9rifi\u00e9 \u2014 Agenda v\u00e9rifi\u00e9/);assert.match(result.body,/Dates concern\u00e9es : 10\/10\/2026\./);assert.equal((result.html.match(/class="conflict"/g)||[]).length,1);assert.equal((result.html.match(/class="day"/g)||[]).length,28);
+ const other=compose({ok:false,calendar:synthetic,services:{dendreo:{status:"partial",stage:"Synchronisation Dendreo",message:"Network error"}}});assert.match(other.body,/Dendreo : \u00c0 v\u00e9rifier \u2014 Network error/);assert.doesNotMatch(other.html,/Conflit de planning|class="conflict"/);
+ const success=compose({ok:true,calendar:synthetic,services:{dendreo:{status:"ok"}}});assert.match(success.body,/Dendreo : V\u00e9rifi\u00e9/);assert.doesNotMatch(success.html,/Conflit de planning|class="conflict"/);
 });
