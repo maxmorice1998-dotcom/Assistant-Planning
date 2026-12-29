@@ -32,7 +32,7 @@ function removeIfOrphaned(file){
   try{fs.unlinkSync(file);return true;}catch(e){return e.code==="ENOENT";}
  }finally{try{fs.closeSync(fd);}catch{}try{fs.unlinkSync(claim);}catch{}}
 }
-function busyMessage(file,type){const meta=read(file);return type==="update"?"Une mise \u00e0 jour est d\u00e9j\u00e0 en cours.":meta?.type==="settings"?"Une connexion ou une modification des param\u00e8tres est d\u00e9j\u00e0 en cours.":"Une synchronisation est d\u00e9j\u00e0 en cours.";}
+function busyMessage(file,type){const meta=read(file);return type==="update"?"Une mise \u00e0 jour est d\u00e9j\u00e0 en cours.":meta?.type==="status"?"Une v\u00e9rification des connexions est toujours en cours. R\u00e9essayez dans quelques instants.":meta?.type==="settings"?"Une connexion ou une modification des param\u00e8tres est d\u00e9j\u00e0 en cours.":"Une synchronisation est d\u00e9j\u00e0 en cours.";}
 function activeError(file,type){const error=new Error(busyMessage(file,type));error.code="LOCK_ACTIVE";return error;}
 function checkWorker(file,type){if(isSync(file)&&workerActive(file))throw activeError(file,type);}
 function create(file,type,options={}){

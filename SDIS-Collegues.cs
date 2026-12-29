@@ -938,7 +938,25 @@ void RefreshStatusInBackground(bool preserveVerified=false){int epoch=actionEpoc
   if(syncButton!=null)syncButton.Enabled=!busy&&profileCompatible;UpdateConnectionSummary();
  }
  void SyncHomeMode(){if(homeModes==null||homeModes.Length!=3||homeModes[2]==null)return;updatingHomeMode=true;try{for(int j=0;j<3;j++)homeModes[j].Checked=HomeModeValues[j]==syncMode;}finally{updatingHomeMode=false;}}
- async void SaveHomeMode(string mode){if(updatingHomeMode)return;if(busy||mode==syncMode){SyncHomeMode();return;}CancelPendingStatusChecks();actionEpoch++;SetBusy(true,"Enregistrement du mode…",false);try{var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",mode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"autoSyncMode",autoSyncMode},{"autoSyncTime",autoSyncTime}}));if(IsDisposed||Disposing)return;if(!Flag(result,"ok")||Child(result,"profile")==null){SyncHomeMode();ShowError("Impossible d’enregistrer le mode. Le choix précédent est conservé.");return;}ApplyDeployment(Child(result,"profile"));setupPrompted=true;RefreshStatusInBackground(true);}catch{if(!IsDisposed&&!Disposing){SyncHomeMode();ShowError("Impossible d’enregistrer le mode. Le choix précédent est conservé.");}}finally{if(!IsDisposed&&!Disposing){SyncHomeMode();SetBusy(false,"",false);UpdateConnectionSummary();}}}
+ async void SaveHomeMode(string mode){
+  if(updatingHomeMode)return;if(busy||mode==syncMode){SyncHomeMode();return;}
+  CancelPendingStatusChecks();int epoch=++actionEpoch;bool saved=false;string failure=null;
+  SetBusy(true,"Enregistrement du mode…",false);
+  progressDetail.Text="Une vérification déjà en cours se termine d’abord.";RefreshBusyLayout();
+  try{
+   var result=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-profile"},{"syncMode",mode},{"agattUrl",agattUrl},{"dendreoBaseUrl",dendreoBaseUrl},{"autoSyncMode",autoSyncMode},{"autoSyncTime",autoSyncTime}}));
+   if(IsDisposed||Disposing)return;
+   if(!Flag(result,"ok")||Child(result,"profile")==null){
+    failure=Field(result,"message");if(String.IsNullOrWhiteSpace(failure))failure="Impossible d’enregistrer le mode.";
+   }else{ApplyDeployment(Child(result,"profile"));setupPrompted=true;saved=true;}
+  }catch{failure="Impossible d’enregistrer le mode.";}
+  finally{if(!IsDisposed&&!Disposing){SyncHomeMode();SetBusy(false,"",false);UpdateConnectionSummary();}}
+  if(IsDisposed||Disposing)return;
+  if(!saved){ShowNotice("Mode non modifié",failure+"\nLe choix précédent est conservé.",PremiumTheme.Warning);return;}
+  // Let rapid successive selections settle before starting a new status request.
+  await Task.Delay(900);
+  if(!IsDisposed&&!Disposing&&!busy&&epoch==actionEpoch)RefreshStatusInBackground(true);
+ }
  public void PreviewSettings(string output){ShowSettings(output.IndexOf("initial",StringComparison.OrdinalIgnoreCase)>=0,output);}
  async void ShowSettings(bool first,string previewPath=null){
   if(busy)return;

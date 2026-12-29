@@ -140,7 +140,7 @@ async function checkConnections(cfg,profile,useGoogle,useDendreo,skipVerified=[]
  const lock=rt.dataPath("sync.lock"),updateLock=rt.dataPath("update.lock"),op=require("./operation-lock");
  let guard;
  try{
-  op.ensureAvailable(updateLock,"update");guard=op.create(lock,"settings");op.ensureAvailable(updateLock,"update");
+  op.ensureAvailable(updateLock,"update");guard=op.create(lock,"status");op.ensureAvailable(updateLock,"update");
   const manager=require("./browser-manager");
   const [agattStatus,dendreoStatus,googleStatus]=await Promise.all([
    skip.has("agatt")?skipped:safeConnection(()=>verifySavedBrowser("agatt",cfg,manager)),
@@ -166,7 +166,20 @@ async function dispatch(req,guard=null){
  switch(req.action){
  case "get-profile":return {ok:true,profile,setupRequired:!stored.profileConfigured&&!stored.agentId&&!stored.googleEmail};
  case "save-profile":{
-  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");let guard;try{guard=operation.create(lock,"settings");}catch(e){return {ok:false,message:e?.code==="LOCK_ACTIVE"?operation.busyMessage(lock,"sync"):"Impossible de préparer les paramètres."};} try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");
+  const lock=rt.dataPath("sync.lock"),updateLock=rt.dataPath("update.lock"),operation=require("./operation-lock");let guard;
+  // A background status check owns the same lock as settings and sync. Wait only
+  // for that known owner; never remove a lease or wait through a real sync/update.
+  const deadline=Date.now()+45000;
+  for(;;){
+   operation.ensureAvailable(updateLock,"update");
+   try{guard=operation.create(lock,"settings");break;}catch(e){
+    if(e?.code!=="LOCK_ACTIVE")return {ok:false,message:"Impossible de préparer les paramètres."};
+    const owner=operation.read(lock);
+    if(owner?.type!=="status"||operation.workerActive(lock)||Date.now()>=deadline)return {ok:false,message:operation.busyMessage(lock,"sync")};
+    await new Promise(resolve=>setTimeout(resolve,150));
+   }
+  }
+  try{operation.ensureAvailable(updateLock,"update");
   const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
  }
  case "activity":return activityData(stored,profile);

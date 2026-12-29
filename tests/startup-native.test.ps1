@@ -1,4 +1,4 @@
-param([string]$Case="",[string]$NodeExe="",[string]$DependencyRoot="")
+﻿param([string]$Case="",[string]$NodeExe="",[string]$DependencyRoot="")
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated checkout required'}
@@ -128,6 +128,19 @@ class StartupHarness{
    File.WriteAllText(Path.Combine(data,"startup-calls"),"");choices[2].Checked=true;
    Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-dendreo"&&Green(f,"dendreoBadge")&&File.ReadAllText(Path.Combine(data,"startup-calls")).Contains("status.dendreo"),40000,"stale newly enabled Dendreo verified");
    var calls=File.ReadAllText(Path.Combine(data,"startup-calls"));Check(!calls.Contains("agatt")&&!calls.Contains("google")&&Green(f,"agattBadge")&&Green(f,"googleBadge"),"Newly added service rechecked unchanged services");Console.WriteLine("PASS stale re-enabled service verified alone; unchanged AGATT and Google preserved");
+   choices[0].Checked=true;Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-only",10000,"rapid setup");
+   timestamps[F<Label>(f,"dendreoBadge")]=DateTime.UtcNow.AddMinutes(-6);
+   UseStartup("success",1800);choices[2].Checked=true;
+   Until(()=>Idle(f)&&F<string>(f,"syncMode")=="google-dendreo",12000,"new mode saved before status");
+   Until(()=>{try{return File.ReadAllText(Path.Combine(data,"sync.lock")).Contains("\"type\":\"status\"");}catch{return false;}},10000,"slow real status lock");
+   bool unexpectedModal=false;var rapidTimer=new System.Windows.Forms.Timer{Interval=80};rapidTimer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f){unexpectedModal=true;other.Opacity=0;other.DialogResult=DialogResult.Cancel;other.Close();break;}};rapidTimer.Start();
+   try{
+    choices[1].Checked=true;
+    Until(()=>Idle(f)&&F<string>(f,"syncMode")=="dendreo-only",30000,"rapid second choice during slow status");
+    Check(!unexpectedModal&&((string)ReadProfile()["syncMode"])=="dendreo-only"&&Report(f),"Rapid selection error or historic result lost");
+    for(int k=0;k<6;k++){int pick=(k+2)%3;string target=modes[pick];choices[pick].Checked=true;Until(()=>Idle(f)&&F<string>(f,"syncMode")==target,30000,"rapid follow-up "+target);Check(!unexpectedModal&&((string)ReadProfile()["syncMode"])==target,"Rapid choice not persisted");}
+    Console.WriteLine("PASS actual native mode controls: second choice during active slow verification, six further changes, no error dialog, exactly persisted mode and preserved report");
+   }finally{rapidTimer.Stop();rapidTimer.Dispose();}
    Environment.Exit(0);
   }
  }

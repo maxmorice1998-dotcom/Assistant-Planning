@@ -1,6 +1,5 @@
-# Assistant Planning 1.0.87
+# Assistant Planning 1.0.88
 
-- Accueil simplifié : le raccourci Adresses est supprimé. Les liens AGATT et Dendreo restent dans Paramètres > Services.
-- Changer de mode conserve le résumé réel de la dernière synchronisation.
-- Lors des prochaines mises à jour, la phase de préparation affiche une progression indéterminée au lieu d’un faux 0 %. Si une fenêtre de connexion reste ouverte, le message précise quoi fermer et comment relancer.
-- Le report préserve l’ancienne version ; aucun changement des contrôles d’intégrité, de la restauration ou des données utilisateur.
+- Les changements rapides de destination attendent la fin d'une vérification de connexion en cours, sans interrompre une synchronisation ni une mise à jour.
+- La vérification est différée après le choix du mode ; le dernier bilan reste affiché en cas de refus.
+- Messages clairs et fermeture de l'indicateur d'attente avant notification.
