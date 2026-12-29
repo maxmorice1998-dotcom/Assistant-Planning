@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(-not(Test-Path (Join-Path $root 'DEV_ONLY'))){throw 'Isolated preview only'}
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
@@ -9,11 +9,11 @@ $form=[Activator]::CreateInstance($type,[object[]]@($true,$true))
 try{
  $form.ApplyDemo('google-dendreo')
  $fixture=@"
-{"ok":false,"status":"partial","message":"Synchronisation partielle. Google Agenda : OK. Dendreo : authentification expiree.","summary":{"guardsAnalyzed":4,"googleAdded":1,"googleUpdated":0,"googleRemoved":2,"added":0,"removed":0,"alreadyUpToDate":0},"googleStatus":{"connected":true,"configured":true,"gmailScope":true},"dendreoStatus":{"connected":false,"reconnect":true},"agattStatus":{"connected":true},"lastRun":{"time":"2026-12-28T07:00:00Z","ok":false,"status":"partial","message":"Dendreo : reconnexion requise."},"history":[{"time":"2026-12-28T07:00:00Z","ok":false,"status":"partial","services":{"agatt":{"status":"ok","message":"Planning verifie"},"google":{"status":"ok","message":"Agenda verifie"},"dendreo":{"status":"error","message":"Connexion expiree","action":"Reconnectez Dendreo"},"mail":{"status":"ok"}},"changes":[{"service":"Google","operation":"added","date":"2027-01-02"}]}]}
+{"ok":false,"status":"partial","syncMode":"google-dendreo","message":"Synchronisation partielle. Google Agenda : OK. Dendreo : authentification expiree.","summary":{"guardsAnalyzed":4,"googleAdded":1,"googleUpdated":0,"googleRemoved":2,"added":0,"removed":0,"alreadyUpToDate":0},"googleStatus":{"connected":true,"configured":true,"gmailScope":true},"dendreoStatus":{"connected":false,"reconnect":true},"agattStatus":{"connected":true},"lastRun":{"time":"2026-12-28T07:00:00Z","ok":false,"status":"partial","message":"Dendreo : reconnexion requise."},"history":[{"time":"2026-12-28T07:00:00Z","ok":false,"status":"partial","services":{"agatt":{"status":"ok","message":"Planning verifie"},"google":{"status":"ok","message":"Agenda verifie"},"dendreo":{"status":"error","message":"Connexion expiree","action":"Reconnectez Dendreo"},"mail":{"status":"ok"}},"changes":[{"service":"Google","operation":"added","date":"2027-01-02"}]}]}
 "@
  $data=([System.Web.Script.Serialization.JavaScriptSerializer]::new()).DeserializeObject($fixture)
  $detail=$type.GetMethod('FormatSyncResult',$flags).Invoke($form,[object[]]@($data))
- if($detail -notmatch 'Google : 1' -or $detail -notmatch 'Dendreo : 0' -or $detail -notmatch 'partielle'){throw 'Confirmed partial result counts missing'}
+ if($detail -notmatch 'Google Agenda : 1' -or $detail -notmatch 'Dendreo : 0' -or $detail -notmatch 'partielle'){throw 'Confirmed partial result counts missing'}
  $type.GetMethod('ApplyStatus',$flags).Invoke($form,[object[]]@($data))|Out-Null
  $last=$type.GetField('lastRun',$flags).GetValue($form)
  if($last.Text -notmatch 'partielle' -or $last.ForeColor -ne [Drawing.Color]::FromArgb(149,85,0)){throw 'Partial status not visible'}
