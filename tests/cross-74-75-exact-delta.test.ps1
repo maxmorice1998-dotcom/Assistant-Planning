@@ -14,7 +14,7 @@ $case=Join-Path $env:LOCALAPPDATA ('APCROSS-'+[guid]::NewGuid().ToString('N').Su
 New-Item -ItemType Directory -Force $case,$data,"$data\secrets","$data\profiles",$tmp|Out-Null
 Set-Content -LiteralPath "$case\FIXTURE_ONLY" 'Exact public .74 base, exact .75 candidate, fake data, mock HTTPS. NO UI mutex.'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-Write-Output "Fixture $case exact .74→.74 old client, no wrapper"
+Write-Output "Fixture $case exact .74 -> .75 old client, no wrapper"
 [IO.Compression.ZipFile]::ExtractToDirectory($BaseZip,$install)
 Copy-Item -LiteralPath $Manifest -Destination "$case\manifest.json"
 $preload=@'
@@ -47,4 +47,4 @@ if($expected.Count){throw 'Target manifest incomplete'}
 foreach($n in $before.Keys){if((Get-FileHash -LiteralPath "$data\$n").Hash -ne $before[$n]){throw 'Opaque settings changed'}}
 if((Get-Item -LiteralPath "$install\SDIS-Collegues.exe").VersionInfo.FileVersion -ne '1.0.75.0'){throw 'Candidate version mismatch'}
 if(Get-ChildItem -LiteralPath $tmp -Recurse -Filter 'presentation.json' -ErrorAction SilentlyContinue){throw 'Background update created observer'}
-"PASS exact .74→.74 old client delta transaction code success, journal completed, both health checks, exact target manifest, four opaque settings retained, no observer or full fallback; total local $([Math]::Round($sw.Elapsed.TotalSeconds,2))s"
+"PASS exact .74 -> .75 old client delta transaction code success, journal completed, both health checks, exact target manifest, four opaque settings retained, no observer or full fallback; total local $([Math]::Round($sw.Elapsed.TotalSeconds,2))s"
