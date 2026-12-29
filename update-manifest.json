@@ -1,23 +1,29 @@
 {
   "channel": "transactional-stable",
-  "version": "1.0.76",
+  "version": "1.0.77",
   "app": {
-    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.76-transactional/AssistantPlanning-app.zip",
-    "sha256": "45f0f94b1c298e86f5cdccf3448f2870aa389670301ba5fbd7ebed850fa6f652",
-    "size": 261345946
+    "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-app.zip",
+    "sha256": "51149297f166b379bd924395ddc80a0f857b6a518f46c0fcc6fc00ea357259ba",
+    "size": 261346028
   },
   "deltas": [
     {
+      "fromVersion": "1.0.76",
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-delta-1.0.76.zip",
+      "sha256": "191c98e9a478eea7c85ee161269e9f584af0c82ac2841404944a158e7b05eb09",
+      "size": 1001583
+    },
+    {
       "fromVersion": "1.0.75",
-      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.76-transactional/AssistantPlanning-delta-1.0.75.zip",
-      "sha256": "dd3e77cc5f3f9421a8f2ae1e505b43016f62f609b43bde8997b3c433d72c5b88",
-      "size": 1019360
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-delta-1.0.75.zip",
+      "sha256": "fea3c96ec1999d30914152913a03faf4924bbf50c4074675f883d1610b89f98f",
+      "size": 1019441
     },
     {
       "fromVersion": "1.0.74",
-      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.76-transactional/AssistantPlanning-delta-1.0.74.zip",
-      "sha256": "d93d185adcca923b4d338b1f5a70ef36eba05f46daca52c0cf8a046bab4acbfb",
-      "size": 971481
+      "url": "https://github.com/maxmorice1998-dotcom/Assistant-Planning/releases/download/v1.0.77-transactional/AssistantPlanning-delta-1.0.74.zip",
+      "sha256": "0d4839ea7d631dfc2cb6fe76bec4d6f4d5360a99a22ed509ed8935a006c75c89",
+      "size": 1019449
     }
   ]
 }
