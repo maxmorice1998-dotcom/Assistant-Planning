@@ -5,7 +5,7 @@ const hosts=new Set(TRUSTED_AGATT_HOSTS);
 let pending;
 let savedSession="";
 let manualCapture=false;
-function trusted(value){try{return new URL(value).protocol==="https:"&&hosts.has(new URL(value).hostname);}catch{return false;}}
+function trusted(value){try{const u=new URL(value);return u.protocol==="https:"&&!u.port&&!u.username&&!u.password&&hosts.has(u.hostname);}catch{return false;}}
 function allowedCookie(cookie){const domain=String(cookie.domain||"").replace(/^\./,"");return hosts.has(domain)||domain==="sdis14.fr";}
 async function observe(pages){
  if(!manualCapture)return;
@@ -27,7 +27,7 @@ async function watchManual(browser){
  const attached=new Map();
  const binding="assistantPlanningAgattLogin";
  const hook=(trustedHosts)=>{
-  if(location.protocol!=="https:"||!trustedHosts.includes(location.hostname))return;
+  if(location.protocol!=="https:"||location.port||!trustedHosts.includes(location.hostname))return;
   if(window.__assistantPlanningAgattCapture)return;
   const capture=()=>{
    const password=document.querySelector('input[type="password"]');
@@ -87,15 +87,18 @@ async function restore(browser){
  return true;
 }
 async function signIn(page){
- if(!trusted(page.url())||!rt.hasSecret("agatt-login"))return false;
+ const current=page.url();
+ if(!trusted(current)||!rt.hasSecret("agatt-login"))return false;
+ const expectedOrigin=new URL(current).origin;
  const credentials=rt.parseJson(rt.secret("agatt-login"));
- return page.evaluate(({username,password,trustedHosts})=>{
+ return page.evaluate(({username,password,trustedHosts,expectedOrigin})=>{
+  if(location.protocol!=="https:"||location.port||location.origin!==expectedOrigin||!trustedHosts.includes(location.hostname))return false;
   if(document.querySelector('input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],.g-recaptcha,.h-captcha'))return false;
   const passwordInput=document.querySelector('input[type="password"]');
   const form=passwordInput&&passwordInput.form;
   if(!form)return false;
   const action=new URL(form.action||location.href,location.href);
-  if(action.protocol!=="https:"||!trustedHosts.includes(action.hostname))return false;
+  if(action.protocol!=="https:"||action.port||action.username||action.password||action.origin!==expectedOrigin||!trustedHosts.includes(action.hostname))return false;
   const usernameInput=form.querySelector('input[autocomplete="username"],input[name="username"],input[name="login"],input[type="email"],input[type="text"]');
   if(!usernameInput||!username||!password)return false;
   for(const [input,value] of [[usernameInput,username],[passwordInput,password]]){
@@ -103,7 +106,7 @@ async function signIn(page){
    input.dispatchEvent(new Event("input",{bubbles:true}));input.dispatchEvent(new Event("change",{bubbles:true}));
   }
   form.requestSubmit();return true;
- },{...credentials,trustedHosts:TRUSTED_AGATT_HOSTS});
+ },{...credentials,trustedHosts:TRUSTED_AGATT_HOSTS,expectedOrigin});
 }
 async function reconnect(browser){
  const {page}=await require("./agatt-page").ensureAgattPage(browser);

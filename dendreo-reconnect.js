@@ -5,7 +5,7 @@ const eligible = new Set(["login_page","api_login_page","dendreo_page_missing","
 const stateName = "dendreo-reconnexion-attempt.json";
 
 function isLogin(url) {
-  try { const u=new URL(url); return u.origin===BASE && /^\/login(?:\/formateur)?\/?$/.test(u.pathname); }
+  try { const u=new URL(url); return !u.username && !u.password && u.origin===BASE && /^\/login(?:\/formateur)?\/?$/.test(u.pathname); }
   catch { return false; }
 }
 
