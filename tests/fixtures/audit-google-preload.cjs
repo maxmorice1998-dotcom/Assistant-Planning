@@ -3,7 +3,7 @@ const fs=require("fs"),path=require("path"),Module=require("module");
 const root=path.resolve(__dirname,"../.."),rt=require(path.join(root,"runtime-config"));
 if(!process.env.SDIS_COLLEAGUES_TEST_DIR||!path.resolve(process.env.SDIS_COLLEAGUES_TEST_DIR).startsWith(root+path.sep))throw new Error("Isolation required");
 const file=rt.dataPath("fake-google.json"),read=()=>JSON.parse(fs.readFileSync(file,"utf8")),write=v=>fs.writeFileSync(file,JSON.stringify(v)),call=k=>fs.appendFileSync(rt.dataPath("google-actions"),k+"\n");
-rt.config=()=>({agentId:"p1",syncMode:"google-only",profileConfigured:true});rt.prepare=()=>{};rt.credentials=()=>({installed:{client_id:"test",client_secret:"test",redirect_uris:["http://localhost"]}});rt.token=()=>({access_token:"test"});rt.bindGoogleAuth=()=>{};rt.resolveCalendarId=async()=>"fake";
+rt.config=()=>({agentId:"p1",syncMode:"google-only",profileConfigured:true});rt.prepare=()=>{};rt.credentials=()=>({installed:{client_id:"test",client_secret:"test",redirect_uris:["http://localhost"]}});rt.token=()=>({access_token:"test"});rt.bindGoogleAuth=()=>{};rt.resolveCalendarId=async()=>"fake";rt.alert=()=>({});
 function mergePatch(existing,patch){const out={...existing};for(const [k,v] of Object.entries(patch)){if(v===null)delete out[k];else if(v&&typeof v==="object"&&!Array.isArray(v))out[k]=mergePatch(existing?.[k]||{},v);else out[k]=v;}return out;}
 function validateExclusive(event){for(const time of [event.start,event.end])if(!time||Boolean(time.date)===Boolean(time.dateTime)||time.date&&time.timeZone)throw Object.assign(new Error("Invalid start time."),{code:400});}
 const api={events:{

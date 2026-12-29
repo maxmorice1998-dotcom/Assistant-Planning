@@ -61,7 +61,6 @@ function cleanText(s) {
     .replace(/\ud83d\udcc5/g, "")
     .replace(/\ufe0f/g, "")
     .replace(/\s+/g, " ")
-    .replace(/\s*MORICE\s+Maxime\s*$/i, "")
     .trim();
 }
 

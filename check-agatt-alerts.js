@@ -1,6 +1,9 @@
 const runtime = require("./runtime-config"); const deployment=require("./deployment-profile");
 runtime.prepare(); if(!deployment.usesGoogle(deployment.assertReady(runtime.config())))throw new Error("Google desactive.");
 const { listAllEvents, readFreshSnapshot } = require("./sdis-utils");
+const googleOps=require("./calendar-operations");
+const agentId=String(runtime.config().agentId||"");
+const ownedId=id=>/^p\d+$/.test(agentId)&&String(id||"").startsWith(agentId+"_");
 const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
@@ -303,11 +306,10 @@ async function currentAgattGoogleEvents() {
 
   const res =
     await listAllEvents(calendar, {
-      calendarId: String(runtime.readJson("google-calendar.json",{}).calendarId||"").trim(),
-      timeMin:
-        `${isoDate(start)}T00:00:00+02:00`,
-      timeMax:
-        `${isoDate(end)}T23:59:59+02:00`,
+      calendarId: await runtime.resolveCalendarId(calendar),
+      // A one-day UTC margin safely covers French daylight-saving changes. Filter local dates below.
+      timeMin: new Date(Date.parse(isoDate(start)+"T00:00:00Z")-86400000).toISOString(),
+      timeMax: new Date(Date.parse(isoDate(end)+"T00:00:00Z")+2*86400000).toISOString(),
       singleEvents: true,
       maxResults: 2500,
       privateExtendedProperty:
@@ -319,10 +321,8 @@ async function currentAgattGoogleEvents() {
   for (
     const ev of res.data.items || []
   ) {
-    const agattId =
-      ev.extendedProperties
-        ?.private
-        ?.agattId || "";
+    const agattId = googleOps.identity(ev);
+    if(!ownedId(agattId))continue;
 
     const code =
       ev.extendedProperties
@@ -335,7 +335,7 @@ async function currentAgattGoogleEvents() {
       : (ev.start?.date || (ev.start?.dateTime || "").slice(0, 10));
 
     if (
-      !agattId ||
+      date<isoDate(start)||date>isoDate(end)||
       !/^\d{4}-\d{2}-\d{2}$/.test(
         date
       )
@@ -373,8 +373,8 @@ function same(a, b) {
 function diff(oldEvents, newEvents) {
   const start=new Date(); start.setDate(start.getDate()-31);
   const min=isoDate(start), max=isoDate(addMonths(new Date(),18));
-  oldEvents=(oldEvents || []).filter(x=>x.date>=min && x.date<=max);
-  newEvents=(newEvents || []).filter(x=>x.date>=min && x.date<=max);
+  oldEvents=(oldEvents || []).filter(x=>ownedId(x.agattId)&&x.date>=min && x.date<=max);
+  newEvents=(newEvents || []).filter(x=>ownedId(x.agattId)&&x.date>=min && x.date<=max);
   const oldMap = new Map(
     (oldEvents || []).map(
       x => [x.agattId, x]

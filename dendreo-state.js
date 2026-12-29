@@ -146,6 +146,7 @@ async function verifyBotDeletion(page,item,preserveOne=false) {
 }
 async function deleteBot(page,item,preserveOne=false) {
   const {before,dates,url}=await verifyBotDeletion(page,item,preserveOne);
+  assertWriteLock();
   writeExecutionSnapshot({dendreoWrites:true,dendreo:null});
   await page.evaluate(async ({url,expectedPath})=>{if(location.origin!==new URL(url).origin||location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Suppression hors agenda."); return new Promise((resolve,reject)=>jQuery.ajax({url,type:'DELETE',timeout:20000,success:()=>resolve(true),error:x=>reject(new Error(`DELETE HTTP ${x.status}`))}));},{url,expectedPath:new URL(runtime.config().dendreoUrl).pathname.replace(/\/$/,"")});
   const after=await readEvents(page,dates[0],dates[dates.length-1]);
@@ -153,9 +154,11 @@ async function deleteBot(page,item,preserveOne=false) {
   for(const e of before.filter(e=>e.id!==item.id))if(!after.some(a=>a.id===e.id && a.text===e.text&&sameSlot(a,{dates:e.fullDates,startTime:e.startTime,endTime:e.endTime})))throw new Error('État voisin modifié pendant suppression.');
   console.log(`VÉRIFIÉ DELETE date=${item.dates[0]} id=${item.id} absent du serveur`);
 }
+let writeGuard=null;
+function assertWriteLock(){return operationLock.assertOwned(runtime.dataPath(".dendreo-write.lock"),writeGuard,"dendreo-write");}
 function acquireWriteLock() {
   const file=runtime.dataPath('.dendreo-write.lock');
   const created=operationLock.create(file,'dendreo-write',{ownerNames:['node.exe'],phase:'dendreo'},{logFile:runtime.dataPath('assistant-planning.log')});
-  return ()=>{try{fs.closeSync(created.fd);}catch{}operationLock.release(file);};
+  writeGuard=created;return ()=>{try{fs.closeSync(created.fd);}catch{}operationLock.release(file,created);if(writeGuard===created)writeGuard=null;};
 }
-module.exports={MARKER,isBotTitle,normalizeDate,nextDate,addDaysDate,dateRange,coverageStart,sameCoverage,sameSlot,normalizeGuards,normalizeEvents,readEvents,dayState,logDay,verifyBotDeletion,deleteBot,acquireWriteLock};
+module.exports={MARKER,isBotTitle,normalizeDate,nextDate,addDaysDate,dateRange,coverageStart,sameCoverage,sameSlot,normalizeGuards,normalizeEvents,readEvents,dayState,logDay,verifyBotDeletion,deleteBot,acquireWriteLock,assertWriteLock};

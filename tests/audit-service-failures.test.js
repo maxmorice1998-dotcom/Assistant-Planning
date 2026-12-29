@@ -5,20 +5,20 @@ function run(faults={},mode="google-dendreo",dir=null,action="synchronize"){
  dir=dir||fs.mkdtempSync(path.join(root,".quality-test-"));
  const p=cp.spawnSync(process.execPath,["--require",fixture,path.join(root,"ui-backend.js")],{encoding:"utf8",input:JSON.stringify({action}),timeout:60000,env:{...process.env,SDIS_COLLEAGUES_TEST_DIR:dir,SDIS_FIXTURE_MODE:"success",SDIS_FIXTURE_PROFILE:mode,SDIS_AUDIT_FAULTS:JSON.stringify(faults),SDIS_AUDIT_WRITES:"1",SDIS_DIAGNOSTIC_NO_WORKER:"1"}});
  assert.equal(p.status,0,p.stderr);assert.ok(p.stdout,p.stderr);
- const json=JSON.parse(p.stdout),report=action==="synchronize"?JSON.parse(fs.readFileSync(path.join(dir,"simulation-status.json"))):json;
+ const json=JSON.parse(p.stdout),report=["synchronize","simulate"].includes(action)?JSON.parse(fs.readFileSync(path.join(dir,"simulation-status.json"))):json;
  const calls=fs.readFileSync(path.join(dir,"audit-calls.jsonl"),"utf8").trim().split(/\r?\n/).map(x=>JSON.parse(x));
  return {dir,json,report,calls};
 }
 const count=(c,k)=>c.filter(x=>x===k).length;
 const noWrites=(c)=>assert.ok(!c.some(x=>/^(google|dendreo)\.(write|cleanup)$/.test(x)));
-test("three-service success, single source and a single mail",()=>{const {report:r,calls:c}=run();assert.equal(r.status,"success");assert.equal(count(c,"agatt.read"),1);assert.equal(count(c,"mail.send"),1);assert.equal(r.services.google.status,"ok");assert.equal(r.services.dendreo.status,"ok");});
+test("three-service success, single source and a single mail",()=>{const {report:r,calls:c}=run();assert.equal(r.status,"success");assert.equal(count(c,"agatt.read"),1);assert.equal(count(c,"mail.send"),1);assert.equal(count(c,"agatt.preflight"),1);assert.equal(count(c,"dendreo.preflight"),1);assert.equal(count(c,"agatt.inspect"),1);assert.equal(count(c,"dendreo.inspect"),1);assert.equal(count(c,"dendreo.ensure"),0);assert.ok(r.timing.phases.some(p=>p.phase==="preflight"&&p.service==="agatt"));assert.equal(r.services.google.status,"ok");assert.equal(r.services.dendreo.status,"ok");});
 for(const fault of ["agatt.preflight","agatt.read","agatt.stale","agatt.incomplete","agatt.agent","agatt.wrong"]){
  test(fault+" blocks every destination safely",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"error");assert.equal(r.services.google.status,"blocked");assert.equal(r.services.dendreo.status,"blocked");noWrites(c);assert.equal(count(c,"mail.send"),1);});
 }
 for(const fault of ["google.token","google.preflight","google.before","google.write","google.after"]){
  test(fault+" leaves Dendreo operational",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"partial");assert.notEqual(r.services.google.status,"ok");assert.equal(r.services.dendreo.status,"ok");assert.equal(count(c,"dendreo.cleanup"),1);assert.equal(count(c,"agatt.read"),1);});
 }
-for(const fault of ["dendreo.preflight","dendreo.wrong","dendreo.ensure","dendreo.before","dendreo.write","dendreo.cleanup","dendreo.after","dendreo.conflict"]){
+for(const fault of ["dendreo.preflight","dendreo.wrong","dendreo.inspect","dendreo.before","dendreo.write","dendreo.cleanup","dendreo.after","dendreo.conflict"]){
  test(fault+" leaves Google operational",()=>{const {report:r,calls:c}=run({[fault]:"test failure"});assert.equal(r.status,"partial");assert.notEqual(r.services.dendreo.status,"ok");assert.equal(r.services.google.status,"ok");assert.equal(count(c,"google.write"),1);if(!["dendreo.cleanup","dendreo.after"].includes(fault))assert.equal(count(c,"dendreo.cleanup"),0);});
 }
 for(const fault of ["mail.auth","mail.scope","mail.send"]){
@@ -37,3 +37,9 @@ test("a simulation cannot erase the last real run result",()=>{
  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(a.dir,"last-real-sync.json"))),previous);
  assert.equal(JSON.parse(fs.readFileSync(path.join(a.dir,"simulation-status.json"))).dryRun,true);
 });
+
+test("temporarily loading AGATT becomes verified without any credential recovery",()=>{const {report:r,calls:c}=run({"agatt.loading":1},"google-only");assert.equal(r.status,"success");assert.equal(count(c,"agatt.preflight"),2);assert.equal(count(c,"agatt.inspect"),1);assert.equal(count(c,"agatt.read"),1);});
+test("unavailable planning after bounded retry never reads or writes destinations",()=>{const {report:r,calls:c}=run({"agatt.loading":100},"google-only");assert.equal(r.status,"error");assert.equal(count(c,"agatt.read"),0);assert.equal(count(c,"agatt.preflight"),4);assert.match(r.services.agatt.message,/temporairement/i);noWrites(c);});
+test("lost lock ownership stops all later stages and cannot delete another operation guard",()=>{const dir=fs.mkdtempSync(path.join(root,".quality-test-lock-"));const p=cp.spawnSync(process.execPath,["--require",fixture,path.join(root,"ui-backend.js")],{encoding:"utf8",input:JSON.stringify({action:"synchronize"}),timeout:30000,env:{...process.env,SDIS_COLLEAGUES_TEST_DIR:dir,SDIS_FIXTURE_MODE:"success",SDIS_FIXTURE_PROFILE:"google-only",SDIS_AUDIT_FAULTS:JSON.stringify({"sync.lockReplaced":1}),SDIS_DIAGNOSTIC_NO_WORKER:"1"}});assert.equal(p.status,0,p.stderr);assert.ok(fs.existsSync(path.join(dir,"sync.lock")));assert.equal(JSON.parse(fs.readFileSync(path.join(dir,"sync.lock"))).nonce,"fixture-other-owner");assert.ok(!fs.existsSync(path.join(dir,"simulation-status.json")));const calls=fs.readFileSync(path.join(dir,"audit-calls.jsonl"),"utf8");assert.doesNotMatch(calls,/google\.write/);});
+
+test("dry-run still performs Dendreo opener/check step before preview",()=>{const {report:r,calls:c}=run({},"dendreo-only",null,"simulate");assert.equal(r.dryRun,true);assert.equal(count(c,"dendreo.ensure"),1);});

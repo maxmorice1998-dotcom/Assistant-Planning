@@ -22,10 +22,12 @@ const google={oauth2:()=>({userinfo:{get:async()=>({data:{email:"integration@exa
 const oauth={authorizedClient:async()=>{if(fixtureMode!=="google-dendreo")throw new Error("Unwanted Gmail authorization");call("mail.auth");fault("mail.auth");return {auth:{}};},
  requireGmailSendScope:async()=>fault("mail.scope"),
  status:async()=>{if(fixtureMode==="dendreo-only")throw new Error("Unwanted Google status");call("google.preflight");fault("google.preflight");return {connected:true};}};
+const statusCalls={};
 const browser={
  status:async kind=>{
   if(fixtureMode==="google-only"&&kind==="dendreo")throw new Error("Unwanted Dendreo status");
-  call(kind+".preflight");
+  call(kind+".preflight");statusCalls[kind]=(statusCalls[kind]||0)+1;
+  if(kind==="agatt"&&faults["agatt.loading"]&&statusCalls[kind]<=Number(faults["agatt.loading"]))return {connected:false,available:true,temporary:true,reconnect:false,reason:"planning_unavailable"};
   if(kind==="agatt"&&process.env.SDIS_FIXTURE_MODE!=="success"&&!process.env.SDIS_AUDIT_FAULTS){
    fs.writeFileSync(rt.dataPath("failure-active"),"active");await new Promise(r=>setTimeout(r,1500));throw new Error(process.env.SDIS_FIXTURE_ERROR||"Connexion AGATT : planning non connect\u00e9.");
   }
@@ -56,12 +58,12 @@ childProcess.spawn=function(exe,args,options){
  if(fixtureMode==="google-only"&&/dendreo/i.test(script))throw new Error("Unwanted Dendreo script");
  if(fixtureMode==="dendreo-only"&&(script==="check-agatt-alerts.js"||args.includes("--google-from-snapshot")))throw new Error("Unwanted Google read");
  if(fixtureMode!=="google-dendreo"&&script==="send-combined-alerts.js")throw new Error("Unwanted mail");
- if(script==="send-combined-alerts.js")return spawn.call(this,exe,["--require",__filename,...args],options);
+ if(script==="send-combined-alerts.js")return spawn.call(this,process.execPath,["--require",__filename,...args],options);
  const child=new EventEmitter();child.stdout=new EventEmitter();child.stderr=new EventEmitter();child.stdout.setEncoding=()=>{};child.stderr.setEncoding=()=>{};child.kill=()=>{};
  let key=script==="sync.js"?(args.includes("--read-agatt")?"agatt.read":"google.write"):script==="check-agatt-alerts.js"?(args.includes("before")?"google.before":"google.after"):script==="ensure-dendreo-browser.js"?"dendreo.ensure":script==="check-dendreo-alerts.js"?(args.includes("before")?"dendreo.before":"dendreo.after"):script==="sync-dendreo.js"?"dendreo.write":"dendreo.cleanup";
  queueMicrotask(()=>{
   call(key);
-  if(!faults[key]&&key==="agatt.read")sourceSnapshot(options.env);
+  if(!faults[key]&&key==="agatt.read"){sourceSnapshot(options.env);if(faults["sync.lockReplaced"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}}
   if(key==="agatt.read"&&!faults[key])child.stdout.emit("data","AGATT_GUARDS_ANALYZED=1 AGATT_OCCUPATIONS=1\n");
   if(writes&&key==="google.write"){
    child.stdout.emit("data","Cr\u00e9\u00e9 : p1_"+raw+" G\n");

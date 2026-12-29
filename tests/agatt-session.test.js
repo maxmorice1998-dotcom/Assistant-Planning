@@ -54,3 +54,23 @@ test("never read or send saved credentials on another site",async()=>{
  assert.equal(session.allowedCookie({domain:".sdis14.fr"}),true);
  assert.equal(session.allowedCookie({domain:".sdis14.fr.other.example"}),false);
 });
+
+test("reconnection waits for delayed exact roster and never submits password during loading",async()=>{
+ const {session,secrets}=setup(),order=[];
+ secrets.set("agatt-session",JSON.stringify([{domain:"agatt-prod.sdis14.fr",name:"session",value:"test",expires:-1}]));
+ secrets.set("agatt-login",JSON.stringify({username:"test",password:"test"}));
+ let reads=0;
+ const page={url:()=>"https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",goto:async()=>order.push("navigate"),evaluate:async(fn,arg)=>{
+  if(arg&&typeof arg==="object")throw Error("unexpected credential submission");
+  if(fn.toString().includes("location.href")){reads++;return {url:page.url(),login:false,ids:reads===1?[]:["p1"]};}
+  order.push("login-check");return false;
+ }};
+ assert.equal(await session.reconnect({pages:async()=>[page],setCookie:async()=>order.push("restore")}),true);
+ assert.equal(reads,2);assert.deepEqual(order,["restore","navigate","login-check"]);
+});
+test("planningLoaded refuses a different view or another agent",async()=>{
+ const {session}=setup(),page={url:()=>"https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",evaluate:async()=>({url:page.url(),login:false,ids:["p2"]})};
+ assert.equal(await session.planningLoaded(page),false);
+ page.evaluate=async()=>({url:"https://agatt-prod.sdis14.fr/register/index.php?a=other",login:false,ids:["p1"]});
+ assert.equal(await session.planningLoaded(page),false);
+});

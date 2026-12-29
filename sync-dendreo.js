@@ -105,6 +105,7 @@ async function createUnavailability(page, slot, config) {
   const reason=state.MARKER+' '+config.label;
   const end=slot.endDate;
   // Invalider avant l'envoi, y compris si la réponse ou la vérification échoue.
+  state.assertWriteLock();
   writeExecutionSnapshot({dendreoWrites:true,dendreo:null});
   const description=`Garde ${startDate}${span.length>1?' - '+last:''} ${config.label}`;
   try {

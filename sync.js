@@ -339,7 +339,7 @@ function eventTouchesTmjProtection(event,protectedDates){
  return [...protectedDates].some(day=>day>=first&&(endExclusive?day<last:day<=last));
 }
 async function syncGoogle(planning,window,observedIds,protectedDates=new Set()){ configureGoogle(); CALENDAR_ID = await runtime.resolveCalendarId(calendar);
-    const existingEvents = await getExistingEvents(window); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
+    const existingEvents = (await getExistingEvents(window)).filter(ev=>googleOps.identity(ev).startsWith(AGENT_ID+"_")); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
 
     const protectedRoots=new Set(existingEvents.filter(event=>eventTouchesTmjProtection(event,protectedDates)).map(event=>getRawDateFromAgattId(event.extendedProperties?.private?.agattId)));
     const oldGuardDates = existingEvents

@@ -38,3 +38,7 @@ test("abrupt Dendreo cleanup termination after accepted DELETE: cancellation is 
  const calls=fs.readFileSync(a.log,"utf8");assert.equal(calls.match(/^delete /gm)?.length,1);
  const next=a.execute("cleanup-dendreo-stale.js");assert.equal(next.status,0,next.stderr+next.stdout);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),accepted);assert.equal(fs.readFileSync(a.log,"utf8"),calls);
 });
+
+test("Dendreo diagnostic-only cleanup does not reread each unchanged day; write proof remains fresh",()=>{const a=setup(),result=a.execute();assert.equal(result.status,0,result.stderr);const clean=a.execute("cleanup-dendreo-stale.js");assert.equal(clean.status,0,clean.stderr);const previousCount=fs.readFileSync(path.join(path.dirname(a.data),"dendreo-reads"),"utf8").trim().split(/\r?\n/).length;const again=a.execute("cleanup-dendreo-stale.js");assert.equal(again.status,0,again.stderr);const finalCount=fs.readFileSync(path.join(path.dirname(a.data),"dendreo-reads"),"utf8").trim().split(/\r?\n/).length;assert.equal(finalCount-previousCount,1);});
+
+test("lost Dendreo write lock before POST blocks mutation and retains replacement guard",()=>{const a=setup(),result=a.execute("sync-dendreo.js","lock-lost");assert.notEqual(result.status,0);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),a.original);assert.ok(!fs.existsSync(a.log));const guard=JSON.parse(fs.readFileSync(path.join(path.dirname(a.data),".dendreo-write.lock"),"utf8"));assert.equal(guard.nonce,"fixture-other-owner");});

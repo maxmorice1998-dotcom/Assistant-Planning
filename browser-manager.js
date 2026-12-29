@@ -242,25 +242,30 @@ foreach($process in Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"){
 }`;
  try{spawnSync(powershell,["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",script],{windowsHide:true,timeout:3000,stdio:["ignore","ignore","ignore"]});}catch{}
 }
+function boundedRead(task,ms){
+ let timer;
+ return Promise.race([Promise.resolve().then(task),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error("delai de verification DOM")),Math.max(1,ms));})]).finally(()=>clearTimeout(timer));
+}
  async function status(kind,options={}){
   try{rt.verifyBrowser(kind);}catch(error){return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:false,reason:"browser_unavailable"});}
  let browser;
  try{
   browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports[kind]});
-  const pages=await browser.pages();
+  const pages=kind==="agatt"?await boundedRead(()=>browser.pages(),3000):await browser.pages();
   if(kind==="agatt"){
-   const deadline=Date.now()+Math.min(15000,Math.max(0,Number(options.waitMs)||0));
+   const waitMs=Math.min(15000,Math.max(0,Number(options.waitMs)||0));
+   const deadline=Date.now()+(waitMs||3000);
    let currentPages=pages,reason="agatt_page_missing";
    const trusted=(url,host)=>{try{const u=new URL(url);return u.protocol==="https:"&&u.hostname===host&&!u.port&&!u.username&&!u.password;}catch{return false;}};
    do{
-    await require("./agatt-session").observe(currentPages);
+    await boundedRead(()=>require("./agatt-session").observe(currentPages),Math.max(1,deadline-Date.now()));
     const candidates=currentPages.filter(p=>trusted(p.url(),AGATT_HOST));
     const auth=currentPages.filter(p=>trusted(p.url(),AUTH_HOST));
     reason=candidates.length||auth.length?"planning_unavailable":"agatt_page_missing";
     let confirmedLogin=false,planningCandidateLoading=false;
     for(const page of [...candidates,...auth]){
      let details;
-     try{details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"]'),cells:document.querySelectorAll("div.c").length,ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]}));}catch{continue;}
+     try{details=await boundedRead(()=>page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"]'),cells:document.querySelectorAll("div.c").length,ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]})),Math.max(1,deadline-Date.now()));}catch{if(trusted(page.url(),AGATT_HOST))planningCandidateLoading=true;continue;}
      if(details.login){if(trusted(details.url,AGATT_HOST)||trusted(details.url,AUTH_HOST))confirmedLogin=true;continue;}
      if(trusted(details.url,AGATT_HOST))planningCandidateLoading=true;
      if(trusted(details.url,AGATT_HOST)&&require("./agatt-view").expectedView(details.url)&&details.cells>0&&Array.isArray(details.ids)&&details.ids.length){
@@ -271,9 +276,10 @@ foreach($process in Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"){
      }
     }
     if(confirmedLogin&&!planningCandidateLoading)return reportStatus(kind,{connected:false,reconnect:true,temporary:false,available:true,reason:"auth_page"});
-    if(Date.now()>=deadline)break;
+    if(!waitMs||Date.now()>=deadline)break;
     await new Promise(resolve=>setTimeout(resolve,Math.min(250,Math.max(0,deadline-Date.now()))));
-    currentPages=await browser.pages();
+    if(Date.now()>=deadline)break;
+    currentPages=await boundedRead(()=>browser.pages(),Math.max(1,deadline-Date.now()));
    }while(true);
    return reportStatus(kind,{connected:false,reconnect:false,temporary:true,available:true,reason});
   }
@@ -313,7 +319,7 @@ foreach($process in Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"){
 }
 async function reconnectAgatt(){
  rt.verifyBrowser("agatt");
- const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt});
+ const browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports.agatt,protocolTimeout:15000});
  try{return await require("./agatt-session").reconnect(browser);}
  catch{throw new Error("AGATT : reconnexion automatique impossible ou validation supplémentaire requise.");}
  finally{await browser.disconnect();}

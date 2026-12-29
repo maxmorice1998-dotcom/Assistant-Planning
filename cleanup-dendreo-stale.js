@@ -35,7 +35,9 @@ async function main(){ const profile=require("./deployment-profile").assertReady
     if(exact)actions=group.filter(e=>e!==exact);else {console.log("SECURITE : bloc a remplacer conserve "+root);continue;}
     decision=actions.length?(exact?'DELETE DUPLICATE':'DELETE OBSOLETE (bloc a reconstruire)'):'NOTHING';
    }
-   const day=state.dayState(await state.readEvents(page,root,root),root);
+   // This day summary is diagnostic only. The initial agenda read covers the entire window.
+   // Every deletion still performs a fresh server ownership/coverage/identity verification.
+   const day=state.dayState(events,root);
    state.logDay(root,day,decision+(expected?' attendu='+JSON.stringify(expected):''));
    for(const item of actions){
     if(dryRun){await state.verifyBotDeletion(page,item,exact);console.log('VERIFIE en lecture seule : id='+item.id+' marqueur/date/non-recurrent');}
