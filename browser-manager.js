@@ -242,24 +242,40 @@ foreach($process in Get-CimInstance Win32_Process -Filter "Name='chrome.exe'"){
 }`;
  try{spawnSync(powershell,["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-Command",script],{windowsHide:true,timeout:3000,stdio:["ignore","ignore","ignore"]});}catch{}
 }
- async function status(kind){
+ async function status(kind,options={}){
   try{rt.verifyBrowser(kind);}catch(error){return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:false,reason:"browser_unavailable"});}
  let browser;
  try{
   browser=await require("puppeteer").connect({browserURL:"http://127.0.0.1:"+rt.ports[kind]});
   const pages=await browser.pages();
   if(kind==="agatt"){
-   await require("./agatt-session").observe(pages);
-   const candidates=pages.filter(p=>{try{const u=new URL(p.url());return u.protocol==="https:"&&u.hostname===AGATT_HOST;}catch{return false;}});
-   for(const page of candidates){
-    const details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],form[action*="login" i]'),cells:document.querySelectorAll("div.c").length,ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]}));
-    if(!details.login&&require("./agatt-view").expectedView(details.url)&&details.cells>0){const expected=rt.config().agentId; if(!Array.isArray(details.ids)||details.ids.length!==1||(expected&&details.ids[0]!==expected))return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:true,reason:"wrong_agent"});
-     await require("./agatt-session").save(browser);
-     return reportStatus(kind,{connected:true,reconnect:false,temporary:false,available:true,reason:"planning_loaded"});
+   const deadline=Date.now()+Math.min(15000,Math.max(0,Number(options.waitMs)||0));
+   let currentPages=pages,reason="agatt_page_missing";
+   const trusted=(url,host)=>{try{const u=new URL(url);return u.protocol==="https:"&&u.hostname===host&&!u.port&&!u.username&&!u.password;}catch{return false;}};
+   do{
+    await require("./agatt-session").observe(currentPages);
+    const candidates=currentPages.filter(p=>trusted(p.url(),AGATT_HOST));
+    const auth=currentPages.filter(p=>trusted(p.url(),AUTH_HOST));
+    reason=candidates.length||auth.length?"planning_unavailable":"agatt_page_missing";
+    let confirmedLogin=false,planningCandidateLoading=false;
+    for(const page of [...candidates,...auth]){
+     let details;
+     try{details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"]'),cells:document.querySelectorAll("div.c").length,ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]}));}catch{continue;}
+     if(details.login){if(trusted(details.url,AGATT_HOST)||trusted(details.url,AUTH_HOST))confirmedLogin=true;continue;}
+     if(trusted(details.url,AGATT_HOST))planningCandidateLoading=true;
+     if(trusted(details.url,AGATT_HOST)&&require("./agatt-view").expectedView(details.url)&&details.cells>0&&Array.isArray(details.ids)&&details.ids.length){
+      const expected=rt.config().agentId;
+      if(details.ids.length!==1||(expected&&details.ids[0]!==expected))return reportStatus(kind,{connected:false,reconnect:false,temporary:false,available:true,reason:"wrong_agent"});
+      await require("./agatt-session").save(browser);
+      return reportStatus(kind,{connected:true,reconnect:false,temporary:false,available:true,reason:"planning_loaded"});
+     }
     }
-   }
-   const authPage=pages.some(p=>{try{return new URL(p.url()).protocol==="https:"&&new URL(p.url()).hostname===AUTH_HOST;}catch{return false;}});
-   return reportStatus(kind,{connected:false,reconnect:true,temporary:false,available:true,reason:authPage?"auth_page":candidates.length?"planning_unavailable":"agatt_page_missing"});
+    if(confirmedLogin&&!planningCandidateLoading)return reportStatus(kind,{connected:false,reconnect:true,temporary:false,available:true,reason:"auth_page"});
+    if(Date.now()>=deadline)break;
+    await new Promise(resolve=>setTimeout(resolve,Math.min(250,Math.max(0,deadline-Date.now()))));
+    currentPages=await browser.pages();
+   }while(true);
+   return reportStatus(kind,{connected:false,reconnect:false,temporary:true,available:true,reason});
   }
   if(kind==="dendreo"){
    const candidates=pages.filter(p=>{try{const u=new URL(p.url());return deployment.isDendreoUrl(u.href);}catch{return false;}});

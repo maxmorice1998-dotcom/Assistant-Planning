@@ -2,7 +2,7 @@
 const rt=require("./runtime-config");
 const {spawn}=require("child_process");
 const path=require("path");
-const fs=require("fs");
+const fs=require("fs");const {performance}=require("node:perf_hooks");
 const operationLock=require("./operation-lock");
 const diagnostic=require("./diagnostic-report"); const safety=require("./planning-safety"); const deployment=require("./deployment-profile");
 const appInfo=rt.readProgramJson("app-version.json",{});
@@ -82,46 +82,50 @@ function releaseSimulationLock(lock,fd){
 function safeTail(value){
  return String(value||"").split(/\r?\n/).map(x=>x.trim()).filter(Boolean).slice(-12).map(safeMessage).join(" | ").slice(-2000);
 }
-async function preflightAgatt(){
+const direct=(name,fn)=>fn();
+const elapsed=start=>Math.max(0,Math.round(performance.now()-start));
+async function preflightAgatt(measure=direct){
  const manager=require("./browser-manager");
- let agattStatus=await manager.status("agatt");
+ let agattStatus=await measure("Etat initial",()=>manager.status("agatt"));
  if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche. Ouvrez votre planning personnel.");
- if(!agattStatus.connected||agattStatus.available===false){
-  try{if(agattStatus.available===false)automaticBrowsers.add("agatt");await manager.open("agatt",{background:true});}
+ if(agattStatus.available===false){
+  try{const opened=await measure("Ouverture navigateur",()=>manager.open("agatt",{background:true}));if(opened==="Session persistante ouverte en arriere-plan.")automaticBrowsers.add("agatt");}
   catch(error){throw new Error("AGATT : "+safeMessage(error?.message||"reconnexion necessaire."));}
  }
- agattStatus=await manager.status("agatt");
+ if(!agattStatus.connected)agattStatus=await measure("Verification planning",()=>manager.status("agatt",{waitMs:15000}));
  if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche.");
- if(!agattStatus.connected&&agattStatus.reason==="temporary_error")throw new Error("AGATT : service temporairement indisponible.");
- if(!agattStatus.connected){await manager.reconnectAgatt();agattStatus=await manager.status("agatt");}
+ if(!agattStatus.connected&&agattStatus.reconnect===true&&agattStatus.reason==="auth_page"){
+  await measure("Reconnexion",()=>manager.reconnectAgatt());
+  agattStatus=await measure("Etat apres reconnexion",()=>manager.status("agatt",{waitMs:15000}));
+ }
  if(agattStatus.reason==="wrong_agent")throw new Error("AGATT : un autre agent est affiche.");
- if(!agattStatus.connected&&agattStatus.reason==="temporary_error")throw new Error("AGATT : service temporairement indisponible.");
+ if(!agattStatus.connected&&(agattStatus.temporary||["planning_unavailable","agatt_page_missing","temporary_error","browser_unavailable","saved_session_unverified"].includes(agattStatus.reason)))throw new Error("AGATT : planning temporairement indisponible.");
  if(!agattStatus.connected)throw new Error("AGATT : planning non connecte. Reconnectez AGATT.");
- await manager.inspect("agatt");
+ await measure("Controle identite",()=>manager.inspect("agatt"));
 }
-async function preflightGoogle(){
+async function preflightGoogle(measure=direct){
  if(!rt.oauthConfigured()||!rt.hasSecret("google-token"))throw new Error("Google : connexion a preparer.");
- const status=await require("./google-oauth-v2").status();
+ const status=await measure("Verification OAuth et calendrier",()=>require("./google-oauth-v2").status());
  if(!status.connected)throw new Error(status.temporary?"Google : service temporairement inaccessible.":"Google : reconnexion necessaire.");
 }
-async function preflightDendreo(){
+async function preflightDendreo(measure=direct){
  const manager=require("./browser-manager");
- let status=await manager.status("dendreo");
+ let status=await measure("Etat initial",()=>manager.status("dendreo"));
  if(status.reason==="wrong_agenda")throw new Error("Dendreo : agenda different, ouvrir votre compte personnel.");
  if(!status.connected||status.available===false){
-  try{if(status.available===false)automaticBrowsers.add("dendreo");await manager.open("dendreo",{background:true});}
+  try{if(status.available===false)automaticBrowsers.add("dendreo");await measure("Ouverture navigateur",()=>manager.open("dendreo",{background:true}));}
   catch(error){throw new Error("Dendreo : "+safeMessage(error?.message||"reconnexion necessaire."));}
  }
- status=await manager.status("dendreo");
+ status=await measure("Etat apres ouverture",()=>manager.status("dendreo"));
  if(status.reason==="wrong_agenda")throw new Error("Dendreo : agenda different.");
  if(!status.connected&&["api_unavailable","temporary_error"].includes(status.reason))throw new Error("Dendreo : service temporairement indisponible.");
  if(!status.connected&&status.reconnect&&!status.temporary&&rt.hasSecret("dendreo-login")){
-  if(await manager.reconnectDendreo(status.reason))status=await manager.status("dendreo");
+  if(await measure("Reconnexion",()=>manager.reconnectDendreo(status.reason)))status=await measure("Etat apres reconnexion",()=>manager.status("dendreo"));
  }
  if(status.reason==="wrong_agenda")throw new Error("Dendreo : agenda different.");
  if(!status.connected&&["api_unavailable","temporary_error"].includes(status.reason))throw new Error("Dendreo : service temporairement indisponible.");
  if(!status.connected)throw new Error("Dendreo : extranet non authentifie. Reconnectez Dendreo.");
- await manager.inspect("dendreo");
+ await measure("Controle agenda",()=>manager.inspect("dendreo"));
 }
 async function step(script,args=[],dryRun=true,onChunk=null){
  return new Promise(resolve=>{
@@ -141,7 +145,7 @@ async function step(script,args=[],dryRun=true,onChunk=null){
  });
 }
 function saveHistory(report){
- const prior=rt.readJson("sync-history.json",[]);if(!Array.isArray(prior))throw new Error("Historique local illisible, fichier conserve.");const record={time:report.time,ok:report.ok===true,durationMs:report.durationMs,summary:report.summary||{},changes:(report.results||[]).flatMap(r=>r.changes||[]).map(c=>({service:c.service,operation:c.operation,date:c.date})).slice(0,150),error:report.error?.stage||null,status:report.status,services:report.services||{}};
+ const prior=rt.readJson("sync-history.json",[]);if(!Array.isArray(prior))throw new Error("Historique local illisible, fichier conserve.");const record={time:report.time,ok:report.ok===true,durationMs:report.durationMs,timing:report.timing||null,summary:report.summary||{},changes:(report.results||[]).flatMap(r=>r.changes||[]).map(c=>({service:c.service,operation:c.operation,date:c.date})).slice(0,150),error:report.error?.stage||null,status:report.status,services:report.services||{}};
  rt.writeJson("sync-history.json",[record,...prior].slice(0,30));
 }
 function calendarFromSnapshot(snapshot, today=new Date()){
@@ -172,11 +176,11 @@ function serviceText(services){
 }
 function readLocalReport(name,fallback){try{return rt.readJson(name,fallback);}catch{return fallback;}}
 async function run(options={}){
- const runStarted=Date.now(),dryRun=options.dryRun!==false;
+ const runStarted=Date.now(),runMono=performance.now(),dryRun=options.dryRun!==false;
  let profile,useGoogle=false,useDendreo=false,mailEnabled=false,fd,runId="",source=null,finalReport=null;
  activeMode=dryRun?"TEST":"SYNCHRONISATION REELLE";progressMode=dryRun?"test":"sync";
- const lock=rt.dataPath("sync.lock"),results=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
- fd=acquireSimulationLock(lock); automaticRun=options.background===true;
+ const lock=rt.dataPath("sync.lock"),results=[],timings=[],services={agatt:{status:"pending"},google:{status:"disabled"},dendreo:{status:"disabled"},mail:{status:"disabled"}};
+ const lockStart=performance.now();fd=acquireSimulationLock(lock);timings.push({phase:"lock",name:"Acquisition verrou",durationMs:elapsed(lockStart)});const setupStart=performance.now();automaticRun=options.background===true;
  let calendar=null,mailStatus={status:"disabled",message:"Aucun mail de rapport prevu dans ce mode."};
  const changesFor=key=>results.flatMap(r=>r.changes||[]).filter(c=>c.service===serviceLabel(key)&&["added","updated","removed"].includes(c.operation));
  const fail=(key,error)=>{
@@ -193,7 +197,9 @@ async function run(options={}){
  async function add(name,script,args=[],isWrite=false){
   const start=progressByName[name]??5;
   emitProgress("sync",start,name);
-  const result=await step(script,args,dryRun,chunk=>{if(/BOUCLE DENDREO date AGATT=/.test(chunk))emitProgress("dendreo",Math.min(94,start+3),name,"Traitement du planning.");});
+  const measured=performance.now();let result;
+  try{result=await step(script,args,dryRun,chunk=>{if(/BOUCLE DENDREO date AGATT=/.test(chunk))emitProgress("dendreo",Math.min(94,start+3),name,"Traitement du planning.");});}
+  finally{timings.push({phase:"step",name,durationMs:elapsed(measured),ok:result?.ok===true});}
   const entry={name,...result};results.push(entry);logResult(entry);
   if(!result.ok){let error=new Error(result.message||"Le moteur a echoue.");error.stage=name;error.writeUncertain=isWrite;throw error;}
   emitProgress("sync",start,name,"Etape terminee");return entry;
@@ -201,14 +207,17 @@ async function run(options={}){
  async function connect(key,fn){
   const name="Connexion "+serviceLabel(key);
   emitProgress("preparation",key==="agatt"?5:key==="google"?29:50,name);
-  for(let attempt=0;;attempt++){
-   try{await fn();return;}
+  const started=performance.now(),details=[];let attempts=0,retryWaitMs=0,ok=false;
+  const measure=async(label,task)=>{const t=performance.now();let succeeded=false;try{const result=await task();succeeded=true;return result;}finally{details.push({name:label,durationMs:elapsed(t),ok:succeeded});}};
+  try{for(let attempt=0;;attempt++){
+   attempts++;
+   try{await fn(measure);ok=true;return;}
    catch(error){
     if(dryRun||attempt>=1||!safety.retryablePreflight(error)){error.stage=name;throw error;}
     emitProgress("preparation",key==="agatt"?5:key==="google"?29:50,name+" temporairement indisponible","Nouvel essai dans 15 secondes.");
-    await new Promise(resolve=>setTimeout(resolve,15000));
+    const wait=performance.now();await new Promise(resolve=>setTimeout(resolve,15000));retryWaitMs+=elapsed(wait);
    }
-  }
+  }}finally{timings.push({phase:"preflight",service:key,name,durationMs:elapsed(started),attempts,retryWaitMs,ok,details});}
  }
  const block=(key,message)=>{if(services[key].status==="pending")services[key]={status:"blocked",message,action:"Corrigez la lecture du planning AGATT puis relancez."};};
  function overall(){
@@ -221,7 +230,8 @@ async function run(options={}){
   const outcome=overall(),summary=summarize(results),failed=Object.entries(services).find(([,s])=>["error","partial","blocked"].includes(s.status));
   const error=failed?{stage:failed[1].stage||serviceLabel(failed[0]),message:failed[1].message||"",date:new Date().toISOString()}:null;
   const message=outcome==="success"?"Synchronisation terminee.":outcome==="partial"?"Synchronisation partielle.":"Synchronisation interrompue.";
-  return {syncMode:profile?.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,runId,results,services,mailStatus,status:outcome,ok:outcome==="success",error,message:message+"\n"+serviceText(services),slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",durationMs:Date.now()-runStarted,summary,calendar};
+  const totalMs=elapsed(runMono),measuredMs=timings.reduce((n,t)=>n+t.durationMs,0);const timing={scope:"throughBrowserCleanupBeforeReportWrite",phases:timings.map(t=>({...t})),measuredMs,unattributedMs:Math.max(0,totalMs-measuredMs)};
+  return {syncMode:profile?.syncMode,dryRun,time:new Date().toISOString(),version:appVersion,build:appBuild,executable:appExecutable,runId,results,services,mailStatus,status:outcome,ok:outcome==="success",error,message:message+"\n"+serviceText(services),slowest:results.filter(r=>Number.isFinite(r.durationMs)).sort((a,b)=>b.durationMs-a.durationMs)[0]?.name||"",durationMs:totalMs,timing,summary,calendar};
  }
  try{
   try{if(require("./update-client").recoveryPending())throw new Error("Restauration requise");operationLock.ensureAvailable(rt.dataPath("update.lock"),"update");}catch(e){if(automaticRun)return {ok:true,skipped:"update",background:true};throw new Error("Mise a jour en cours. Reessayez apres son installation.");}
@@ -233,7 +243,7 @@ async function run(options={}){
   if(!dryRun&&automaticRun){const skipped=deployment.automaticSkipReason(profile,readLocalReport("last-real-sync.json",readLocalReport("simulation-status.json",{})));if(skipped)return {ok:true,skipped,background:true};}
   runId=Date.now()+"-"+Math.random().toString(16).slice(2);
   executionCachePath=rt.dataPath(".assistant-planning-run-"+runId+".json");mailResultPath=rt.dataPath(".assistant-planning-mail-"+runId+".json");progressPath=rt.dataPath("sync-progress.json");
-  process.env.SDIS_RUN_ID=runId;process.env.SDIS_RUN_CACHE=executionCachePath;
+  process.env.SDIS_RUN_ID=runId;process.env.SDIS_RUN_CACHE=executionCachePath;timings.push({phase:"setup",name:"Configuration execution",durationMs:elapsed(setupStart)});
   try{
    await connect("agatt",dryRun?async()=>{rt.verifyBrowser("agatt");if(!/^p\d+$/.test(rt.config().agentId||""))throw new Error("Identifiant AGATT non confirme.");}:preflightAgatt);
    await add("Lecture AGATT","sync.js",["--read-agatt"]);
@@ -291,9 +301,10 @@ async function run(options={}){
   else fail("local",error);
   if(services.mail.status==="pending")services.mail={status:"blocked",message:"Rapport non prepare."};
  }finally{
-  for(const kind of automaticBrowsers){try{await require("./browser-manager").closeDedicated(kind);}catch{}}
+  for(const kind of automaticBrowsers){const t=performance.now();let closed=false;try{closed=await require("./browser-manager").closeDedicated(kind)===true;}catch{}finally{timings.push({phase:"browserClose",service:kind,name:"Fermeture navigateur",durationMs:elapsed(t),ok:closed});}}
   automaticBrowsers.clear();
   // Keep the lock until both destinations, mail and local report have finished.
+  const persistStart=performance.now();
   if(runId){
    let report=reportData();
    try{
@@ -302,8 +313,9 @@ async function run(options={}){
    }catch(error){fail("local",error);report=reportData();try{rt.writeJson("simulation-status.json",report);if(!dryRun)rt.writeJson("last-real-sync.json",report);}catch{}}
    finalReport=report;emitProgress(report.status==="success"?"complete":report.status,100,report.message.split("\n")[0],serviceText(services),{steps:results.length});
   }
-  releaseSimulationLock(lock,fd);
+  const persistMs=elapsed(persistStart),releaseStart=performance.now();releaseSimulationLock(lock,fd);
   for(const file of [executionCachePath,mailResultPath])if(file)try{fs.unlinkSync(file);}catch{}
+  if(runId)try{fs.appendFileSync(rt.dataPath("assistant-planning.log"),"[TIMING] "+JSON.stringify({durationMs:elapsed(runMono),reportWriteMs:persistMs,lockAndCleanupMs:elapsed(releaseStart),phases:timings.map(t=>({phase:t.phase,service:t.service,name:t.name,durationMs:t.durationMs,retryWaitMs:t.retryWaitMs}))})+"\n","utf8");}catch{}
   executionCachePath="";mailResultPath="";progressPath="";progressMode="test";automaticRun=false;
  }
  return finalReport||reportData();

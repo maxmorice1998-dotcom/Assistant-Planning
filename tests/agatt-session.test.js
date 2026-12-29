@@ -2,8 +2,8 @@
 const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 function setup(){
  const secrets=new Map(),module={exports:{}};
- const rt={hasSecret:name=>secrets.has(name),secret:name=>secrets.get(name),saveSecret:(name,value)=>secrets.set(name,value),parseJson:JSON.parse};
- vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","agatt-session.js"),"utf8"),{module,require:name=>{if(name==="./planning-safety")return require("../planning-safety");if(name==="./agatt-page")return require("../agatt-page");assert.equal(name,"./runtime-config");return rt;},URL,setTimeout});
+ const rt={config:()=>({agentId:'p1'}),hasSecret:name=>secrets.has(name),secret:name=>secrets.get(name),saveSecret:(name,value)=>secrets.set(name,value),parseJson:JSON.parse};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","agatt-session.js"),"utf8"),{module,require:name=>{if(name==="./planning-safety")return require("../planning-safety");if(name==="./agatt-page")return require("../agatt-page");if(name==="./agatt-view")return require("../agatt-view");assert.equal(name,"./runtime-config");return rt;},URL,setTimeout});
  return {session:module.exports,secrets};
 }
 test("save session cookies and credentials only after confirmed login",async()=>{
@@ -35,7 +35,7 @@ test("restored authenticated planning never submits saved credentials",async()=>
  const {session,secrets}=setup();const order=[];
  secrets.set("agatt-session",JSON.stringify([{domain:"agatt-prod.sdis14.fr",name:"session",value:"test",expires:-1}]));
  secrets.set("agatt-login",JSON.stringify({username:"test",password:"test"}));
- const page={url:()=>"https://agatt-prod.sdis14.fr/register/index.php",goto:async()=>order.push("navigate"),evaluate:async(fn,arg)=>{assert.equal(arg,"agatt-prod.sdis14.fr");order.push("planning");return true;}};
+ const page={url:()=>"https://agatt-prod.sdis14.fr/register/index.php",goto:async()=>order.push("navigate"),evaluate:async(fn,arg)=>{order.push("planning");return {url:"https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice",login:false,ids:["p1"]};}};
  assert.equal(await session.reconnect({pages:async()=>[page],setCookie:async()=>order.push("restore")}),true);
  assert.deepEqual(order,["restore","navigate","planning"]);
 });

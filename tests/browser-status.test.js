@@ -52,3 +52,27 @@ test("another AGATT agent does not replace the configured agent or save the sess
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","browser-manager.js"),"utf8"),{module,require:n=>n==="./planning-safety"?require("../planning-safety"):n==="./deployment-profile"?require("../deployment-profile"):n==="./agatt-view"?require("../agatt-view"):modules[n],URL,setTimeout,process:{env:{}}});
  const result=await module.exports.status("agatt");assert.equal(result.connected,false);assert.equal(result.reason,"wrong_agent");assert.equal(saved,0);assert.equal(configWrites,0);
 });
+function agattStatusFixture(samples){
+ const module={exports:{}},cached={agatt:{connected:true}},counts={verify:0,connect:0,save:0,write:0,read:0};
+ const page={url:()=>samples[Math.min(counts.read,samples.length-1)].url,evaluate:async()=>samples[Math.min(counts.read++,samples.length-1)]};
+ const modules={"./runtime-config":{ports:{agatt:19222},config:()=>({agentId:"p1"}),verifyBrowser(){counts.verify++;},initialize(){},readJson:()=>cached,writeJson(){counts.write++;},dataPath:n=>n},fs:{appendFileSync(){}},net:{},child_process:{},"./agatt-session":{observe:async()=>{},save:async()=>{counts.save++;}},puppeteer:{connect:async()=>{counts.connect++;return {pages:async()=>[page],disconnect:async()=>{}}}}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","browser-manager.js"),"utf8"),{module,require:n=>n==="./planning-safety"?require("../planning-safety"):n==="./deployment-profile"?require("../deployment-profile"):n==="./agatt-view"?require("../agatt-view"):modules[n],URL,setTimeout,process:{env:{}}});
+ return {manager:module.exports,counts};
+}
+const agattUrl="https://agatt-prod.sdis14.fr/register/index.php?a=gardeExercice";
+test("AGATT loading is temporary, never overwrites the remembered session",async()=>{
+ const {manager,counts}=agattStatusFixture([{url:agattUrl,login:false,cells:0,ids:[]}]);
+ const s=await manager.status("agatt");assert.equal(s.connected,false);assert.equal(s.temporary,true);assert.equal(s.reconnect,false);assert.equal(s.reason,"planning_unavailable");assert.equal(counts.save,0);assert.equal(counts.write,0);
+});
+test("AGATT delayed planning loads using the same verified browser",async()=>{
+ const {manager,counts}=agattStatusFixture([{url:agattUrl,login:false,cells:0,ids:[]},{url:agattUrl,login:false,cells:30,ids:[]},{url:agattUrl,login:false,cells:30,ids:["p1"]}]);
+ const s=await manager.status("agatt",{waitMs:1000});assert.equal(s.connected,true);assert.equal(counts.verify,1);assert.equal(counts.connect,1);assert.equal(counts.save,1);assert.equal(counts.read,3);
+});
+test("an auth host loading without a login form is not an expired session",async()=>{
+ const {manager,counts}=agattStatusFixture([{url:"https://auth.sdis14.fr/login",login:false,cells:0,ids:[]}]);
+ const s=await manager.status("agatt");assert.equal(s.temporary,true);assert.equal(s.reconnect,false);assert.equal(counts.write,0);
+});
+test("an actual AGATT login form requires reconnect without waiting",async()=>{
+ const {manager,counts}=agattStatusFixture([{url:"https://auth.sdis14.fr/login",login:true,cells:0,ids:[]}]);
+ const s=await manager.status("agatt",{waitMs:1000});assert.equal(s.reason,"auth_page");assert.equal(s.reconnect,true);assert.equal(s.temporary,false);assert.equal(counts.read,1);assert.equal(counts.save,0);
+});

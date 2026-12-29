@@ -87,20 +87,25 @@ async function verifySavedBrowser(kind,cfg,manager){
  const configured=kind==="agatt"?/^p\d+$/.test(cfg.agentId||""):deployment.isDendreoUrl(cfg.dendreoUrl||"",true);
  if(!configured)return {connected:false,reconnect:false,temporary:false,reason:"connection_required"};
  let current=await manager.status(kind),opened=false;
- if(current.connected===true||current.available!==false)return current;
+ if(current.connected===true)return current;
+ if(current.available!==false)return kind==="agatt"&&current.temporary?manager.status(kind,{waitMs:15000}):current;
  if(!fs.existsSync(rt.profile(kind))&&!(kind==="agatt"&&rt.hasSecret("agatt-session")))return {connected:false,reconnect:true,temporary:false,reason:"saved_session_missing"};
  try{
   // Existing cookies are verified in a dedicated invisible browser. Never submit stored credentials
   // or open a visible login/MFA flow as part of the status check.
   const result=await manager.open(kind,{background:true});
   opened=result==="Session persistante ouverte en arriere-plan.";
-  let cookieTried=false;
-  for(const wait of [0,350,700,1100,1500,2000]){
-   if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
-   current=await manager.status(kind);
-   if(current.connected===true||["wrong_agent","wrong_agenda","api_unavailable","api_login_page"].includes(current.reason))break;
-   if(opened&&kind==="agatt"&&!cookieTried&&wait>0&&["auth_page","planning_unavailable","agatt_page_missing","saved_session_unverified"].includes(current.reason)){
-    cookieTried=true;await restoreAgattCookieOnly();
+  if(kind==="agatt"){
+   current=await manager.status(kind,{waitMs:15000});
+   if(opened&&current.reason==="auth_page"&&current.reconnect===true){
+    await restoreAgattCookieOnly();
+    current=await manager.status(kind,{waitMs:15000});
+   }
+  }else{
+   for(const wait of [0,350,700,1100,1500,2000]){
+    if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+    current=await manager.status(kind);
+    if(current.connected===true||["wrong_agenda","api_unavailable","api_login_page"].includes(current.reason))break;
    }
   }
   if(current.available===false)return pendingConnection("saved_session_unverified");

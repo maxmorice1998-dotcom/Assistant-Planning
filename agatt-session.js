@@ -114,18 +114,26 @@ async function reconnect(browser){
  if(!page)return;
  try{await restore(browser);}catch{/* A damaged saved session must not prevent password recovery. */}
  if(!await require("./agatt-page").goToRoster(page))return false;
- if(await planningLoaded(page))return true;
- // A saved password is submitted once; MFA and rejected credentials need the user.
- await signIn(page);
- const deadline=Date.now()+15000;
- while(Date.now()<deadline){
+ const deadline=Date.now()+15000;let submitted=false;
+ // A transiently empty roster is not an authentication failure. Only a real login
+ // form can permit one password attempt; an ambiguous agent must never trigger it.
+ do{
   if(await planningLoaded(page))return true;
-  await new Promise(resolve=>setTimeout(resolve,250));
- }
+  if(!submitted&&trusted(page.url())){
+   let login=false;try{login=await page.evaluate(()=>!!document.querySelector('input[type="password"]'));}catch{}
+   if(login){submitted=true;await signIn(page);}
+  }
+  if(Date.now()>=deadline)break;
+  await new Promise(resolve=>setTimeout(resolve,Math.min(250,Math.max(0,deadline-Date.now()))));
+ }while(true);
  return false;
 }
 async function planningLoaded(page){
  if(!trusted(page.url()))return false;
- try{return await page.evaluate(host=>location.hostname===host&&!document.querySelector('input[type="password"],input[autocomplete="one-time-code"]')&&document.querySelectorAll("div.c").length>0,AGATT_HOST);}catch{return false;}
+ try{
+  const details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"]'),ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]}));
+  const expected=rt.config().agentId;
+  return !!details&&!details.login&&trusted(details.url)&&require("./agatt-view").expectedView(details.url)&&Array.isArray(details.ids)&&details.ids.length===1&&(!expected||details.ids[0]===expected);
+ }catch{return false;}
 }
 module.exports={observe,watchManual,save,restore,signIn,reconnect,planningLoaded,trusted,allowedCookie};
