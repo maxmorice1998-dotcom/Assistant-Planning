@@ -1,3 +1,4 @@
+param([string]$Case="")
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated checkout required'}
@@ -30,6 +31,7 @@ $dashboard=@{time=$stamp;upcoming=@(@{date=[DateTime]::Today.AddDays(1).ToString
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:Microsoft.CSharp.dll /out:"$fixture\SDIS-Collegues.exe" "$root\SDIS-Collegues.cs" "$root\ShortcutRepair.cs"
 if($LASTEXITCODE){throw 'UI compile failed'}
+$env:AP_NATIVE_RESULT_CASE=$Case
 $code=@'
 using System;using System.IO;using System.Reflection;using System.Windows.Forms;using System.Threading;using System.Diagnostics;using System.Drawing;
 class StartupHarness{
@@ -121,7 +123,7 @@ class StartupHarness{
     Check(mode.Text.StartsWith("AGATT")&&(profile=="google-only"?!mode.Text.Contains("Dendreo"):profile=="dendreo-only"?!mode.Text.Contains("Google"):mode.Text.Contains("Dendreo")&&mode.Text.Contains("Google")),"Wrong selected mode");
     Check(expectedSource.StartsWith("Aucun")?panel.Controls.Find("resultUnavailable",true).Length==1&&panel.Controls.Find("resultAgenda",true).Length==0:panel.Controls.Find("resultAgenda",true).Length==1,"Calendar availability mismatch");
     Check(T(f,"lastRun").Contains(" \u00b7 "),"Actual summary/history unavailable");Check(!File.Exists(Path.Combine(data,"sync.lock")),"Sync lock was not released");
-    Console.WriteLine("PASS native Synchroniser -> direct result "+profile+" / "+expectedTitle+" / "+expectedSource+" ("+faults+")");
+    Console.WriteLine("PASS native Synchroniser -> direct result "+profile+" / "+expectedTitle+" / "+expectedSource+" ("+faults+")");if(!String.IsNullOrEmpty(Environment.GetEnvironmentVariable("AP_NATIVE_RESULT_CASE")))Environment.Exit(0);
    }finally{timer.Stop();timer.Dispose();f.Close();Pump(300);}
   }
  }
@@ -136,7 +138,7 @@ class StartupHarness{
   ResultCheck("dendreo-only","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");
   SetProfile("google-dendreo");UseStartup("success",0);using(Form f=Open(true)){Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"reopen after actual runner");Check(T(f,"lastRun").Contains(" \u00b7 ")&&T(f,"lastCheck").Contains("Connexions v\u00e9rifi\u00e9es"),"Post-sync report lost after restart");Console.WriteLine("PASS native close/reopen after result: real local report retained");Environment.Exit(0);}
  }
- [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();AgattRetryChecks();CalendarChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
+ [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{string testCase=Environment.GetEnvironmentVariable("AP_NATIVE_RESULT_CASE");if(testCase=="both")ResultCheck("google-dendreo","{\"google.preflight\":\"Google session expiree\",\"dendreo.preflight\":\"Dendreo non authentifie\"}","AGATT","Synchronisation interrompue");else if(testCase=="agatt")ResultCheck("google-dendreo","{\"agatt.preflight\":\"AGATT : planning temporairement indisponible\"}","Aucun agenda actuel","Synchronisation interrompue");else if(testCase=="conflict-single")ResultCheck("dendreo-only","{\"dendreo.conflict\":\"fixture conflict\"}","Dendreo","Termin\u00e9e avec conflit");else{StartupChecks();AgattRetryChecks();CalendarChecks();SyncChecks();}Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
 }
 '@
 [IO.File]::WriteAllText("$fixture\harness.cs",$code,$utf8)
