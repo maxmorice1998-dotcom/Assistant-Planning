@@ -1,0 +1,97 @@
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot -Parent
+if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated checkout required'}
+$fixture=Join-Path $root ('.startup-native-fixture-'+[guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($fixture);Set-Content "$fixture\DEV_ONLY" 'Synthetic startup native only'
+New-Item -ItemType Directory -Force "$fixture\runtime\node","$fixture\tests\fixtures","$fixture\data\profiles\agatt","$fixture\data\profiles\dendreo","$fixture\assets"|Out-Null
+Set-Content "$fixture\data\FIXTURE_ONLY" 'Synthetic data only'
+# Copy only executable source and public assets, never user configuration or secrets.
+Get-ChildItem $root -File -Filter '*.js'|ForEach-Object{Copy-Item -LiteralPath $_.FullName -Destination "$fixture\$($_.Name)"}
+foreach($n in @('app-version.json')){Copy-Item "$root\$n" "$fixture\$n"}
+Copy-Item "$root\tests\fixtures\startup-activity-preload.cjs" "$fixture\tests\fixtures\startup-activity-preload.cjs"
+Copy-Item "$root\tests\fixtures\sync-mail-preload.cjs" "$fixture\tests\fixtures\sync-mail-preload.cjs"
+Get-ChildItem "$root\assets" -File|ForEach-Object{Copy-Item -LiteralPath $_.FullName -Destination "$fixture\assets\$($_.Name)"}
+$node='C:\Users\forma\AppData\Local\Assistant-Planning-1.0.69-pilot-candidate\runtime\node\node.exe'
+Copy-Item -LiteralPath $node -Destination "$fixture\runtime\node\node.exe"
+$env:NODE_PATH='C:\Users\forma\AppData\Local\Assistant-Planning-1.0.69-pilot-candidate\node_modules'
+$env:SDIS_COLLEAGUES_TEST_DIR="$fixture\data"
+$env:SDIS_DIAGNOSTIC_NO_WORKER='1';$env:SDIS_COMBINED_MAIL='1'
+$utf8=New-Object Text.UTF8Encoding($false)
+$cfg=@{agentId='p1';dendreoUrl='https://formation.pompiers-14.org/formateurs/42/agenda';profileConfigured=$true;syncMode='google-dendreo';autoSyncMode='manual'}
+[IO.File]::WriteAllText("$fixture\data\colleague-config.json",($cfg|ConvertTo-Json -Compress),$utf8)
+$stamp=[DateTime]::UtcNow.AddMinutes(-60).ToString('o')
+$services=@{agatt=@{status='ok';tmjIgnored=14};google=@{status='ok'};dendreo=@{status='partial';message='Conflits Dendreo'};mail=@{status='ok'}}
+$report=@{time=$stamp;dryRun=$false;ok=$false;status='partial';summary=@{guardsAnalyzed=12;googleUpdated=19};services=$services;results=@(@{changes=@(@{service='Dendreo';operation='conflict';date='2027-01-20'})})}
+[IO.File]::WriteAllText("$fixture\data\last-real-sync.json",($report|ConvertTo-Json -Depth 8 -Compress),$utf8)
+$history=@(@{time=$stamp;ok=$false;status='partial';services=$services;changes=@(@{service='Dendreo';operation='conflict';date='2027-01-20'})})
+[IO.File]::WriteAllText("$fixture\data\sync-history.json",(ConvertTo-Json -InputObject $history -Depth 8 -Compress),$utf8)
+$dashboard=@{time=$stamp;upcoming=@(@{date=[DateTime]::Today.AddDays(1).ToString('yyyy-MM-dd');code='G';start='08:00'});monthly=@();uncertainDates=@()}
+[IO.File]::WriteAllText("$fixture\data\planning-dashboard.json",($dashboard|ConvertTo-Json -Depth 8 -Compress),$utf8)
+$compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Security.dll /reference:Microsoft.CSharp.dll /out:"$fixture\SDIS-Collegues.exe" "$root\SDIS-Collegues.cs" "$root\ShortcutRepair.cs"
+if($LASTEXITCODE){throw 'UI compile failed'}
+$code=@'
+using System;using System.IO;using System.Reflection;using System.Windows.Forms;using System.Threading;using System.Diagnostics;using System.Drawing;
+class StartupHarness{
+ static Type type;static BindingFlags flags=BindingFlags.Instance|BindingFlags.NonPublic;static string root,data;
+ static T F<T>(Form f,string n){return (T)type.GetField(n,flags).GetValue(f);}
+ static string T(Form f,string n){return F<Label>(f,n).Text;}
+ static bool Idle(Form f){return !F<bool>(f,"busy")&&F<Process>(f,"activeRequest")==null;}
+ static void Pump(int ms){DateTime until=DateTime.UtcNow.AddMilliseconds(ms);while(DateTime.UtcNow<until){Application.DoEvents();Thread.Sleep(30);}}
+ static void Until(Func<bool> cond,int ms,string name){DateTime end=DateTime.UtcNow.AddMilliseconds(ms);while(DateTime.UtcNow<end){Application.DoEvents();if(cond())return;Thread.Sleep(40);}throw new Exception("Timeout "+name);}
+ static void Check(bool value,string name){if(!value)throw new Exception(name);}
+ static bool Report(Form f){return T(f,"lastRun").StartsWith("Partielle")&&!T(f,"upcoming").Contains("premier planning")&&F<ListBox>(f,"historyList").Items.Count>1;}
+ static bool Green(Form f,string key){return T(f,key).Contains("v\u00E9rifi\u00E9");}
+ static void UseStartup(string state,int delay){Environment.SetEnvironmentVariable("NODE_OPTIONS","--require \""+Path.Combine(root,"tests","fixtures","startup-activity-preload.cjs").Replace("\\","/")+"\"");Environment.SetEnvironmentVariable("AP_STARTUP_STATE",state);Environment.SetEnvironmentVariable("AP_STARTUP_DELAY",delay.ToString());Environment.SetEnvironmentVariable("AP_STARTUP_COOKIE","1");}
+ static void UseSync(){Environment.SetEnvironmentVariable("NODE_OPTIONS","--require \""+Path.Combine(root,"tests","fixtures","sync-mail-preload.cjs").Replace("\\","/")+"\"");Environment.SetEnvironmentVariable("SDIS_FIXTURE_MODE","success");Environment.SetEnvironmentVariable("SDIS_FIXTURE_PROFILE","google-dendreo");Environment.SetEnvironmentVariable("SDIS_AUDIT_FAULTS","{\"dendreo.conflict\":\"fixture conflict\"}");Environment.SetEnvironmentVariable("SDIS_AUDIT_WRITES","1");}
+ static Form Open(bool skip){SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());var f=(Form)Activator.CreateInstance(type,new object[]{skip,false});f.Opacity=0;f.Show();return f;}
+ static void StartupChecks(){
+  UseStartup("success",1200);
+  using(Form f=Open(false)){
+   Until(()=>Report(f),12000,"local activity before network");
+   Check(!Green(f,"dendreoBadge"),"Report was not restored before live check");Check(F<bool>(f,"busy"),"Controls not guarded during first load");
+   Console.WriteLine("PASS native Shown restores persisted activity before slow live check");
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"googleBadge")&&Green(f,"dendreoBadge"),40000,"three verified");
+   Check(T(f,"lastCheck").Contains("Connexions v\u00E9rifi\u00E9es")&&Report(f),"Verified state/report lost");
+   f.Close();Pump(300);
+  }
+  UseStartup("dendreo-expired",0);
+  using(Form f=Open(true)){
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"googleBadge")&&T(f,"dendreoBadge").Contains("reconnecter"),40000,"expired Dendreo");
+   var action=(Button)F<Control>(f,"dendreoCard").Controls.Find("serviceAction",true)[0];
+   Check(action.Text=="Reconnecter"&&Report(f),"Expired destination action/activity incorrect");
+   Console.WriteLine("PASS native restart: expired Dendreo not green, Reconnecter explicit, other two verified, activity retained");
+   f.Close();Pump(300);
+  }
+ }
+ static void SyncChecks(){
+  UseSync();
+  using(Form f=Open(true)){
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"preflight");
+   bool modal=false,correct=false;var timer=new System.Windows.Forms.Timer{Interval=100};
+   timer.Tick+=(a,b)=>{foreach(Form other in Application.OpenForms)if(other!=f){modal=true;correct=Report(f)&&T(f,"lastRun").StartsWith("Partielle");other.Opacity=0;other.DialogResult=DialogResult.Cancel;other.Close();break;}};
+   timer.Start();
+   try{
+    F<Button>(f,"syncButton").PerformClick();
+    Until(()=>modal&&Idle(f),80000,"partial sync plus post-modal check");
+    Check(correct,"Activity not restored behind the actual partial modal");Check(Report(f),"Activity did not survive modal");
+    Console.WriteLine("PASS native Synchroniser click against real runner/mock stages: partial modal has latest report/planning behind it");
+   }finally{timer.Stop();timer.Dispose();f.Close();Pump(300);}
+  }
+  UseStartup("success",0);
+  using(Form f=Open(true)){
+   Until(()=>Idle(f)&&Green(f,"agattBadge")&&Green(f,"dendreoBadge"),40000,"reopen after actual runner");
+   Check(Report(f)&&T(f,"lastCheck").Contains("Connexions v\u00E9rifi\u00E9es"),"Post-sync report lost after restart");
+   Console.WriteLine("PASS native close/reopen after partial run: actual local report/history/planning retained, sessions checked");
+   // Previous forms were closed/reopened. End the last hidden fixture process explicitly; no Application.Run loop in this harness.
+   Environment.Exit(0);
+  }
+ }
+ [STAThread]static int Main(){Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);root=AppDomain.CurrentDomain.BaseDirectory;data=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");if(!File.Exists(Path.Combine(root,"DEV_ONLY"))||!File.Exists(Path.Combine(data,"FIXTURE_ONLY")))return 9;type=Assembly.LoadFile(Path.Combine(root,"SDIS-Collegues.exe")).GetType("MainForm");try{StartupChecks();SyncChecks();Environment.Exit(0);return 0;}catch(Exception e){Console.Error.WriteLine(e);Environment.Exit(1);return 1;}}
+}
+'@
+[IO.File]::WriteAllText("$fixture\harness.cs",$code,$utf8)
+& $compiler /nologo /target:exe /platform:x64 /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /out:"$fixture\startup-harness.exe" "$fixture\harness.cs"
+if($LASTEXITCODE){throw 'Harness compile failed'}
+& "$fixture\startup-harness.exe";if($LASTEXITCODE){throw ('Startup harness failed: '+$fixture)}
+"PASS native startup, expired destination, partial click, restart. Fixture: $fixture"

@@ -8,5 +8,6 @@ test("l'ouverture de la vraie fenêtre branche le contrôle natif de mise à jou
  const active = source.split(/\r?\n/).find(line => /^\s*Shown\s*\+=/.test(line));
  assert.ok(active, "Shown doit être du code actif, jamais commenté");
  assert.match(active, /if\(!previewOnly\)/);
- assert.match(active, /if\(skipUpdate\)RefreshStatusInBackground\(\);else Call\("startup"\)/);
+ assert.match(active, /InitializeDashboard\(skipUpdate\)/);
+ assert.match(source, /if\(skipUpdate\)Call\("status"\);else Call\("startup"\)/);
 });
