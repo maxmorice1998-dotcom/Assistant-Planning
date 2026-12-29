@@ -1,4 +1,4 @@
-﻿param(
+param(
  [Parameter(Mandatory=$true)][string]$Package,
  [Parameter(Mandatory=$true)][string]$InstallRoot,
  [Parameter(Mandatory=$true)][string]$Destination,
@@ -93,6 +93,8 @@ using System.IO;
 using System.IO.Compression;
 using System.Collections.Generic;
 using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
 namespace AssistantPlanning {
  public sealed class DeltaFile {
   public string path {get;set;}
@@ -150,7 +152,7 @@ namespace AssistantPlanning {
     if(count!=expected.size||!String.Equals(BitConverter.ToString(sha.Hash).Replace("-",""),expected.sha256,StringComparison.OrdinalIgnoreCase))throw new IOException(error);
    }
   }
-  public static void Build(string zip,string root,string stage,DeltaFile[] from,DeltaFile[] to,string shaExpected,long sizeExpected,Action<int> report){
+  public static void Build(string zip,string root,string stage,DeltaFile[] from,DeltaFile[] to,string shaExpected,long sizeExpected,Action<int> report,Action<int,int,int,long,long> detail){
    if(Directory.Exists(stage)||File.Exists(stage))throw new IOException("DELTA_STAGE_EXISTS");
    if((File.GetAttributes(zip)&FileAttributes.ReparsePoint)!=0)throw new IOException("DELTA_HASH");
    string baseRoot=FullRoot(root),stageRoot=FullRoot(stage);
@@ -169,20 +171,39 @@ namespace AssistantPlanning {
      }}
      var drive=new DriveInfo(Path.GetPathRoot(stage));if(drive.AvailableFreeSpace<total+134217728L)throw new IOException("DELTA_DISK_SPACE");
      Directory.CreateDirectory(stage);var dirs=new HashSet<string>(NameComparer);
-     long copied=0;int last=-1;
+     long copied=0;int last=-1,completed=0,lastDetailPct=-1,lastDetailFiles=0;
+     var reusedFiles=new List<DeltaFile>();
+     // Prepare only directories and validated paths on the caller thread. ZipArchive is never used by workers.
      foreach(DeltaFile next in to){
       string destination=PhysicalPath(stageRoot,next.path),dir=Path.GetDirectoryName(destination);
       if(dirs.Add(dir))Directory.CreateDirectory(dir);
       DeltaFile old;bool reused=baseMap.TryGetValue(next.path,out old)&&Equal(old,next);
-      Stream source;
-      if(reused)source=ReadBase(PhysicalPath(baseRoot,old.path));
-      else {ZipArchiveEntry entry=archive.GetEntry("files/"+next.path);if(entry==null||entry.Length!=next.size)throw new IOException("DELTA_MISSING_ENTRY");source=entry.Open();}
-      using(source)using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,FileOptions.SequentialScan)){
-       VerifyAndCopy(source,output,next,buffer,reused?"DELTA_BASE_MISMATCH":"DELTA_TARGET_MISMATCH");
-       output.Flush(true);
+      if(reused){reusedFiles.Add(next);continue;}
+      ZipArchiveEntry entry=archive.GetEntry("files/"+next.path);
+      if(entry==null||entry.Length!=next.size)throw new IOException("DELTA_MISSING_ENTRY");
+      using(Stream source=entry.Open())using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,FileOptions.SequentialScan)){
+       VerifyAndCopy(source,output,next,buffer,"DELTA_TARGET_MISMATCH");output.Flush(true);
       }
-      copied+=next.size;int percent=total==0?100:(int)(100*copied/total);
-      if(report!=null&&percent>last){report(percent);last=percent;}
+      copied+=next.size;completed++;int percent=total==0?100:(int)(100*copied/total);
+      if(report!=null&&percent>last){report(percent);last=percent;}if(detail!=null&&(percent>lastDetailPct||completed-lastDetailFiles>=64||completed==to.Length)){detail(percent,completed,to.Length,copied,total);lastDetailPct=percent;lastDetailFiles=completed;}
+     }
+     var options=new ParallelOptions{MaxDegreeOfParallelism=2};
+     using(var buffers=new ThreadLocal<byte[]>(()=>new byte[131072])){
+      const int batchSize=64;
+      for(int start=0;start<reusedFiles.Count;start+=batchSize){
+       int end=Math.Min(start+batchSize,reusedFiles.Count);
+       // All tasks finish before advancing the durable-byte progress on the calling thread.
+       try{Parallel.For(start,end,options,i=>{
+        DeltaFile next=reusedFiles[i];
+        string source=PhysicalPath(baseRoot,next.path),destination=PhysicalPath(stageRoot,next.path);
+        using(Stream input=ReadBase(source))using(var output=new FileStream(destination,FileMode.CreateNew,FileAccess.Write,FileShare.None,131072,FileOptions.SequentialScan)){
+         VerifyAndCopy(input,output,next,buffers.Value,"DELTA_BASE_MISMATCH");output.Flush(true);
+        }
+       });}catch(AggregateException failure){Exception first=failure.Flatten().InnerExceptions[0];throw new IOException(first.Message,first);}
+       for(int i=start;i<end;i++)copied+=reusedFiles[i].size;completed+=end-start;
+       int percent=total==0?100:(int)(100*copied/total);
+       if(report!=null&&percent>last){report(percent);last=percent;}if(detail!=null&&(percent>lastDetailPct||completed-lastDetailFiles>=64||completed==to.Length)){detail(percent,completed,to.Length,copied,total);lastDetailPct=percent;lastDetailFiles=completed;}
+      }
      }
      Shape(stage,targetMap,"DELTA_TARGET_MISMATCH");
     }
@@ -199,7 +220,7 @@ function Convert-NativeDeltaEntries($Entries){
  foreach($e in @($Entries)){$r=New-Object AssistantPlanning.DeltaFile;$r.path=[string]$e.path;$r.size=[long]$e.size;$r.sha256=[string]$e.sha256;$list.Add($r)}
  return ,$list.ToArray()
 }
-function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$From,[string]$To,[string]$Sha,[long]$Size,[switch]$EmitProgress,[scriptblock]$ProgressCallback,[switch]$ForceLegacy){
+function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$From,[string]$To,[string]$Sha,[long]$Size,[switch]$EmitProgress,[scriptblock]$ProgressCallback,[switch]$ForceLegacy,[scriptblock]$DetailedProgressCallback){
  Assert-DeltaHash $Zip $Sha $Size
  if(Test-Path -LiteralPath $Stage){throw 'DELTA_STAGE_EXISTS'}
  $archive=[IO.Compression.ZipFile]::OpenRead($Zip)
@@ -213,7 +234,7 @@ function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$Fro
    # Keep the original ZIP handle open while the native scanner revalidates the
    # compressed bytes and copies every target stream. A native failure propagates;
    # only unavailable compilation can use the tested PowerShell fallback.
-   [AssistantPlanning.DeltaMaterializer]::Build($Zip,$Root,$Stage,$fromEntries,$toEntries,$Sha,$Size,$callback)
+   $detailCallback=$null;if($DetailedProgressCallback){$detailCallback=[Action[int,int,int,long,long]]$DetailedProgressCallback};[AssistantPlanning.DeltaMaterializer]::Build($Zip,$Root,$Stage,$fromEntries,$toEntries,$Sha,$Size,$callback,$detailCallback)
    return
   }
   $version=Get-Content -LiteralPath (Join-Path $Root 'app-version.json') -Raw|ConvertFrom-Json
@@ -225,7 +246,7 @@ function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$Fro
   $drive=[IO.DriveInfo]::new([IO.Path]::GetPathRoot($Stage));if($drive.AvailableFreeSpace -lt ($total+128MB)){throw 'DELTA_DISK_SPACE'}
   [IO.Directory]::CreateDirectory($Stage)|Out-Null
   $stageRoot=[IO.Path]::GetFullPath($Stage).TrimEnd('\')+'\';$baseRoot=[IO.Path]::GetFullPath($Root).TrimEnd('\')+'\'
-  $copied=0L;$last=-1;foreach($e in $d.target.Values){
+  $copied=0L;$last=-1;$completed=0;$lastDetailPct=-1;$lastDetailFiles=0;foreach($e in $d.target.Values){
    $relative=$e.path.Replace('/','\');$destination=[IO.Path]::GetFullPath((Join-Path $Stage $relative))
    if(!$destination.StartsWith($stageRoot,[StringComparison]::OrdinalIgnoreCase) -or $destination.Length -gt 250){throw 'DELTA_PATH'}
    [IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($destination))|Out-Null
@@ -236,7 +257,7 @@ function Build-DeltaStage([string]$Zip,[string]$Root,[string]$Stage,[string]$Fro
     if(!$source.StartsWith($baseRoot,[StringComparison]::OrdinalIgnoreCase)){throw 'DELTA_PATH'}
     try{Copy-DeltaStream ([IO.File]::OpenRead($source)) $destination $e}catch{if($_.Exception.Message -like '*DELTA_TARGET_MISMATCH*'){throw 'DELTA_BASE_MISMATCH'};throw}
    }
-   $copied+=[long]$e.size;if(($EmitProgress -or $ProgressCallback) -and $total -gt 0){$pct=[int][Math]::Floor(100*$copied/$total);if($pct -gt $last){if($ProgressCallback){& $ProgressCallback $pct}else{Write-Output ("DELTA_PROGRESS "+$pct)};$last=$pct}}
+   $copied+=[long]$e.size;$completed++;$pct=if($total -gt 0){[int][Math]::Floor(100*$copied/$total)}else{100};if(($EmitProgress -or $ProgressCallback) -and $pct -gt $last){if($ProgressCallback){& $ProgressCallback $pct}else{Write-Output ("DELTA_PROGRESS "+$pct)};$last=$pct};if($DetailedProgressCallback -and ($pct -gt $lastDetailPct -or ($completed-$lastDetailFiles) -ge 64 -or $completed -eq $d.target.Count)){& $DetailedProgressCallback $pct $completed $d.target.Count $copied $total;$lastDetailPct=$pct;$lastDetailFiles=$completed}
   }
   if(!(Test-DeltaTreeShape $Stage $d.target)){throw 'DELTA_TARGET_MISMATCH'}
  }finally{$archive.Dispose()}

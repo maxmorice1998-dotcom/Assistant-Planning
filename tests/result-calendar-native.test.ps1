@@ -1,4 +1,4 @@
-$ErrorActionPreference='Stop'
+﻿$ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated fixture only'}
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
@@ -21,7 +21,7 @@ foreach($case in @(@(1.0,580,600),@(1.25,1042,761),@(1.5,1300,900),@(2.0,1600,10
    $panel=$type.GetField('calendarPreview',$flags).GetValue($form);$header=$panel.Controls.Find('resultHeading',$true)[0];$title=$panel.Controls.Find('resultTitle',$true)[0];$mode=$panel.Controls.Find('resultMode',$true)[0];$agendaSource=$panel.Controls.Find('resultAgendaSource',$true)[0];$summary=$panel.Controls.Find('resultSummary',$true)[0]
    Assert ($panel.Visible -and $title.Visible -and $mode.Visible -and $agendaSource.Visible) "$name result elements not visible"
    foreach($label in @($title,$mode,$summary,$agendaSource)){$sz=[Windows.Forms.TextRenderer]::MeasureText($label.Text,$label.Font,[Drawing.Size]::new($label.Width,10000),[Windows.Forms.TextFormatFlags]'WordBreak,NoPadding,NoPrefix,TextBoxControl');Assert ($sz.Height -le $label.Height -and $label.Bottom -le $header.Height) "$name label clipped at $($case[0])"}
-   if($name -eq 'blocked'){Assert ($panel.Controls.Find('resultAgenda',$true).Length -eq 0 -and $panel.Controls.Find('resultUnavailable',$true).Length -eq 1) 'No calendar must be invented'}else{
+   if($name -eq 'blocked'){Assert ($panel.Controls.Find('resultAgenda',$true).Length -eq 0 -and $panel.Controls.Find('resultUnavailable',$true).Length -eq 1) 'No calendar must be invented';$body=$panel.Controls.Find('resultUnavailable',$true)[0];Assert ($body.ScrollBars -eq [Windows.Forms.ScrollBars]::None -and $body.SelectionLength -eq 0 -and $body.Text.Contains([Environment]::NewLine)) 'Short error should wrap without scrollbar or initial text selection'}else{
     $agenda=$panel.Controls.Find('resultAgenda',$true)[0];Assert ($agenda.Visible -and $agenda.Height -gt 120*$case[0]) "$name agenda too small at $($case[0])"
     if($name -eq 'partial'){$method=$agenda.GetType().GetMethod('HasConflict',$flags);Assert (!$method.Invoke($agenda,[object[]]@($today)) -and $method.Invoke($agenda,[object[]]@($today.AddDays(8)))) 'False overlap or true conflict lost';Assert ($agenda.GetType().GetField('selectedDay',$flags).GetValue($agenda) -eq $today.AddDays(8)) 'Conflict day not selected automatically';$detail=$agenda.GetType().GetField('detail',$flags).GetValue($agenda);Assert ($detail.Text.Contains('Source AGATT') -and $detail.Text.Contains('Garde 24 h AGATT') -and $detail.Text.Contains('Formation PSC')) 'Guard and training must both be visible in conflict details';$entries=$agenda.GetType().GetField('dayEntries',$flags).GetValue($agenda);$first=$entries[$today.AddDays(8)][0];Assert ($first.SourceOnly -eq $true) 'Unconfirmed source guard must be prioritised'}
    }
