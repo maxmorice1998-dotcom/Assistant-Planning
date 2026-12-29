@@ -96,3 +96,22 @@ test("only a genuine Dendreo planning conflict has the explicit result instead o
  const broken=compose({ok:false,syncMode:"google-dendreo",services:{...services,google:{status:"error"}},changes,calendar});
  assert.match(broken.html,/Synchronisation partielle/);assert.match(broken.subject,/incomplète/);
 });
+
+test("a failed AGATT read never displays a calendar even if an inconsistent report contains one",()=>{
+ const mail=compose({ok:false,calendar,services:{agatt:{status:"error"},google:{status:"blocked"},dendreo:{status:"ok"}}});
+ assert.match(mail.body,/Calendrier Dendreo non disponible/);assert.doesNotMatch(mail.html,/<td width="14%"/);
+});
+test("Dendreo outage keeps the independently verified Google managed calendar, clearly scoped",()=>{
+ const google={...calendar,source:"google",scope:"managed",events:[{dates:["2026-10-02"],text:"Garde de jour",startTime:"08:00",endTime:"20:00"}]};
+ const mail=compose({ok:false,calendar:null,calendarView:google,services:{agatt:{status:"ok"},google:{status:"ok"},dendreo:{status:"error"}}});
+ assert.match(mail.body,/Calendrier Dendreo non disponible/);assert.match(mail.body,/Google Agenda - 28 prochains jours/);assert.match(mail.body,/Uniquement les occupations synchronisées/);assert.doesNotMatch(mail.body,/\bLibre\b/);assert.match(mail.html,/Garde de jour/);
+});
+test("source-only fallback distinguishes ignored and unverified days and never claims availability",()=>{
+ const agatt={...calendar,source:"agatt",scope:"source",events:[],unverifiedDates:["2026-09-22"],ignoredDates:["2026-09-23"]};
+ const mail=compose({ok:false,calendar:null,calendarView:agatt,services:{agatt:{status:"partial"},google:{status:"error"},dendreo:{status:"error"}}});
+ assert.match(mail.body,/AGATT - 28 prochains jours/);assert.match(mail.body,/22\/09[^\n]*\nNon vérifié/);assert.match(mail.body,/23\/09[^\n]*\nTMJ ignorée/);assert.doesNotMatch(mail.body,/\bLibre\b/);
+});
+test("a fallback calendar cannot show an unverified or disabled destination as actual",()=>{
+ const google={...calendar,source:"google",scope:"managed"};
+ for(const state of ["error","partial","disabled","pending"]){const mail=compose({ok:false,calendarView:google,services:{agatt:{status:"ok"},google:{status:state},dendreo:{status:"error"}}});assert.doesNotMatch(mail.body,/Google Agenda - 28 prochains jours/);}
+});

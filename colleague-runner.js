@@ -300,7 +300,7 @@ async function run(options={}){
     rt.writeJson("mail-status.json",{status:"pending",runId,updatedAt:new Date().toISOString()});
     const failed=Object.entries(services).filter(([key,v])=>key!=="mail"&&["error","partial","blocked"].includes(v.status));
     const partial=failed.length>0;
-    const payload={ok:!partial,syncMode:profile.syncMode,calendar:dryRun?calendar:require("./planning-model").withConflictGuards(calendar,source,services,results.flatMap(r=>r.changes||[])),durationMs:Date.now()-runStarted,services:{...services},runId,changes:results.flatMap(r=>r.changes||[]),summary:summarize(results),
+    const payload={ok:!partial,syncMode:profile.syncMode,calendar:dryRun?calendar:require("./planning-model").withConflictGuards(calendar,source,services,results.flatMap(r=>r.changes||[])),calendarView:dryRun?null:require("./planning-model").selectCalendarView({dendreo:calendar,google:googleCalendar,source,services,changes:results.flatMap(r=>r.changes||[])}),durationMs:Date.now()-runStarted,services:{...services},runId,changes:results.flatMap(r=>r.changes||[]),summary:summarize(results),
       errorStage:failed.map(([key,v])=>v.stage||serviceLabel(key)).join(" / "),errorMessage:failed.map(([key,v])=>serviceLabel(key)+": "+v.message).join(" / ")};
     fs.writeFileSync(mailResultPath,JSON.stringify(payload),"utf8");
     await add(label("Simulation recapitulatif","Recapitulatif"),"send-combined-alerts.js",["--sync-mail",...(partial?["--error"]:[])]);
