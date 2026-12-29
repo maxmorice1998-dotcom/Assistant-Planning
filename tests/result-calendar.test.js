@@ -34,3 +34,20 @@ test("conflict-only classification never hides unrelated partial or error",()=>{
 test("mode label never includes disabled destination",()=>{
  assert.equal(model.modeLabel("google-only"),"AGATT → Google Agenda");assert.equal(model.modeLabel("dendreo-only"),"AGATT → Dendreo");assert.equal(model.modeLabel("google-dendreo"),"AGATT → Google Agenda + Dendreo");assert.equal(model.modeLabel("",{google:off,dendreo:ok}),"AGATT → Dendreo");
 });
+test("an absent guard on a real Dendreo conflict stays visible as unconfirmed source only",()=>{
+ const view=pick(ok,ok,conflict);
+ assert.equal(view.agattConflictOverlay,true);
+ assert.equal(view.events.length,2);
+ assert.equal(view.events[0].sourceOnly,true);
+ assert.match(view.events[0].text,/Garde 24 h AGATT/);
+ assert.equal(view.events[0].indispo,false);
+ assert.deepEqual(view.events[0].dates,[date]);
+ assert.equal(view.events[1].text,"Formation");
+ assert.equal(d.events.length,1,"original remote calendar must not be modified");
+ const present=pick(ok,ok,conflict,g,{...d,events:[...d.events,{dates:[date],indispo:true,botOwned:true,text:"[SDIS-BOT] Garde SDIS"}]});
+ assert.equal(present.agattConflictOverlay,undefined);
+ assert.equal(present.events.length,2);
+ const uncertain=model.withConflictGuards(d,{...source,uncertainDates:[date]}, {agatt:ok},changes,today);assert.equal(uncertain,d);
+ assert.equal(model.withConflictGuards(d,source,{agatt:bad},changes,today),d);
+ assert.equal(model.withConflictGuards(d,source,{agatt:ok},[],today),d);
+});

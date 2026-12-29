@@ -1,5 +1,6 @@
-# Assistant Planning 1.0.79
-- Le bilan s'ouvre directement dans une vue calendrier après synchronisation, y compris lorsqu'un conflit de planning est détecté. Mode actif et résultats des services visibles ; dates de conflit issues du bilan réel et premier conflit sélectionné.
-- Si Dendreo est indisponible, la vue Google présente seulement les occupations AGATT suivies et relues ; si les deux destinations sont indisponibles, le planning source AGATT est explicitement identifié. Sans lecture fraîche, aucun faux calendrier : dernier planning daté et action utile.
-- Un conflit Dendreo seul affiche « Terminée avec conflit », sans masquer les vraies pannes ni changer le statut interne partiel et les protections du nettoyage. Le rapport mail porte le mode actif.
-- Les trois modes sont testés ; les destinations non choisies ne sont pas traitées comme des erreurs. Aucun changement de règles métier, ni des événements personnels.
+# Assistant Planning 1.0.80
+
+- Les identifiants Dendreo deja enregistres sont pre-remplis. Le mot de passe reste masque par defaut ; l'utilisateur peut l'afficher localement, sans transfert ni journalisation. Protection Windows DPAPI conservee.
+- En cas de refus Dendreo pour un creneau en conflit, la garde AGATT reste visible, explicitement non confirmee dans Dendreo, y compris dans le rapport. La garde et les formations restent distinctes.
+- Important : la restriction Dendreo « Une indisponibilite ne peut etre saisie sur un creneau existant » demeure. Cette version ne pretend pas avoir cree une indisponibilite rejetee. Aucune modification des formations existantes.
+- Les trois modes et les protections de synchronisation sont conserves.

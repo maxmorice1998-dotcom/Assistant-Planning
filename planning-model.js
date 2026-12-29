@@ -163,12 +163,31 @@ function sourceCalendar(snapshot,today=new Date()){
  });
  return {ok:true,source:"agatt",from:range.from,to:range.to,events,unverifiedDates,ignoredDates,scope:"source"};
 }
+/* Overlay only: never claim an AGATT guard was written to Dendreo if the server refused it. */
+function withConflictGuards(calendar,snapshot,services,changes,today=new Date()){
+ if(!calendar||!Array.isArray(calendar.events)||!["ok","partial"].includes(services?.agatt?.status))return calendar;
+ const conflictDates=new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&c.operation==="conflict").map(c=>validDay(c.date)).filter(Boolean));
+ if(!conflictDates.size||!Array.isArray(snapshot?.planning?.entries)||!Array.isArray(snapshot.observedDates))return calendar;
+ const observed=new Set(snapshot.observedDates.map(validDay)),uncertain=new Set((snapshot.uncertainDates||[]).map(validDay));
+ const seen=new Set(),overlay=[];
+ for(const e of snapshot.planning.entries){
+  const day=validDay(e?.date),code=normalizeCode(e?.code);
+  if(!day||day<calendar.from||day>calendar.to||!conflictDates.has(day)||!observed.has(day)||uncertain.has(day)||entryType(code)!=="GARDE")continue;
+  // A verified, already present bot availability is displayed as an actual Dendreo event.
+  if(calendar.events.some(x=>x?.botOwned===true&&x.indispo===true&&Array.isArray(x.dates)&&x.dates.includes(day)))continue;
+  const start=dayClock(e.shift?.start),end=dayClock(e.shift?.end),key=[day,code,start,end].join("|");
+  if(seen.has(key))continue;seen.add(key);
+  const title=code==="G"?"Garde 24 h AGATT":code==="J"?"Garde de jour AGATT":"Garde de nuit AGATT";
+  overlay.push({dates:[day],text:title+" \u00b7 Dendreo non confirm\u00e9",startTime:start,endTime:end,indispo:false,sourceOnly:true});
+ }
+ return overlay.length?{...calendar,events:[...overlay,...calendar.events],agattConflictOverlay:true}:calendar;
+}
 function selectCalendarView({dendreo,google,source,services,changes,today=new Date()}){
  if(!["ok","partial"].includes(services?.agatt?.status))return null;
  const range=calendarRange(today),valid=c=>c?.ok===true&&c.from===range.from&&c.to===range.to&&Array.isArray(c.events);
  const conflictDates=[...new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&c.operation==="conflict").map(c=>validDay(c.date)).filter(Boolean))].sort();
- if(["ok","partial"].includes(services.dendreo?.status)&&valid(dendreo))return {...dendreo,source:"dendreo",conflictDates};
+ if(["ok","partial"].includes(services.dendreo?.status)&&valid(dendreo))return {...withConflictGuards(dendreo,source,services,changes,today),source:"dendreo",conflictDates};
  if(services.google?.status==="ok"&&valid(google))return {...google,source:"google",conflictDates};
  const fallback=sourceCalendar(source,today);return fallback?{...fallback,conflictDates}:null;
 }
-module.exports = { normalizeCode, entryType, dendreoDates, dendreoSlot, expectedDendreoSlots, buildPlanning, printPlanning, calendarRange, modeLabel, onlyDendreoConflict, googleCalendar, sourceCalendar, selectCalendarView };
+module.exports = { normalizeCode, entryType, dendreoDates, dendreoSlot, expectedDendreoSlots, buildPlanning, printPlanning, calendarRange, modeLabel, onlyDendreoConflict, googleCalendar, sourceCalendar, withConflictGuards, selectCalendarView };

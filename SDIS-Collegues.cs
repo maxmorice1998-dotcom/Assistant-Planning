@@ -525,21 +525,47 @@ internal sealed class MainForm:Form {
    if(calendarPreview.Visible){int calendarTop=compact?64:72;B(calendarPreview,x,calendarTop,cw,Math.Max(330,h-calendarTop-10));}
   }finally{ResumeLayout(false);layoutInProgress=false;}
  }
+ static Dictionary<string,object> ReadDendreoLoginFile(string path){
+  byte[] encrypted=null,plain=null;
+  try{
+   var file=new FileInfo(path);if(!file.Exists||file.Length<1||file.Length>32768)return null;
+   // Same DPAPI CurrentUser envelope as SDIS-Collegues-Bridge; never return it via process stdout.
+   encrypted=Convert.FromBase64String(File.ReadAllText(file.FullName,Encoding.UTF8));
+   plain=ProtectedData.Unprotect(encrypted,null,DataProtectionScope.CurrentUser);
+   var saved=new JavaScriptSerializer().Deserialize<Dictionary<string,object>>(Encoding.UTF8.GetString(plain));
+   string account=Field(saved,"username"),password=Field(saved,"password");
+   if(account.Length>254||!Regex.IsMatch(account,@"^[^\s@]+@[^\s@]+$")||password.Length<1||password.Length>2048)return null;
+   return saved;
+  }catch{return null;}
+  finally{if(encrypted!=null)Array.Clear(encrypted,0,encrypted.Length);if(plain!=null)Array.Clear(plain,0,plain.Length);}
+ }
+ static Dictionary<string,object> SavedDendreoLogin(){
+  string root=Path.GetDirectoryName(typeof(MainForm).Assembly.Location).TrimEnd(Path.DirectorySeparatorChar);
+  string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+  // A development/preview build must never open the user's real credentials.
+  string test=Environment.GetEnvironmentVariable("SDIS_COLLEAGUES_TEST_DIR");
+  if(!String.IsNullOrEmpty(test)){
+   try{string fixture=Path.GetFullPath(test);if(File.Exists(Path.Combine(root,"DEV_ONLY"))&&fixture.StartsWith(root+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase)&&File.Exists(Path.Combine(fixture,"FIXTURE_ONLY")))return ReadDendreoLoginFile(Path.Combine(fixture,"secrets","dendreo-login.dpapi"));}catch{}
+   return null;
+  }
+  if(File.Exists(Path.Combine(root,"DEV_ONLY"))||!String.Equals(root,Path.Combine(local,"Assistant Planning"),StringComparison.OrdinalIgnoreCase))return null;
+  return ReadDendreoLoginFile(Path.Combine(local,"SDIS-Bot-Collegues","secrets","dendreo-login.dpapi"));
+ }
  async void ConfigureDendreo(string previewPath=null,IWin32Window owner=null){
-  if(busy)return;
-  using(var form=new Form{Text="Identifiants Dendreo",ClientSize=new Size(D(510),D(334)),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,Font=Ui(10),BackColor=UiCanvas,AutoScaleMode=AutoScaleMode.None,Icon=Icon}){
+  if(busy)return;var saved=previewPath==null?SavedDendreoLogin():new Dictionary<string,object>{{"username","formateur@example.test"},{"password","Exemple-fictif-2027"}};
+  using(var form=new Form{Text="Identifiants Dendreo",ClientSize=new Size(D(510),D(364)),StartPosition=FormStartPosition.CenterParent,FormBorderStyle=FormBorderStyle.FixedDialog,MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false,Font=Ui(10),BackColor=UiCanvas,AutoScaleMode=AutoScaleMode.None,Icon=Icon}){
    var title=TextLabel("Connexion à Dendreo",19,FontStyle.Bold);var info=TextLabel("Identifiants conservés chiffrés sur ce compte Windows.",10,FontStyle.Regular,true);
    var panel=new RoundedPanel{BackColor=UiSurface};var ul=TextLabel("Adresse e-mail de votre extranet formateur",10,FontStyle.Bold);var pl=TextLabel("Mot de passe",10,FontStyle.Bold);
    var user=new TextBox{Font=Ui(11),BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk,AccessibleName="Adresse e-mail Dendreo"};
    var pass=new TextBox{Font=Ui(11),BorderStyle=BorderStyle.None,BackColor=UiCanvas,ForeColor=UiInk,UseSystemPasswordChar=true,MaxLength=2048,AccessibleName="Mot de passe Dendreo"};
-   var save=new PillButton{Text="Enregistrer"};StyleButton(save,true);
+   var showPassword=new CheckBox{Text="Afficher le mot de passe",AutoSize=false,Font=Ui(10),ForeColor=UiInk,BackColor=UiSurface,AccessibleName="Afficher le mot de passe Dendreo",Checked=false};var save=new PillButton{Text="Enregistrer"};StyleButton(save,true);
    var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel};StyleButton(cancel);
-   var validation=TextLabel("Saisissez les deux informations pour continuer.",10,FontStyle.Regular,true);form.Controls.AddRange(new Control[]{title,info,panel,validation,cancel,save});var userBox=new PremiumField{BackColor=UiCanvas};var passBox=new PremiumField{BackColor=UiCanvas};userBox.Controls.Add(user);passBox.Controls.Add(pass);panel.Controls.AddRange(new Control[]{ul,userBox,pl,passBox});B(user,9,5,414,21);B(pass,9,5,414,21);
-   B(title,22,17,466,32);B(info,22,53,466,26);B(panel,22,88,466,151);B(ul,16,12,434,23);B(userBox,16,39,434,30);B(pl,16,80,434,22);B(passBox,16,106,434,30);
-   B(validation,23,244,464,27);B(cancel,248,280,110,38);B(save,370,280,118,38);form.AcceptButton=save;form.CancelButton=cancel;
-   Action validate=()=>{bool emailValid=Regex.IsMatch(user.Text.Trim(),@"^[^\s@]+@[^\s@]+$");bool complete=emailValid&&pass.Text.Length>0;save.Enabled=complete;validation.Text=complete?"Informations prêtes à être enregistrées.":user.Text.Length>0&&!emailValid?"Adresse e-mail incorrecte.": "Saisissez les deux informations pour continuer.";validation.ForeColor=PremiumTheme.Text(complete?PremiumTheme.Success:user.Text.Length>0&&!emailValid?PremiumTheme.Error:UiMuted);};user.TextChanged+=(s,e)=>validate();pass.TextChanged+=(s,e)=>validate();validate();save.Click+=(s,e)=>{if(save.Enabled)form.DialogResult=DialogResult.OK;};
-   if(previewPath!=null){user.Text="formateur@example.test";form.Show();save.Focus();user.SelectionLength=0;Application.DoEvents();using(Bitmap preview=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(preview,new Rectangle(0,0,form.Width,form.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}form.Close();return;}
-   if(form.ShowDialog(owner??(IWin32Window)this)!=DialogResult.OK)return;Control ownerControl=owner as Control;Action<string,string,Color> notify=(titleText,bodyText,tone)=>{if(ownerControl!=null&&!ownerControl.IsDisposed)ownerControl.Enabled=true;using(Form notice=BuildNoticeDialog(titleText,bodyText,tone,null,Screen.FromControl(this).WorkingArea.Size))notice.ShowDialog(owner??(IWin32Window)this);};if(ownerControl!=null)ownerControl.Enabled=false;
+   var validation=TextLabel("Saisissez les deux informations pour continuer.",10,FontStyle.Regular,true);form.Controls.AddRange(new Control[]{title,info,panel,validation,cancel,save});var userBox=new PremiumField{BackColor=UiCanvas};var passBox=new PremiumField{BackColor=UiCanvas};userBox.Controls.Add(user);passBox.Controls.Add(pass);panel.Controls.AddRange(new Control[]{ul,userBox,pl,passBox,showPassword});B(user,9,5,414,21);B(pass,9,5,414,21);
+   B(title,22,17,466,32);B(info,22,53,466,26);B(panel,22,88,466,181);B(ul,16,12,434,23);B(userBox,16,39,434,30);B(pl,16,80,434,22);B(passBox,16,106,434,30);B(showPassword,16,142,434,26);
+   B(validation,23,274,464,27);B(cancel,248,310,110,38);B(save,370,310,118,38);form.AcceptButton=save;form.CancelButton=cancel;showPassword.CheckedChanged+=(s,e)=>{pass.UseSystemPasswordChar=!showPassword.Checked;};form.Deactivate+=(s,e)=>{showPassword.Checked=false;};
+   Action validate=()=>{bool emailValid=Regex.IsMatch(user.Text.Trim(),@"^[^\s@]+@[^\s@]+$");bool complete=emailValid&&pass.Text.Length>0;bool unchanged=complete&&saved!=null&&user.Text.Trim()==Field(saved,"username")&&pass.Text==Field(saved,"password");save.Enabled=complete&&!unchanged;validation.Text=unchanged?"Identifiants d\u00e9j\u00e0 enregistr\u00e9s.":complete?"Informations prêtes à être enregistrées.":user.Text.Length>0&&!emailValid?"Adresse e-mail incorrecte.": "Saisissez les deux informations pour continuer.";validation.ForeColor=PremiumTheme.Text(complete?PremiumTheme.Success:user.Text.Length>0&&!emailValid?PremiumTheme.Error:UiMuted);};user.TextChanged+=(s,e)=>validate();pass.TextChanged+=(s,e)=>validate();validate();save.Click+=(s,e)=>{if(save.Enabled)form.DialogResult=DialogResult.OK;};
+   if(previewPath!=null){user.Text="formateur@example.test";pass.Text="Exemple-fictif-2027";form.Show();save.Focus();user.SelectionLength=0;Application.DoEvents();using(Bitmap preview=new Bitmap(form.Width,form.Height)){form.DrawToBitmap(preview,new Rectangle(0,0,form.Width,form.Height));preview.Save(previewPath,System.Drawing.Imaging.ImageFormat.Png);}form.Close();return;}
+   if(saved!=null){user.Text=Field(saved,"username");pass.Text=Field(saved,"password");}if(form.ShowDialog(owner??(IWin32Window)this)!=DialogResult.OK){pass.Clear();return;}if(saved!=null&&user.Text.Trim()==Field(saved,"username")&&pass.Text==Field(saved,"password")){pass.Clear();return;}Control ownerControl=owner as Control;Action<string,string,Color> notify=(titleText,bodyText,tone)=>{if(ownerControl!=null&&!ownerControl.IsDisposed)ownerControl.Enabled=true;using(Form notice=BuildNoticeDialog(titleText,bodyText,tone,null,Screen.FromControl(this).WorkingArea.Size))notice.ShowDialog(owner??(IWin32Window)this);};if(ownerControl!=null)ownerControl.Enabled=false;
    try{
     string account=user.Text.Trim(),password=pass.Text;SetBusy(true,"Enregistrement sécurisé",false);var response=await Task.Run(()=>Request(new Dictionary<string,object>{{"action","save-dendreo-login"},{"username",account},{"password",password}}));
     notify(Flag(response,"ok")?"Identifiants enregistrés":"Enregistrement impossible",Flag(response,"ok")?"Vos identifiants sont conservés chiffrés sur ce compte Windows.":"Les identifiants n'ont pas été enregistrés. Vérifiez vos informations.",Flag(response,"ok")?PremiumTheme.Success:PremiumTheme.Error);
@@ -738,7 +764,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   bool result=report!=null;Panel heading=new Panel{Dock=DockStyle.Top,BackColor=UiSurface,Name="resultHeading"};
   var backButton=new PillButton{Text="Retour"};StyleButton(backButton);backButton.AccessibleName="Retour au tableau de bord";backButton.Click+=(o,e)=>BackToDashboard();heading.Controls.Add(backButton);
   string source=Field(calendar,"source");string sourceTitle=source=="google"?"Google Agenda · occupations synchronisées":source=="agatt"?(report!=null&&(Field(Child(Child(report,"services"),"google"),"status")=="ok"||Field(Child(Child(report,"services"),"dendreo"),"status")=="ok")?"AGATT · vue source (agenda de destination non affiché)":"AGATT · planning source non synchronisé"):"Dendreo · agenda vérifié";
-  var notice=result?BuildSyncNotice(report):null;string titleText=result?notice.Item1:"Dendreo · 28 prochains jours";
+  if(Flag(calendar,"agattConflictOverlay"))sourceTitle+=" + garde AGATT non confirm\u00e9e";var notice=result?BuildSyncNotice(report):null;string titleText=result?notice.Item1:"Dendreo · 28 prochains jours";
   var title=TextLabel(titleText,15,FontStyle.Bold);title.Name="resultTitle";title.ForeColor=PremiumTheme.Text(result?(Flag(report,"ok")?PremiumTheme.Success:Field(report,"status")=="partial"?PremiumTheme.Warning:PremiumTheme.Error):UiInk);FlowText(title);heading.Controls.Add(title);
   var details=new PillButton{Text="Détails",Subtle=true};StyleButton(details);details.Name="resultDetails";details.Visible=result;details.Click+=(a,b)=>{if(result)ShowNotice(notice.Item1,notice.Item2,title.ForeColor,null,FormatSyncResult(report));};heading.Controls.Add(details);
   var mode=TextLabel(result?ResultMode(report):"",11,FontStyle.Bold);mode.Name="resultMode";FlowText(mode);heading.Controls.Add(mode);
@@ -966,7 +992,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
   try{string final=Path.Combine(work,"decision.json"),temp=Path.Combine(work,"decision-"+nonce+".tmp");byte[] bytes=Encoding.UTF8.GetBytes(json.Serialize(new Dictionary<string,object>{{"nonce",nonce},{"parentPid",Process.GetCurrentProcess().Id},{"decision",decision}}));using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){f.Write(bytes,0,bytes.Length);f.Flush(true);}File.Move(temp,final);return true;}catch{return false;}
  }
  bool LaunchUninstall(bool deleteData,bool deleteBackup){
-  string root=AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);string expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Assistant Planning");
+  string root=Path.GetDirectoryName(typeof(MainForm).Assembly.Location).TrimEnd(Path.DirectorySeparatorChar);string expected=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Assistant Planning");
   if(File.Exists(Path.Combine(root,"DEV_ONLY"))||!String.Equals(root,expected,StringComparison.OrdinalIgnoreCase)){ShowNotice("Désinstallation indisponible","Cette copie de test ne peut pas désinstaller un logiciel.",PremiumTheme.Error);return false;}
   string nonce=Guid.NewGuid().ToString("N");string work=Path.Combine(Path.GetTempPath(),"assistant-planning-uninstall-"+nonce);Process worker=null;bool ready=false;
   try{
@@ -1091,7 +1117,7 @@ void RefreshStatusInBackground(){int epoch=actionEpoch;
  }
 }
 internal sealed class Planning28Agenda:UserControl {
- sealed class Entry {public DateTime Day;public string Title,Hours,Start;public bool Unavailable;public Rectangle Bounds;}
+ sealed class Entry {public DateTime Day;public string Title,Hours,Start;public bool Unavailable,SourceOnly;public Rectangle Bounds;}
   sealed class Surface:Panel {
   public Surface(){DoubleBuffered=true;ResizeRedraw=true;SetStyle(ControlStyles.Selectable,true);TabStop=true;AccessibleName="Calendrier des 28 prochains jours";AccessibleDescription="Utilisez les flèches pour parcourir les jours et lire les événements.";}
   protected override bool IsInputKey(Keys keyData){Keys k=keyData&Keys.KeyCode;return k==Keys.Left||k==Keys.Right||k==Keys.Up||k==Keys.Down||k==Keys.Home||k==Keys.End||base.IsInputKey(keyData);}
@@ -1113,10 +1139,10 @@ internal sealed class Planning28Agenda:UserControl {
    foreach(object raw in Items(ev.ContainsKey("dates")?ev["dates"]:null)){
     DateTime day;if(!DateTime.TryParseExact(Convert.ToString(raw),"yyyy-MM-dd",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out day))continue;
     if(day<first||day>=first.AddDays(28))continue;
-    entries.Add(new Entry{Day=day,Title=String.IsNullOrWhiteSpace(title)?"Événement sans intitulé":title,Start=start,Hours=String.IsNullOrEmpty(start)||String.IsNullOrEmpty(end)?"Horaire non renseigné":start=="00:00"&&end=="00:00"?"Toute la journée":start+" – "+end,Unavailable=ev.ContainsKey("indispo")&&Convert.ToBoolean(ev["indispo"])});
+    entries.Add(new Entry{Day=day,Title=String.IsNullOrWhiteSpace(title)?"Événement sans intitulé":title,Start=start,Hours=String.IsNullOrEmpty(start)||String.IsNullOrEmpty(end)?"Horaire non renseigné":start=="00:00"&&end=="00:00"?"Toute la journée":start+" – "+end,Unavailable=ev.ContainsKey("indispo")&&Convert.ToBoolean(ev["indispo"]),SourceOnly=ev.ContainsKey("sourceOnly")&&Convert.ToBoolean(ev["sourceOnly"])});
    }
   }
-  entries.Sort((a,b)=>{int day=a.Day.CompareTo(b.Day);return day!=0?day:String.CompareOrdinal(a.Start,b.Start);});foreach(var e in entries){List<Entry> list;if(!dayEntries.TryGetValue(e.Day,out list)){list=new List<Entry>();dayEntries.Add(e.Day,list);}list.Add(e);}
+  entries.Sort((a,b)=>{int day=a.Day.CompareTo(b.Day);return day!=0?day:a.SourceOnly!=b.SourceOnly?(a.SourceOnly?-1:1):String.CompareOrdinal(a.Start,b.Start);});foreach(var e in entries){List<Entry> list;if(!dayEntries.TryGetValue(e.Day,out list)){list=new List<Entry>();dayEntries.Add(e.Day,list);}list.Add(e);}
   detail.Dock=DockStyle.Bottom;detail.Height=P(86);detail.Multiline=true;detail.ReadOnly=true;detail.ScrollBars=ScrollBars.Vertical;detail.BackColor=PremiumTheme.Background(PremiumTheme.Canvas);detail.BorderStyle=BorderStyle.None;detail.ForeColor=PremiumTheme.Text(PremiumTheme.Ink);detail.AccessibleName="D\u00e9tails du jour s\u00e9lectionn\u00e9";detail.TabStop=true;detail.Font=F(10);
   detail.Text="Cliquez sur un événement pour lire son intitulé complet, ou sur une date pour voir tout ce qui est prévu ce jour-là.";
   canvas.Dock=DockStyle.Fill;canvas.BackColor=PremiumTheme.Background(PremiumTheme.Surface);canvas.Paint+=PaintPlanning;canvas.MouseClick+=SelectEntry;canvas.MouseMove+=HoverEntry;
@@ -1147,7 +1173,7 @@ internal sealed class Planning28Agenda:UserControl {
    int contentTop=HasConflict(first.AddDays(index))||unverifiedDays.Contains(first.AddDays(index))?P(42):P(27);
    int available=Math.Max(0,cell.Height-contentTop-3),count=Math.Min(events.Count,available/P(21));
    int reserved=count<events.Count?P(16):0;while(count>0&&(available-reserved)/count<P(21)){count--;reserved=P(16);}
-   int cardHeight=count>0?Math.Min(P(100),(available-reserved)/count):0;
+   if(count==0&&events.Count>0&&events[0].SourceOnly&&available>=P(17)){count=1;reserved=0;}int cardHeight=count>0?Math.Min(P(100),(available-reserved)/count):0;
    for(int i=0;i<count;i++)events[i].Bounds=new Rectangle(cell.X+4,cell.Y+contentTop+i*cardHeight,Math.Max(1,cell.Width-8),Math.Max(1,cardHeight-3));
   }
   canvas.Invalidate();
@@ -1170,40 +1196,40 @@ internal sealed class Planning28Agenda:UserControl {
     var events=ForDay(date);int visible=0;
     foreach(var entry in events){
      if(entry.Bounds.IsEmpty)continue;visible++;
-     Color color=PremiumTheme.Background(entry.Unavailable?Color.FromArgb(252,232,230):PremiumTheme.Soft);
+     Color color=PremiumTheme.Background(entry.SourceOnly?Color.FromArgb(255,235,199):entry.Unavailable?Color.FromArgb(252,232,230):PremiumTheme.Soft);
      using(var brush=new SolidBrush(color))using(var shape=VisualShape.Round(entry.Bounds,5))g.FillPath(brush,shape);
-     using(var brush=new SolidBrush(entry.Unavailable?Color.FromArgb(217,48,37):Color.FromArgb(26,115,232)))g.FillRectangle(brush,entry.Bounds.X,entry.Bounds.Y,3,entry.Bounds.Height);
+     using(var brush=new SolidBrush(entry.SourceOnly?Color.FromArgb(188,108,0):entry.Unavailable?Color.FromArgb(217,48,37):Color.FromArgb(26,115,232)))g.FillRectangle(brush,entry.Bounds.X,entry.Bounds.Y,3,entry.Bounds.Height);
      if(entry==selected)using(Pen pen=new Pen(SystemInformation.HighContrast?SystemColors.Highlight:Color.FromArgb(26,115,232),2))g.DrawRectangle(pen,entry.Bounds);
      Rectangle text=new Rectangle(entry.Bounds.X+P(5),entry.Bounds.Y+P(2),Math.Max(1,entry.Bounds.Width-P(9)),Math.Max(1,entry.Bounds.Height-P(4)));
      string hours=entry.Hours.Replace(" – ","–");if(TextRenderer.MeasureText(hours,hoursFont).Width>text.Width&&!String.IsNullOrWhiteSpace(entry.Start))hours=entry.Start;
      string visual=Regex.Replace(entry.Title.Replace("[SDIS-BOT]",""),@"\s+"," ").Trim();
-     if(text.Height<P(31)){TextRenderer.DrawText(g,visual,eventFont,text,PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter);}
+     if(text.Height<P(31)){if(entry.SourceOnly){string compact="Garde AGATT"+(events.Count>1?" +"+(events.Count-1):"");visual=TextRenderer.MeasureText(compact,eventFont).Width<=text.Width?compact:events.Count>1?"Garde +"+(events.Count-1):"Garde AGATT";}TextRenderer.DrawText(g,visual,eventFont,text,PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter);}
      else{TextRenderer.DrawText(g,hours,hoursFont,new Rectangle(text.X,text.Y,text.Width,P(15)),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);TextRenderer.DrawText(g,visual,eventFont,new Rectangle(text.X,text.Y+P(15),text.Width,Math.Max(1,text.Height-P(15))),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.WordBreak|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);}
     }
     if(!conflict&&unverifiedDays.Contains(date))TextRenderer.DrawText(g,"À vérifier",badgeFont,new Rectangle(cell.X+P(3),cell.Y+P(27),Math.Max(1,cell.Width-P(6)),P(17)),PremiumTheme.Text(PremiumTheme.Warning),TextFormatFlags.NoPrefix);if(events.Count==0&&cell.Height>=P(54))TextRenderer.DrawText(g,unverifiedDays.Contains(date)?"Non vérifié":ignoredDays.Contains(date)?"TMJ ignorée":source=="google"||source=="agatt"?"Aucun suivi":"Libre",eventFont,new Rectangle(cell.X+P(5),cell.Y+P(34),Math.Max(1,cell.Width-P(10)),P(20)),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
     if(conflict)using(Pen pen=new Pen(Color.FromArgb(234,134,0),2))g.DrawRectangle(pen,cell);
-    if(visible<events.Count&&cell.Height>=P(45))TextRenderer.DrawText(g,cell.Width>=P(115)?"+ "+(events.Count-visible)+" \u00e9v\u00e9nements":"+ "+(events.Count-visible),eventFont,new Rectangle(cell.X+P(4),Math.Max(cell.Y+P(27),cell.Bottom-P(20)),Math.Max(1,cell.Width-P(8)),P(18)),PremiumTheme.Text(PremiumTheme.AccentDeep),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+    if(visible<events.Count&&cell.Height>=P(45)&&!(visible==1&&events[0].SourceOnly&&events[0].Bounds.Bottom>=cell.Bottom-P(16)))TextRenderer.DrawText(g,cell.Width>=P(115)?"+ "+(events.Count-visible)+" \u00e9v\u00e9nements":"+ "+(events.Count-visible),eventFont,new Rectangle(cell.X+P(4),Math.Max(cell.Y+P(27),cell.Bottom-P(20)),Math.Max(1,cell.Width-P(8)),P(18)),PremiumTheme.Text(PremiumTheme.AccentDeep),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    }
   }
  }
  void SelectEntry(object sender,MouseEventArgs args){canvas.Focus();
   foreach(var entry in entries)if(!entry.Bounds.IsEmpty&&entry.Bounds.Contains(args.Location)){
-   selected=entry;selectedDay=entry.Day;detail.Text=ConflictText(entry.Day)+entry.Day.ToString("dddd dd MMMM yyyy",french)+"  •  "+entry.Hours+Environment.NewLine+(entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title;canvas.AccessibleDescription=detail.Text;canvas.Invalidate();return;
+   selected=entry;selectedDay=entry.Day;detail.Text=ConflictText(entry.Day)+entry.Day.ToString("dddd dd MMMM yyyy",french)+"  •  "+entry.Hours+Environment.NewLine+(entry.SourceOnly?"Source AGATT : ":entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title;canvas.AccessibleDescription=detail.Text;canvas.Invalidate();return;
   }
   for(int index=0;index<28;index++)if(days[index].Contains(args.Location)){SelectDay(first.AddDays(index));return;}
  }
  void SelectDay(DateTime day){
   selected=null;selectedDay=day;
-  var text=new StringBuilder(ConflictText(selectedDay)+selectedDay.ToString("dddd dd MMMM yyyy",french));
+  var text=new StringBuilder(selectedDay.ToString("dddd dd MMMM yyyy",french)+(HasConflict(selectedDay)?"  \u00b7  CONFLIT":""));
   var events=ForDay(selectedDay);
   if(unverifiedDays.Contains(selectedDay))text.Append(Environment.NewLine+"Date non vérifiée.");if(ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+"TMJ ignorée.");if(events.Count==0&&!unverifiedDays.Contains(selectedDay)&&!ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+(source=="google"||source=="agatt"?"Aucune occupation suivie.":"Aucun événement prévu."));
-  foreach(var entry in events)text.Append(Environment.NewLine+Environment.NewLine+entry.Hours+Environment.NewLine+(entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title);
+  foreach(var entry in events)text.Append(entry.SourceOnly?Environment.NewLine+"Source AGATT : "+entry.Hours+" \u00b7 "+entry.Title:Environment.NewLine+entry.Hours+" \u00b7 "+(entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title);
   detail.Text=text.ToString();canvas.AccessibleDescription=text.ToString();canvas.Invalidate();
  }
  string hovered="";
  void HoverEntry(object sender,MouseEventArgs args){
   string text="";
-  foreach(var entry in entries)if(!entry.Bounds.IsEmpty&&entry.Bounds.Contains(args.Location)){text=ConflictText(entry.Day)+entry.Hours+Environment.NewLine+(entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title;break;}
+  foreach(var entry in entries)if(!entry.Bounds.IsEmpty&&entry.Bounds.Contains(args.Location)){text=ConflictText(entry.Day)+entry.Hours+Environment.NewLine+(entry.SourceOnly?"Source AGATT : ":entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title;break;}
   if(String.IsNullOrEmpty(text))for(int index=0;index<28;index++)if(days[index].Contains(args.Location)&&HasConflict(first.AddDays(index))){text=ConflictText(first.AddDays(index))+"Cliquez sur la date pour voir tous les événements.";break;}
   if(text!=hovered){hovered=text;tooltip.SetToolTip(canvas,text);canvas.Cursor=String.IsNullOrEmpty(text)?Cursors.Default:Cursors.Hand;}
  }

@@ -15,21 +15,21 @@ function calendarMail(calendar,conflictDates=new Set()){
   const day=new Date(first);day.setUTCDate(first.getUTCDate()+index);
   const iso=day.toISOString().slice(0,10);
   const caption=new Intl.DateTimeFormat("fr-FR",{weekday:"short",day:"2-digit",month:"2-digit",timeZone:"UTC"}).format(day);
-  const events=calendar.events.filter(e=>Array.isArray(e.dates)&&e.dates.includes(iso)).sort((a,b)=>String(a.startTime||"").localeCompare(String(b.startTime||"")));
+  const events=calendar.events.filter(e=>Array.isArray(e.dates)&&e.dates.includes(iso)).sort((a,b)=>Number(b.sourceOnly===true)-Number(a.sourceOnly===true)||String(a.startTime||"").localeCompare(String(b.startTime||"")));
   const conflict=conflictDates.has(iso);
   const descriptions=events.map(e=>{
    const hours=e.startTime==="00:00"&&e.endTime==="00:00"?"Toute la journée":`${e.startTime||""} – ${e.endTime||""}`;
    const span=e.dates.length>1?`\nSur plusieurs jours : du ${dateFr(e.dates[0])} au ${dateFr(e.dates[e.dates.length-1])}`:"";
    const title=String(e.text||"Événement sans intitulé").replace(/\[SDIS-BOT\]|📅|❌/g,"").trim();
-   const short=e.indispo?(/^Garde\b/i.test(title)?"Garde":"Indispo"):(title.match(/\b(?:PSC|MAC SST|SST|GQS|EPI|SSIAP)\b/i)?.[0]||"Évén.");
-   return {unavailable:e.indispo,short,hours,text:`${hours}\n${title||"Événement sans intitulé"}${span}`};
+   const short=e.sourceOnly?"Garde AGATT":e.indispo?(/^Garde\b/i.test(title)?"Garde":"Indispo"):(title.match(/\b(?:PSC|MAC SST|SST|GQS|EPI|SSIAP)\b/i)?.[0]||"Évén.");
+   return {sourceOnly:e.sourceOnly===true,unavailable:e.indispo,short,hours,text:`${hours}\n${title||"Événement sans intitulé"}${span}`};
   });
   text.push(`${caption}${conflict?" — CONFLIT":""}\n${descriptions.length?descriptions.map(e=>e.text).join("\n\n"):"Libre"}`);
-  if(descriptions.length)details.push(`<div style="margin-top:16px"><strong>${escapeHtml(caption)}${conflict?" — CONFLIT":""}</strong>${descriptions.map(e=>`<div style="margin-top:4px;padding:10px 12px;border-radius:8px;background:${e.unavailable?"#fce8e6":"#d2e3fc"}">${escapeHtml(e.text).replace(/\n/g,"<br>")}</div>`).join("")}</div>`);
+  if(descriptions.length)details.push(`<div style="margin-top:16px"><strong>${escapeHtml(caption)}${conflict?" — CONFLIT":""}</strong>${descriptions.map(e=>`<div style="margin-top:4px;padding:10px 12px;border-radius:8px;background:${e.sourceOnly?"#ffebc7":e.unavailable?"#fce8e6":"#d2e3fc"}">${escapeHtml(e.text).replace(/\n/g,"<br>")}</div>`).join("")}</div>`);
   const badges=descriptions.map(e=>{
-   const color=e.unavailable?"#d93025":"#1a73e8";
+   const color=e.sourceOnly?"#bc6c00":e.unavailable?"#d93025":"#1a73e8";
    const short=escapeHtml(e.short);
-   return `<div class="event" style="margin-top:6px;padding:6px;background:${e.unavailable?"#fce8e6":"#d2e3fc"};border-left:3px solid ${color}"><div class="event-full"><strong>${escapeHtml(e.short)}</strong><br>${escapeHtml(e.hours)}</div><div class="event-short" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${short}</div></div>`;
+   return `<div class="event" style="margin-top:6px;padding:6px;background:${e.sourceOnly?"#ffebc7":e.unavailable?"#fce8e6":"#d2e3fc"};border-left:3px solid ${color}"><div class="event-full"><strong>${escapeHtml(e.short)}</strong><br>${escapeHtml(e.hours)}</div><div class="event-short" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${short}</div></div>`;
   }).join("");
   days.push(`<td width="14%" valign="top" class="day" style="padding:6px;border:1px solid ${conflict?"#ea8600":"#dadce0"}"><strong class="date" style="font-size:12px">${escapeHtml(caption)}</strong>${conflict?'<div class="conflict" style="color:#a44700;font-weight:bold">CONFLIT</div>':""}${badges||'<div class="free" style="margin-top:6px;color:#666">Libre</div>'}</td>`);
  }
