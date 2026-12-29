@@ -1,0 +1,48 @@
+$ErrorActionPreference='Stop'
+$root=Split-Path $PSScriptRoot -Parent
+if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated fixture only'}
+Add-Type -AssemblyName System.Windows.Forms,System.Drawing,System.Web.Extensions
+[Windows.Forms.Application]::EnableVisualStyles()
+$assembly=[Reflection.Assembly]::LoadFile("$root\SDIS-Collegues.exe")
+$type=$assembly.GetType('MainForm');$flags=[Reflection.BindingFlags]'Instance,NonPublic';$sf=[Reflection.BindingFlags]'Static,Public,NonPublic'
+$type.GetField('SyntheticDpi',$sf).SetValue($null,$true)
+function Assert($cond,[string]$message){if(!$cond){throw $message}}
+function Descendants($control){foreach($c in $control.Controls){$c;Descendants $c}}
+foreach($scale in @(1.0,1.25,1.5,2.0)){
+ $type.GetField('PreviewScale',$sf).SetValue($null,[single]$scale)
+ $form=[Activator]::CreateInstance($type,[object[]]@($true,$true));$form.Opacity=0
+ try{
+  $form.PreviewDesign('nominal');$form.Show();[Windows.Forms.Application]::DoEvents()
+  $button=$type.GetField('modeButton',$flags).GetValue($form)
+  Assert ($button.Visible -and $button.Enabled) 'Mode shortcut not discoverable'
+  foreach($name in @('agattBadge','googleBadge','dendreoBadge')){
+   $badge=$type.GetField($name,$flags).GetValue($form)
+   Assert ($badge.VerifiedIcon -and $badge.AccessibleDescription.Length -gt 0 -and $badge.Text.Length -gt 0) 'Verified icon is not accessible'
+  }
+  $script:done=$false;$script:errorMessage=$null;$timer=[Windows.Forms.Timer]::new();$timer.Interval=120
+  $timer.add_Tick({
+   $dialog=@([Windows.Forms.Application]::OpenForms|Where-Object {$_ -ne $form -and $_.Text -like 'Param*tres Assistant Planning'})|Select-Object -First 1
+   if(!$dialog){return}
+   $timer.Stop();$dialog.Opacity=0
+   try{
+    $controls=@(Descendants $dialog)
+    $source=@($controls|Where-Object Text -eq 'AGATT : source obligatoire')
+    Assert ($source.Count -eq 1 -and $source[0] -is [Windows.Forms.Label]) 'AGATT must be a non-interactive required source'
+    $radios=@($controls|Where-Object {$_ -is [Windows.Forms.RadioButton] -and $_.Text -in @('Google Agenda uniquement','Dendreo uniquement','Google Agenda et Dendreo')})
+    Assert ($radios.Count -eq 3) 'Three destination choices missing'
+    $de=@($controls|Where-Object AccessibleName -eq 'Adresse Dendreo')[0]
+    Assert ($null -ne $de) 'Dendreo address field missing'
+    foreach($choice in $radios){
+     $choice.Checked=$true;[Windows.Forms.Application]::DoEvents()
+     Assert (@($radios|Where-Object Checked).Count -eq 1) 'Must select exactly one mode'
+     Assert ($de.Enabled -eq ($choice.Text -ne 'Google Agenda uniquement')) 'Disabled Dendreo control does not follow selected mode'
+    }
+    $script:done=$true
+   }catch{$script:errorMessage=$_.Exception.Message}finally{$dialog.DialogResult=[Windows.Forms.DialogResult]::Cancel;$dialog.Close()}
+  })
+  $timer.Start()
+  try{$button.PerformClick()}finally{$timer.Stop();$timer.Dispose()}
+  Assert ($script:done -and !$script:errorMessage) ("Mode shortcut and settings failed: "+$script:errorMessage)
+  "PASS native mode shortcut, required source, three mutually exclusive destination choices, conditional address, accessible checks: scale $scale"
+ }finally{$form.Close();$form.Dispose()}
+}
