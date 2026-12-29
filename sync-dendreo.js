@@ -47,8 +47,8 @@ function dutyDate(ev) {
 async function getGuardDates(config) {
  const shared=safety.verifiedSnapshot(readExecutionSnapshot(),process.env.SDIS_RUN_ID),user=runtime.config();
  if(shared.agentId!==user.agentId||!Array.isArray(shared.observedIds)||!Array.isArray(shared.planning.guards))throw new Error("Source AGATT de cette execution non verifiee pour Dendreo.");
- const tmjOnly=new Set((shared.tmjOnlyDates||[]).map(safety.isoDate));
- if(shared.planning.guards.some(g=>tmjOnly.has(safety.isoDate(g.date))||!String(g.id||"").startsWith(user.agentId+"_")||!shared.observedIds.includes(g.id)||!safety.insideWindow([g.date],shared.guardWindow,false)||!g.shift||!["24h","12h_jour","12h_nuit"].includes(g.shift.kind)))throw new Error("Gardes AGATT incoherentes pour Dendreo.");
+ const evidence=safety.observedEvidence(shared,user.agentId),tmjOnly=new Set((shared.tmjOnlyDates||[]).map(safety.isoDate));
+ if(shared.planning.guards.some(g=>tmjOnly.has(safety.isoDate(g.date))||!String(g.id||"").startsWith(user.agentId+"_")||!evidence.ids.has(g.id)||safety.isoDate(g.date)!==safety.sourceCellDate(g.id,user.agentId)||!safety.insideWindow([g.date],shared.guardWindow,false)||!g.shift||!["24h","12h_jour","12h_nuit"].includes(g.shift.kind)))throw new Error("Gardes AGATT incoherentes pour Dendreo.");
  const repos=user.reposCompensatoire===true;
  if(shared.planning.reposCompensatoire!==repos)throw new Error("Parametres de repos modifies pendant la lecture. Relancez la synchronisation.");
  const expected=planningModel.expectedDendreoSlots(shared.planning.guards,repos);

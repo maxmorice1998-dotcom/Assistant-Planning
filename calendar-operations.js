@@ -8,13 +8,30 @@ function assertOwned(existing,agattId){
 function stamp(existing){return {headers:{"If-Match":existing.etag}};}
 function httpCode(error){return Number(error?.response?.status||error?.code||0);}
 function stableEventId(agattId,generation=0){return "agatt"+crypto.createHash("sha256").update(generation?String(agattId)+":"+generation:String(agattId)).digest("hex");}
-function comparableTime(value){return String(value||"").slice(0,19);}
+const formatters=new Map();
+function comparableTime(value,zone){
+ const raw=String(value?.dateTime||"");
+ if(!raw)return "";
+ if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/.test(raw))return null;
+ if(!/(?:Z|[+-]\d{2}:\d{2})$/.test(raw))return value.timeZone&&value.timeZone!==zone?null:raw.slice(0,19);
+ const instant=new Date(raw);if(!Number.isFinite(instant.getTime()))return null;
+ try{
+  let fmt=formatters.get(zone);
+  if(!fmt){fmt=new Intl.DateTimeFormat("en-CA",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"});formatters.set(zone,fmt);}
+  const p=Object.fromEntries(fmt.formatToParts(instant).map(x=>[x.type,x.value]));
+  return p.year+"-"+p.month+"-"+p.day+"T"+p.hour+":"+p.minute+":"+p.second;
+ }catch{return null;}
+}
+function sameTime(actual,desired){
+ const zone=desired?.timeZone||"Europe/Paris",a=comparableTime(actual,zone),b=comparableTime(desired,zone);
+ return a!==null&&b!==null&&a===b;
+}
 function sameManaged(actual,body){
- if(!actual||identity(actual)!==identity(body))return false;
+ if(!actual||actual.status==="cancelled"||identity(actual)!==identity(body))return false;
  const a=actual.extendedProperties?.private||{},b=body.extendedProperties?.private||{};
  return actual.summary===body.summary&&String(actual.colorId||"")===String(body.colorId||"")&&String(actual.description||"").replace(/\\r\\n|\r\n/g,"\n")===String(body.description||"").replace(/\\r\\n|\r\n/g,"\n")
  &&String(actual.start?.date||"")===String(body.start?.date||"")&&String(actual.end?.date||"")===String(body.end?.date||"")
- &&comparableTime(actual.start?.dateTime)===comparableTime(body.start?.dateTime)&&comparableTime(actual.end?.dateTime)===comparableTime(body.end?.dateTime)
+ &&sameTime(actual.start,body.start)&&sameTime(actual.end,body.end)
  &&["agattCode","agattShift","agattStart","agattEnd"].every(k=>String(a[k]||"")===String(b[k]||""));
 }
 async function readVerified(api,calendarId,eventId,body){

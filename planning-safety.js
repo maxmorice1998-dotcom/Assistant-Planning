@@ -46,6 +46,22 @@ function verifiedSnapshot(snapshot,runId,now=Date.now()) {
      !Number.isFinite(stamp)||stamp>now+30000||now-stamp>30*60*1000||!Array.isArray(snapshot?.planning?.guards))throw new Error("Source AGATT de cette execution non verifiee : aucune modification Dendreo.");
   return snapshot;
 }
+function sourceCellDate(id,agent){
+ if(typeof id!=="string"||!/^p\d+$/.test(agent||""))return null;
+ const match=/^(p\d+)_(\d{8})(?:_[A-Z0-9]+_\d+)?$/.exec(id);
+ return match&&match[1]===agent?isoDate(match[2]):null;
+}
+function observedEvidence(snapshot,agent){
+ if(!Array.isArray(snapshot?.observedDates)||!Array.isArray(snapshot?.observedIds))throw new Error("Perimetre des dates AGATT non verifie.");
+ const dates=new Set(snapshot.observedDates.map(isoDate)),ids=new Set(snapshot.observedIds);
+ const uncertain=new Set((snapshot.uncertainDates||[]).map(isoDate)),tmjOnly=new Set((snapshot.tmjOnlyDates||[]).map(isoDate));
+ if(dates.has(null)||[...dates].some(d=>!insideWindow([d],snapshot.guardWindow,false)))throw new Error("Dates observees AGATT hors perimetre.");
+ for(const id of ids){
+  const date=sourceCellDate(id,agent);
+  if(!date||!dates.has(date)||uncertain.has(date)||tmjOnly.has(date))throw new Error("Cellule AGATT sans preuve de lecture pour sa date.");
+ }
+ return {dates,ids};
+}
 function completeYearView({selected,year,monthCount,agentCells,agentDates}) {
  if(String(selected)!==String(year)||Number(monthCount)!==12||!Array.isArray(agentDates)||Number(agentCells)!==agentDates.length)return false;
  const y=Number(year);
@@ -84,7 +100,7 @@ function resolveOccupations(cell,details) {
  if(!known.length)return {entries:[],uncertain:shown.length>0};
  if(!Array.isArray(details)||!details.length)return {entries:[],uncertain:true};
  const rows=[];
- if(details.length===1&&shown.length===1){const explicit=knownCode(details[0].code); if(explicit&&explicit!==known[0])return {entries:[],uncertain:true};rows.push({...details[0],code:known[0]});}
+ if(details.length===1&&shown.length===1){const explicit=knownCode(details[0].code); if(String(details[0].code||"").trim()&&explicit!==known[0])return {entries:[],uncertain:true};rows.push({...details[0],code:known[0]});}
  else {
   let tmjRows=0;
   for(const detail of details){
@@ -95,7 +111,7 @@ function resolveOccupations(cell,details) {
      if(!isTmj||!/^00[:h]00\s*[-–—]\s*00[:h]00$/i.test(String(detail.hours||"").trim()))return {entries:[],uncertain:true};
      tmjRows++;continue;
     }
-    if(!String(detail.code||"").trim())return {entries:[],uncertain:true};continue;
+    const label=String(detail.code||"").trim().toUpperCase().replace(/\s+/g," ");if(!label||!shown.some(x=>String(x).trim().toUpperCase().replace(/\s+/g," ")===label))return {entries:[],uncertain:true};continue;
    }
    if(!known.includes(code))return {entries:[],uncertain:true};
    rows.push({...detail,code});
@@ -115,4 +131,4 @@ function monthlyTotals(entries) {
  for(const entry of entries||[]){const d=isoDate(entry.date);if(!d||!entry.shift||!Number.isFinite(entry.shift.minutes))continue;const month=d.slice(0,7);if(!out[month])out[month]={month,guards:0,plannedMinutes:0,occupations:0};const value=out[month];value.occupations++;if(entry.type==="GARDE"){value.guards++;value.plannedMinutes+=entry.shift.minutes;}}
  return Object.values(out).sort((a,b)=>a.month.localeCompare(b.month));
 }
-module.exports={knownCode,cellCodes,tmjCode,tmjOnly,tmjPresent,tmjCleanupDates,resolveOccupations,monthlyTotals,AGATT_HOST,AUTH_HOST,AGATT_URL,TRUSTED_AGATT_HOSTS,classifyShift,isoDate,nextDay,eventTimes,insideWindow,verifiedSnapshot,completeYearView,retryablePreflight};
+module.exports={knownCode,cellCodes,tmjCode,tmjOnly,tmjPresent,tmjCleanupDates,resolveOccupations,monthlyTotals,AGATT_HOST,AUTH_HOST,AGATT_URL,TRUSTED_AGATT_HOSTS,classifyShift,isoDate,nextDay,eventTimes,insideWindow,verifiedSnapshot,sourceCellDate,observedEvidence,completeYearView,retryablePreflight};

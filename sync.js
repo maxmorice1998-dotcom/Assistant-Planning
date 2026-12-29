@@ -20,15 +20,15 @@ let calendar=null,CALENDAR_ID=null;
 function googleSnapshot(snapshot,agent,runId,now=Date.now()){
  const source=safety.verifiedSnapshot(snapshot,runId,now);
  if(source.agentId!==agent||!Array.isArray(source.observedIds)||!Array.isArray(source.planning?.entries))throw new Error("Source AGATT de cette execution non verifiee pour Google.");
- const window=source.guardWindow,observedIds=new Set(source.observedIds);
+ const window=source.guardWindow,evidence=safety.observedEvidence(source,agent),observedIds=evidence.ids;
  const uncertain=new Set((source.uncertainDates||[]).map(safety.isoDate));
  const tmjOnlyDates=new Set((source.tmjOnlyDates||[]).map(safety.isoDate)),tmjDates=new Set((source.tmjDates||[]).map(safety.isoDate));
- const observedDates=new Set((source.observedDates||[]).map(safety.isoDate));
+ const observedDates=evidence.dates;
  if([...tmjOnlyDates].some(d=>!d||!tmjDates.has(d))||[...tmjDates].some(d=>!d||!observedDates.has(d)||!safety.insideWindow([d],window,false)))throw new Error("Perimetre TMJ non verifie.");
  const protectedDates=safety.tmjCleanupDates(source);
  if((!observedIds.size&&!tmjOnlyDates.size)||[...observedIds].some(id=>!String(id).startsWith(agent+"_")||!safety.isoDate(getRawDateFromAgattId(id))||(uncertain.has(safety.isoDate(getRawDateFromAgattId(id)))||tmjOnlyDates.has(safety.isoDate(getRawDateFromAgattId(id))))))throw new Error("Perimetre AGATT non valide pour Google.");
  const entries=source.planning.entries;
- if(entries.some(entry=>!String(entry.id||"").startsWith(agent+"_")||!observedIds.has(entry.id)||!dateInActiveWindow(getRawDateFromAgattId(entry.id),window)||!entry.shift||!safety.knownCode(entry.text)))throw new Error("Donnees AGATT incoherentes pour Google.");
+ if(entries.some(entry=>!String(entry.id||"").startsWith(agent+"_")||!observedIds.has(entry.id)||safety.isoDate(entry.date)!==safety.sourceCellDate(entry.id,agent)||!dateInActiveWindow(getRawDateFromAgattId(entry.id),window)||!entry.shift||!safety.knownCode(entry.text)))throw new Error("Donnees AGATT incoherentes pour Google.");
  return {planning:{...source.planning,google:entries.filter(item=>item.google)},window,observedIds,protectedDates};
 }
 function configureGoogle(){
@@ -339,7 +339,7 @@ function eventTouchesTmjProtection(event,protectedDates){
  return [...protectedDates].some(day=>day>=first&&(endExclusive?day<last:day<=last));
 }
 async function syncGoogle(planning,window,observedIds,protectedDates=new Set()){ configureGoogle(); CALENDAR_ID = await runtime.resolveCalendarId(calendar);
-    const existingEvents = (await getExistingEvents(window)).filter(ev=>googleOps.identity(ev).startsWith(AGENT_ID+"_")); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
+    const existingEvents = (await getExistingEvents(window)).filter(ev=>ev.status!=="cancelled"&&googleOps.identity(ev).startsWith(AGENT_ID+"_")); for(const event of existingEvents){const id=event.extendedProperties?.private?.agattId; if(id&&String(id).split("_").length>2&&observedIds.has(String(id).split("_").slice(0,2).join("_")))observedIds.add(id);}
 
     const protectedRoots=new Set(existingEvents.filter(event=>eventTouchesTmjProtection(event,protectedDates)).map(event=>getRawDateFromAgattId(event.extendedProperties?.private?.agattId)));
     const oldGuardDates = existingEvents
