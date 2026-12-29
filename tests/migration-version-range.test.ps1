@@ -1,10 +1,10 @@
-﻿
+
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot -Parent
 if(!(Test-Path -LiteralPath (Join-Path $root 'DEV_ONLY'))){throw 'Isolated test only'}
 $f=Join-Path $root ('.migration-version-test-'+[guid]::NewGuid().ToString('N'));New-Item -ItemType Directory -Path $f|Out-Null
 $compiler=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-foreach($target in @('1.0.72','1.0.73')){
+foreach($target in @('1.0.72','1.0.73','1.0.74')){
  $src=Join-Path $f ($target+'.cs');$out=Join-Path $f ($target+'.dll')
  $code='internal static class MigrationRelease { public const string Version="'+$target+'"; public const string PackageSha256="fixture"; public const long PackageSize=1L; }'
  [IO.File]::WriteAllText($src,$code,[Text.UTF8Encoding]::new($false))
