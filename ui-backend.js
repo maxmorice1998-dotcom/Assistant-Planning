@@ -152,7 +152,16 @@ async function checkConnections(cfg,profile,useGoogle,useDendreo,skipVerified=[]
 }
 async function withSettingsLock(req){
  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");
- let guard;try{guard=operation.create(lock,"settings");}catch(e){return {ok:false,message:e?.code==="LOCK_ACTIVE"?operation.busyMessage(lock,"sync"):"Impossible de préparer la connexion. Réessayez."};}
+  const updateLock=rt.dataPath("update.lock"),deadline=Date.now()+90000;
+ let guard;
+ for(;;){
+  operation.ensureAvailable(updateLock,"update");
+  try{guard=operation.create(lock,"settings");break;}catch(e){
+   if(e?.code!=="LOCK_ACTIVE")return {ok:false,message:"Impossible de préparer la connexion. Réessayez."};
+   if(operation.read(lock)?.type!=="status"||operation.workerActive(lock)||Date.now()>=deadline)return {ok:false,message:operation.busyMessage(lock,"sync")};
+   await new Promise(resolve=>setTimeout(resolve,150));
+  }
+ }
  try{operation.ensureAvailable(rt.dataPath("update.lock"),"update");return await dispatch(req,guard);}
  finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
 }

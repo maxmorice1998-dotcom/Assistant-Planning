@@ -70,11 +70,11 @@ function bridge(mode,input){
  if(result.error||result.status!==0)throw new Error("Protection Windows indisponible pour ce profil.");
  return result.stdout;
 }
-function saveSecret(name,value){
+function saveSecret(name,value,options={}){
  initialize();
  if(name==="google-token"){
   const incoming=parseJson(value);let previous={};
-  if(hasSecret(name)){try{previous=parseJson(secret(name));}catch{} }
+  if(!options.replace&&hasSecret(name)){try{previous=parseJson(secret(name));}catch{} }
   value=JSON.stringify({...mergeOAuthTokens(previous,incoming),_oauthClientId:readProgramJson("google-oauth-config.json",{}).clientId});
  }
  const encrypted=bridge("--protect",value);

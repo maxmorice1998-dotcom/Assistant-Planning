@@ -67,7 +67,17 @@ function waitCode(server,state,exchange){
 }
 function authFailure(error){const status=error&&error.response&&error.response.status;const body=JSON.stringify(error&&error.response&&error.response.data||"");const text=String(error&&error.message||"");return status===401||status===403||/invalid_grant|unauthorized_client|access_denied|revoked|invalid_token|Reconnecter Google/i.test(text+body);}
 function networkFailure(error){const status=error&&error.response&&error.response.status;return !status||/ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|network/i.test(String(error&&error.message||""));}
-async function listCalendars(api){const out=[];let pageToken;do{const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,maxResults:250,pageToken});out.push(...(r.data.items||[]));pageToken=r.data.nextPageToken;}while(pageToken);return out;}
+async function listCalendars(api){
+ const out=[],seen=new Set();let pageToken;
+ do{
+  const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,maxResults:250,pageToken});
+  if(!r?.data||r.data.items!=null&&!Array.isArray(r.data.items))throw new Error("Liste des calendriers Google invalide.");
+  out.push(...(r.data.items||[]).filter(x=>x&&(!x.accessRole||["writer","owner"].includes(x.accessRole))));
+  pageToken=r.data.nextPageToken;
+  if(pageToken){if(typeof pageToken!=="string"||seen.has(pageToken)||seen.size>=100)throw new Error("Pagination des calendriers Google invalide.");seen.add(pageToken);}
+ }while(pageToken);
+ return out;
+}
 async function accountEmail(auth){const r=await google.oauth2({version:"v2",auth}).userinfo.get();const email=String(r.data&&r.data.email||"").trim();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error("Adresse Google indisponible. Reconnecter Google.");return email;}
 async function grantedScopes(auth,credentials){
  const value=credentials||auth.credentials||{};
@@ -87,7 +97,20 @@ async function needsConsent(auth){
  try{const saved=rt.token();auth.setCredentials(saved);const granted=await hasGmailSendScope(auth,saved);return granted!==true;}catch{return true;}
 }
 function saveAccountEmail(email){const cfg=rt.config();rt.writeJson("colleague-config.json",{...cfg,googleEmail:email});const alert=rt.alert();rt.writeJson("alert.json",{...alert,smtpUser:email,to:email});}
-async function ensureCalendar(auth,cfg,allowCreate){const api=google.calendar({version:"v3",auth}),saved=rt.readJson("google-calendar.json",{});if(saved.calendarId){try{const savedCalendar=await api.calendars.get({calendarId:saved.calendarId});if(String(savedCalendar.data.description||"").includes(cfg.calendarMarker))return {calendarId:saved.calendarId,created:false,pendingCreate:false};}catch(error){if(authFailure(error))throw new Error("Reconnecter Google.");if(!networkFailure(error))throw error;}}const matches=(await listCalendars(api)).filter(x=>String(x.description||"").includes(cfg.calendarMarker));if(matches.length>1)throw new Error("Plusieurs calendriers SDIS-BOT : choisissez le bon calendrier avant de synchroniser.");const existing=matches[0];if(existing&&existing.id){rt.writeJson("google-calendar.json",{calendarId:existing.id,summary:existing.summary});return {calendarId:existing.id,created:false,pendingCreate:false};}if(!allowCreate)return {calendarId:"",created:false,pendingCreate:true};const created=await api.calendars.insert({requestBody:{summary:cfg.calendarSummary,description:`${cfg.calendarMarker} Calendrier gere par SDIS-BOT`,timeZone:"Europe/Paris"}});rt.writeJson("google-calendar.json",{calendarId:created.data.id,summary:created.data.summary});return {calendarId:created.data.id,created:true,pendingCreate:false};}
+async function ensureCalendar(auth,cfg,allowCreate,preferSaved=true){
+ const api=google.calendar({version:"v3",auth}),saved=rt.readJson("google-calendar.json",{});
+ // The old ID may belong to another account, or have been deleted. Resolve only
+ // from the current account's fresh list of writable calendars.
+ const matches=[...new Map((await listCalendars(api)).filter(x=>typeof x.id==="string"&&x.id.trim()&&String(x.description||"").includes(cfg.calendarMarker)).map(x=>[x.id,x])).values()];
+ const selected=preferSaved?matches.find(x=>x.id===saved.calendarId):null;
+ if(!selected&&matches.length>1)throw new Error("Plusieurs calendriers SDIS-BOT : choisissez le bon calendrier avant de synchroniser.");
+ const existing=selected||matches[0];
+ if(existing){rt.writeJson("google-calendar.json",{calendarId:existing.id,summary:existing.summary});return {calendarId:existing.id,created:false,pendingCreate:false};}
+ if(!allowCreate)return {calendarId:"",created:false,pendingCreate:true};
+ const created=await api.calendars.insert({requestBody:{summary:cfg.calendarSummary,description:cfg.calendarMarker+" Calendrier gere par SDIS-BOT",timeZone:"Europe/Paris"}});
+ if(typeof created?.data?.id!=="string"||!created.data.id.trim())throw new Error("Creation du calendrier Google non confirmee.");
+ rt.writeJson("google-calendar.json",{calendarId:created.data.id,summary:created.data.summary});return {calendarId:created.data.id,created:true,pendingCreate:false};
+}
 function tokenExchangeDiagnostic(error,meta){const data=error&&error.response&&error.response.data||{};const allowed=/^(invalid_client|invalid_grant|redirect_uri_mismatch|unauthorized_client|access_denied|invalid_request|invalid_scope)$/i;const oauthError=String(data.error||"");const status=Number(error&&error.response&&error.response.status);const diagnostic={stage:"token_exchange",httpStatus:Number.isInteger(status)&&status>=100&&status<=599?status:null,oauthError:allowed.test(oauthError)?oauthError:"",errorDescription:data.error_description?"[omitted]":"",codePresent:Boolean(meta&&meta.code),codeVerifierPresent:Boolean(meta&&meta.codeVerifier),codeVerifierLength:meta&&meta.codeVerifier?String(meta.codeVerifier).length:0,clientIdPresent:Boolean(meta&&meta.clientId),clientAuthentication:"ClientSecretPost"};try{rt.writeJson("google-oauth-diagnostic.json",diagnostic);}catch{}return diagnostic;}
 async function connectGoogle(options={}){
  const startedAt=Date.now();oauthLog("OAuth clic recu");
@@ -107,19 +130,19 @@ async function connectGoogle(options={}){
    let tokens;
    try{tokens=(await auth.getToken({code,codeVerifier:pkce.codeVerifier,redirect_uri:redirect})).tokens;}
    catch(error){tokenExchangeDiagnostic(error,{code,codeVerifier:pkce.codeVerifier,clientId:cfg.clientId,redirectUri:redirect});throw new Error("Google n\u2019a pas pu terminer la connexion. Reessayez.");}
-   if(!tokens.refresh_token&&rt.hasSecret("google-token")){try{tokens.refresh_token=rt.token().refresh_token;}catch{}}
+   // Never attach an old account refresh token to a newly authorized access token.
    if(!tokens.refresh_token)throw new Error("Google n\u2019a pas confirme l\u2019acces durable. Cliquez a nouveau sur Connecter Google.");
    auth.setCredentials(tokens);
    const granted=deployment.sendsMail(rt.config())?await requireGmailSendScope(auth,tokens):await grantedScopes(auth,tokens).catch(()=>null);
    if(granted instanceof Set)tokens.scope=[...granted].join(" ");
    const email=await accountEmail(auth);
-   const calendar=await ensureCalendar(auth,cfg,true);
-   rt.saveSecret("google-token",JSON.stringify(tokens));saveAccountEmail(email);
+   const previousEmail=String(rt.config().googleEmail||"").trim().toLowerCase(); const calendar=await ensureCalendar(auth,cfg,true,previousEmail===email.toLowerCase());
+   rt.saveSecret("google-token",JSON.stringify(tokens),{replace:true});saveAccountEmail(email);
    oauthLog("tokens valides et enregistres",(Date.now()-startedAt)+" ms");
    return {...calendar,email};
   });
   const authOptions={access_type:"offline",include_granted_scopes:true,scope:deployment.sendsMail(rt.config())?cfg.scopes:cfg.scopes.filter(s=>s!==GMAIL_SEND_SCOPE),state,code_challenge:pkce.codeChallenge,code_challenge_method:"S256"};
-  if(await needsConsent(auth))authOptions.prompt="consent";
+  waiting.promise.catch(()=>{}); authOptions.prompt="consent"; // explicit reconnection must obtain a fresh durable credential
   const authUrl=auth.generateAuthUrl(authOptions);
   oauthLog("URL Google generee",(Date.now()-startedAt)+" ms");
   const opened=await openBrowser(authUrl,options);

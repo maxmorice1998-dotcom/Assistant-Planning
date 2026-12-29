@@ -1,5 +1,6 @@
-# Assistant Planning 1.0.89
+# Assistant Planning 1.0.90
 
-- Une synchronisation manuelle ou automatique attend la fin d'une vérification de connexion déjà lancée (maximum 90 secondes). Les synchronisations, réglages et mises à jour concurrents restent protégés.
-- Un changement de mode conserve les adresses AGATT et Dendreo personnalisées si elles ne sont pas modifiées.
-- Des tests de régression couvrent les démarrages simultanés et les changements de mode.
+- Les réglages et connexions manuelles attendent la fin d'un contrôle passif déjà lancé, sans interrompre une synchronisation ou une mise à jour.
+- La reconnexion Google retrouve un calendrier accessible en écriture même si l'ancien calendrier a été supprimé ou appartient à un autre compte.
+- Une reconnexion explicite requiert des autorisations durables propres au compte actuellement choisi. Les anciens jetons ne sont pas mélangés aux nouveaux.
+- La sélection du calendrier refuse les listes ambiguës, les calendriers en lecture seule et la pagination invalide.
