@@ -53,15 +53,22 @@ function localRead(name,fallback){try{return rt.readJson(name,fallback);}catch{r
 async function safeConnection(fn){try{return await fn();}catch(e){return {connected:false,temporary:true,reconnect:false,reason:"temporary_error",message:safeDiagnostic(e?.message)};}}
 // Read persisted activity separately from portal checks. A simulation is never real history.
 function activityData(cfg,profile){
- const readErrors=[];
- const read=(name,fallback)=>{try{return rt.readJson(name,fallback);}catch{readErrors.push(name);return fallback;}};
- const historyRaw=read("sync-history.json",[]),dashboardRaw=read("planning-dashboard.json",{});
- const history=Array.isArray(historyRaw)?historyRaw.filter(r=>r&&r.dryRun!==true&&typeof r.ok==="boolean"&&Number.isFinite(Date.parse(r.time||""))).slice(0,30):[];
- if(!Array.isArray(historyRaw))readErrors.push("sync-history.json");
- const dashboard=dashboardRaw&&typeof dashboardRaw==="object"&&!Array.isArray(dashboardRaw)?dashboardRaw:{};
- if(dashboardRaw&&(!dashboardRaw||typeof dashboardRaw!=="object"||Array.isArray(dashboardRaw)))readErrors.push("planning-dashboard.json");
- const lastReal=read("last-real-sync.json",null),simulation=read("simulation-status.json",null);
- const actual=(r)=>r&&r.dryRun===false&&typeof r.ok==="boolean"&&Number.isFinite(Date.parse(r.time||""));
+ const readErrors=[],absent=Symbol("not stored");
+ const read=name=>{try{return rt.readJson(name,absent);}catch{readErrors.push(name);return absent;}};
+ const historyRaw=read("sync-history.json"),dashboardRaw=read("planning-dashboard.json");
+ const object=r=>r!==null&&typeof r==="object"&&!Array.isArray(r);
+ const valid=r=>object(r)&&typeof r.ok==="boolean"&&typeof r.time==="string"&&Number.isFinite(Date.parse(r.time))&&(r.status===undefined||(["success","partial","error"].includes(r.status)&&(r.status==="success")===r.ok));
+ const actual=r=>valid(r)&&r.dryRun===false;
+ const historic=r=>valid(r)&&(r.dryRun===false||r.dryRun===undefined);
+ const history=[];
+ if(Array.isArray(historyRaw)){for(const r of historyRaw){if(historic(r))history.push(r);else if(!(valid(r)&&r.dryRun===true))readErrors.push("sync-history.json");}}
+ else if(historyRaw!==absent)readErrors.push("sync-history.json");
+ history.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));history.splice(30);
+ const dashboard=object(dashboardRaw)?dashboardRaw:{};
+ if(dashboardRaw!==absent&&!object(dashboardRaw))readErrors.push("planning-dashboard.json");
+ const lastReal=read("last-real-sync.json"),simulation=read("simulation-status.json");
+ if(lastReal!==absent&&!actual(lastReal))readErrors.push("last-real-sync.json");
+ if(simulation!==absent&&!(actual(simulation)||(valid(simulation)&&simulation.dryRun===true)))readErrors.push("simulation-status.json");
  const candidates=[...(actual(lastReal)?[lastReal]:[]),...(actual(simulation)?[simulation]:[]),...history];
  candidates.sort((a,b)=>Date.parse(b.time)-Date.parse(a.time));
  const chosen=candidates[0]||null;
@@ -72,7 +79,7 @@ function activityData(cfg,profile){
   services:chosen.services||{},message:chosen.message||"",mailStatus:chosen.mailStatus||null,
   changes:(Array.isArray(chosen.changes)?chosen.changes:Array.isArray(chosen.results)?chosen.results.flatMap(r=>Array.isArray(r?.changes)?r.changes:[]):[]).filter(c=>c&&typeof c==="object").slice(0,150).map(c=>({service:c.service,operation:c.operation,date:c.date}))
  }:null;
- const activityUnavailable=!lastRun&&(readErrors.length>0||Boolean(lastReal)||Boolean(simulation&&simulation.dryRun!==true)||Boolean(dashboard.time));
+ const activityUnavailable=!lastRun&&(readErrors.length>0||Boolean(dashboard.time));
  return {ok:true,profile,setupRequired:!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail,reposCompensatoire:cfg.reposCompensatoire===true,lastRun,history,dashboard,activityUnavailable};
 }
 function pendingConnection(reason){return {connected:false,temporary:true,reconnect:false,reason};}
@@ -135,20 +142,25 @@ async function verifySavedBrowser(kind,cfg,manager){
 async function checkConnections(cfg,profile,useGoogle,useDendreo,skipVerified=[]){
  const off={connected:false,disabled:true},waiting=pendingConnection("operation_in_progress");
  const skip=new Set(Array.isArray(skipVerified)?skipVerified.filter(k=>['agatt','google','dendreo'].includes(k)):[]),skipped={skipped:true};
- const deferred={agattStatus:skip.has("agatt")?skipped:waiting,dendreoStatus:useDendreo?(skip.has("dendreo")?skipped:waiting):off,googleStatus:useGoogle?(skip.has("google")?skipped:waiting):off,statusDeferred:true};
- if(!profile.compatible)return {agattStatus:{connected:false,reason:"profile_pending"},dendreoStatus:useDendreo?{connected:false,reason:"profile_pending"}:off,googleStatus:useGoogle?{connected:false,reason:"profile_pending"}:off,statusDeferred:false};
+ const deferred=()=>({agattStatus:skip.has("agatt")?skipped:waiting,dendreoStatus:useDendreo?(skip.has("dendreo")?skipped:waiting):off,googleStatus:useGoogle?(skip.has("google")?skipped:waiting):off,statusDeferred:true,checkedCfg:cfg,checkedProfile:profile});
  const lock=rt.dataPath("sync.lock"),updateLock=rt.dataPath("update.lock"),op=require("./operation-lock");
  let guard;
  try{
   op.ensureAvailable(updateLock,"update");guard=op.create(lock,"status");op.ensureAvailable(updateLock,"update");
+  // Settings may have changed between the optimistic read and acquisition of the guard.
+  const latest=rt.config(),latestProfile=deployment.profile(latest);
+  if(JSON.stringify(cfg)!==JSON.stringify(latest))skip.clear();
+  cfg=latest;profile=latestProfile;useGoogle=deployment.usesGoogle(profile);useDendreo=deployment.usesDendreo(profile);
+  if(!profile.compatible)return {agattStatus:{connected:false,reason:"profile_pending"},dendreoStatus:useDendreo?{connected:false,reason:"profile_pending"}:off,googleStatus:useGoogle?{connected:false,reason:"profile_pending"}:off,statusDeferred:false,checkedCfg:cfg,checkedProfile:profile};
+  if(!cfg.profileConfigured&&!cfg.agentId&&!cfg.googleEmail)return {agattStatus:{connected:false},dendreoStatus:{connected:false},googleStatus:{connected:false},statusDeferred:false,checkedCfg:cfg,checkedProfile:profile};
   const manager=require("./browser-manager");
   const [agattStatus,dendreoStatus,googleStatus]=await Promise.all([
    skip.has("agatt")?skipped:safeConnection(()=>verifySavedBrowser("agatt",cfg,manager)),
    useDendreo?(skip.has("dendreo")?skipped:safeConnection(()=>verifySavedBrowser("dendreo",cfg,manager))):off,
    useGoogle?(skip.has("google")?skipped:safeConnection(()=>require("./google-oauth-v2").status())):off
   ]);
-  return {agattStatus,dendreoStatus,googleStatus,statusDeferred:false};
- }catch{return deferred;}finally{if(guard){try{require("fs").closeSync(guard.fd);}catch{}op.release(lock,guard);}}
+  return {agattStatus,dendreoStatus,googleStatus,statusDeferred:false,checkedCfg:cfg,checkedProfile:profile};
+ }catch{return deferred();}finally{if(guard){try{require("fs").closeSync(guard.fd);}catch{}op.release(lock,guard);}}
 }
 async function withSettingsLock(req){
  const lock=rt.dataPath("sync.lock"),operation=require("./operation-lock");
@@ -193,15 +205,15 @@ async function dispatch(req,guard=null){
  }
  case "activity":return activityData(stored,profile);
  case "status":{
-  const cfg=stored,alerts=localRead("alert.json",{}),local=activityData(cfg,profile);
+  const local=activityData(stored,profile);
   if(local.setupRequired)return {...local,googleStatus:{connected:false},agattStatus:{connected:false},dendreoStatus:{connected:false}};
   let browserReady=true;try{rt.browserExe();}catch{browserReady=false;}
-  const checks=await checkConnections(cfg,profile,useGoogle,useDendreo,req.skipVerified);
+  const {checkedCfg:cfg,checkedProfile,...checks}=await checkConnections(stored,profile,useGoogle,useDendreo,req.skipVerified),alerts=localRead("alert.json",{});
   const {agattStatus,dendreoStatus,googleStatus}=checks,updateStatus=localRead("update-result.json",null);
   // Re-read activity after potentially slow checks so a newer completed run is not hidden.
-  return {...activityData(cfg,profile),...checks,message:"Verification des connexions : aucune modification des agendas.",
+  return {...activityData(cfg,checkedProfile),...checks,message:"Verification des connexions : aucune modification des agendas.",
    googleEmail:cfg.googleEmail||alerts.smtpUser||"",smtpUser:alerts.smtpUser||"",to:alerts.to||"",smtpSaved:rt.hasSecret("smtp"),
-   agatt:agattStatus.connected===true,dendreo:dendreoStatus.connected===true,google:useGoogle&&googleStatus.connected===true,
+   agatt:agattStatus.connected===true,dendreo:dendreoStatus.connected===true,google:deployment.usesGoogle(checkedProfile)&&googleStatus.connected===true,
    browserReady,googleAvailable:googleStatus.configured,updateStatus,dryRun:true};
  }
  case "startup":{

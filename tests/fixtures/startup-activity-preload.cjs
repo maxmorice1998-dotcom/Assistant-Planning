@@ -25,3 +25,4 @@ Module._load=function(name,parent,isMain){if(name==="./browser-manager")return b
  if(name==="./sync-dendreo")return {findDendreoPage:async()=>{verifyLock("settings");call("calendar.page");return {};}};
  if(name==="./colleague-runner")throw Error("No synchronization during startup verification");return original.call(this,name,parent,isMain);};
 const originalTimeout=global.setTimeout;global.setTimeout=(fn,ms,...rest)=>originalTimeout(fn,[350,700,1100,1500,2000].includes(ms)?5:ms,...rest);
+if(process.env.AP_CHANGE_MODE_BEFORE_STATUS){const op=require(path.join(root,"operation-lock")),create=op.create;let changed=false;op.create=(lock,type,...args)=>{if(type==="status"&&!changed){changed=true;rt.writeJson("colleague-config.json",{...rt.config(),syncMode:process.env.AP_CHANGE_MODE_BEFORE_STATUS});call("mode.changed");}return create(lock,type,...args);};}

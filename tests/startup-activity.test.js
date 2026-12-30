@@ -40,4 +40,16 @@ test("calendar read refuses disabled Dendreo or concurrent synchronization and a
 test("history calendar does not navigate a user-owned Dendreo tab displaying a different view",()=>{
  const f=setup();f.run("dendreo-calendar",{AP_STARTUP_EXISTING:"dendreo",AP_STARTUP_STATE:"dendreo-other-view"},{allowOpen:true},false);assert.ok(!f.calls().includes("calendar.page")&&!f.calls().includes("calendar.read")&&!f.calls().includes("close.dendreo"));
 });
-test("adding one destination only checks that destination; no false new verification",()=>{const f=setup();const a=f.run("status",{}, {skipVerified:["agatt","google"]});assert.equal(a.agattStatus.skipped,true);assert.equal(a.googleStatus.skipped,true);assert.equal(a.dendreoStatus.connected,true);assert.ok(f.calls().every(x=>!x.includes("agatt")&&!x.includes("google")),f.calls().join(","));assert.ok(f.calls().includes("headless.dendreo"));});
+test("adding one destination only checks that destination; no false new verification",()=>{const f=setup();const a=f.run("status",{}, {skipVerified:["agatt","google"]});assert.equal(a.agattStatus.skipped,true);assert.equal(a.googleStatus.skipped,true);assert.equal(a.dendreoStatus.connected,true);assert.ok(f.calls().every(x=>!x.includes("agatt")&&!x.includes("google")),f.calls().join(","));assert.ok(f.calls().includes("headless.dendreo"));});test("a concurrent mode change before status acquires its guard cannot contact a newly disabled destination",()=>{
+ const f=setup("google-dendreo"),a=f.run("status",{AP_CHANGE_MODE_BEFORE_STATUS:"dendreo-only"},{skipVerified:["agatt","dendreo"]});
+ assert.equal(a.profile.syncMode,"dendreo-only");assert.equal(a.googleStatus.disabled,true);assert.equal(a.dendreoStatus.connected,true);assert.equal(a.agattStatus.connected,true);assert.ok(f.calls().every(c=>!c.includes("google")),f.calls().join(","));
+});
+test("malformed activity records do not pretend the user has never synchronized",()=>{
+ for(const val of [null,[null,{time:"invalid",ok:true}],[{time:old,ok:true,dryRun:"true"}],[{time:old,ok:true,status:"error"}]]){const f=setup();f.put("sync-history.json",val);const a=f.run("activity");assert.equal(a.lastRun,null);assert.equal(a.activityUnavailable,true);}
+});
+test("a damaged newest result falls back to the last consistent real result, not a false success",()=>{
+ const f=setup();f.put("last-real-sync.json",{...report(newer,false,"error"),ok:true});f.put("sync-history.json",[{...report(old,false,"partial"),dryRun:undefined}]);const a=f.run("activity");assert.equal(a.lastRun.time,old);assert.equal(a.lastRun.status,"partial");
+});
+test("history keeps the most recent 30 results even when legacy records are unsorted",()=>{
+ const f=setup();const history=Array.from({length:35},(_,i)=>({...report(new Date(Date.parse(old)+i*1000).toISOString(),false,"success"),dryRun:undefined}));f.put("sync-history.json",history);const a=f.run("activity");assert.equal(a.history.length,30);assert.equal(a.history[0].time,history[34].time);assert.equal(a.history[29].time,history[5].time);assert.equal(a.lastRun.time,history[34].time);
+});

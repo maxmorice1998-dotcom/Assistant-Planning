@@ -1,3 +1,10 @@
+# Assistant Planning 1.0.94
+
+- Deux déclenchements automatiques rapprochés ne sont dédupliqués que lorsqu’ils concernent les mêmes comptes, agendas et paramètres de synchronisation.
+- Un changement simultané de mode est relu sous verrou avant toute vérification : aucun service nouvellement désactivé n’est contacté.
+- Un historique local illisible, incomplet ou contradictoire n’invente plus une réussite ni ne fait croire à l’absence de synchronisation.
+- Les 30 derniers résultats réels restent triés par date, même si d’anciens enregistrements sont désordonnés.
+
 # Assistant Planning 1.0.93
 
 - En cas d’indisponibilité Dendreo, le compte rendu inclut le calendrier Google vérifié des occupations synchronisées, ou à défaut le planning AGATT vérifié.
