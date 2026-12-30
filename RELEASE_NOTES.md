@@ -1,3 +1,10 @@
+# Assistant Planning 1.0.95
+
+- Le compte Google réellement authentifié est comparé au compte enregistré avant de confirmer l’agenda ou de synchroniser.
+- Un compte différent ou non confirmé est signalé clairement ; le courriel n’est jamais transmis à une autre identité.
+- Un agenda dont les droits d’écriture ne sont pas confirmés ne peut plus être sélectionné ni dupliqué automatiquement.
+- Dendreo continue de fonctionner lorsque Google doit être reconnecté. Inclut les améliorations de planification et d’historique de la 1.0.94.
+
 # Assistant Planning 1.0.94
 
 - Deux déclenchements automatiques rapprochés ne sont dédupliqués que lorsqu’ils concernent les mêmes comptes, agendas et paramètres de synchronisation.
