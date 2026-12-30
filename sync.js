@@ -399,8 +399,7 @@ async function syncGoogle(planning,window,observedIds,protectedDates=new Set()){
         const extras=events.filter(ev=>ev.id!==keep.id);
         if(!extras.length)continue;
         // Re-read the retained event before deleting another copy.
-        await googleOps.readVerified(calendar,CALENDAR_ID,keep.id,wanted.body);
-        for(const ev of extras){const result=await googleOps.remove(calendar,CALENDAR_ID,ev,id);if(result.operation==="removed"){deleted++;console.log("Doublon supprimé :",id,ev.extendedProperties.private.agattCode||"");}}
+        for(const ev of extras){await googleOps.readVerified(calendar,CALENDAR_ID,keep.id,wanted.body);const result=await googleOps.remove(calendar,CALENDAR_ID,ev,id);if(result.operation==="removed"){deleted++;console.log("Doublon supprimé :",id,ev.extendedProperties.private.agattCode||"");}}
       }else{
         for(const ev of events){console.log("PLAN DELETE Google : "+id);if(!DRY_RUN){const result=await googleOps.remove(calendar,CALENDAR_ID,ev,id);if(result.operation==="removed"){deleted++;console.log("Supprimé :",id,ev.extendedProperties.private.agattCode||"");}else console.log("Déjà absent :",id);}}
       }

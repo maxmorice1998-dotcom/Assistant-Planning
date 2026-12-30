@@ -55,17 +55,21 @@ function normalizeGuards(rows) {
   const all = [...map.values()].sort((a,b)=>a.date.localeCompare(b.date));
   return {guards:all.filter(g=>g.shift !== '12h_nuit'), nights:all.filter(g=>g.shift === '12h_nuit')};
 }
+function eventDateParts(value){
+ const raw=String(value||""),m=/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?(?:Z|([+-])(\d{2}):(\d{2}))?)?$/.exec(raw);
+ if(!m||(m[2]!==undefined&&(Number(m[2])>23||Number(m[3])>59||Number(m[4]||0)>59||Number(m[7]||0)>23||Number(m[8]||0)>59)))throw new Error("Date ou horaire Dendreo invalide.");
+ const date=normalizeDate(m[1]),seconds=Number(m[2]||0)*3600+Number(m[3]||0)*60+Number(m[4]||0)+Number("0."+(m[5]||"0"));
+ return {date,time:m[2]===undefined?"00:00":m[2]+":"+m[3],seconds,dateOnly:m[2]===undefined};
+}
 function normalizeEvents(rows, from, to) {
   if (!Array.isArray(rows)) throw new Error('Réponse Dendreo invalide : liste attendue.');
   const found = new Map();
   for (const ev of rows) {
-    const id = String(ev.id || '');
-    const start = String(ev.start || '');
-    if (!id || !/^\d{4}-\d{2}-\d{2}(?:T|$)/.test(start)) throw new Error('Événement Dendreo sans identifiant/date fiable.');
-    const first = normalizeDate(start.slice(0,10));
-    const end = String(ev.end || '');
-    const last = end ? normalizeDate(end.slice(0,10)) : first;
-    const exclusive = end && (end.length === 10 || /T00:00(?::00(?:\.000)?)?(?:Z|[+-]\d\d:\d\d)?$/.test(end));
+    const id=String(ev?.id||""),start=String(ev?.start||"");
+    if(!id||!start)throw new Error("Événement Dendreo sans identifiant/date fiable.");
+    const begin=eventDateParts(start),first=begin.date,end=String(ev.end||""),finish=end?eventDateParts(end):begin,last=finish.date;
+    if(end&&first===last&&finish.seconds<begin.seconds)throw new Error("Horaires Dendreo inversés.");
+    const exclusive=Boolean(end&&(finish.dateOnly||finish.seconds===0));
     if(last<first)throw new Error("Dates Dendreo inversees."); const dates = [],fullDates=[];
     for (let d = first, n=0; d <= last; d=nextDate(d)) {
       if (++n > 3700) throw new Error('Durée Dendreo incohérente.');
@@ -74,15 +78,15 @@ function normalizeEvents(rows, from, to) {
     }
     const text = String(ev.title || '');
     const indispo = (ev.extendedProps?.isIndispo ?? ev.isIndispo) === true;
-    const startTime = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.test(start) ? start.match(/T(\d{2}:\d{2})/)[1] : '00:00';
-    const endTime = /^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})/.test(end) ? end.match(/T(\d{2}:\d{2})/)[1] : '00:00';
+    const startTime=begin.time,endTime=finish.time;
+    if(indispo&&isBotTitle(text)&&(!end||!fullDates.length||first===last&&finish.seconds<=begin.seconds))throw new Error("Durée ou horaire Dendreo non confirmé pour un bloc géré.");
     const item = {id,eventIds:[id],dates,fullDates,coverageComplete:dates.length===fullDates.length,startTime,endTime,text,indispo,botOwned:isBotTitle(text),
       singleDay:first === dates[0] && nextDate(first) === last && !!exclusive,
       indispoId:/^100000000\d+$/.test(id) ? id.slice(9) : ''};
     if (found.has(id) && JSON.stringify(found.get(id)) !== JSON.stringify(item)) throw new Error(`Identifiant Dendreo ambigu : ${id}`);
-    if (dates.length) found.set(id,item);
+    found.set(id,item);
   }
-  return [...found.values()];
+  return [...found.values()].filter(e=>e.dates.length);
 }
 async function readEvents(page, from, to) {
   if(!deployment.matchesDendreoAgenda(page.url(),runtime.config().dendreoUrl))throw new Error("Agenda Dendreo non verifie."); normalizeDate(from); normalizeDate(to);
@@ -123,7 +127,7 @@ async function verifyBotDeletion(page,item,preserveOne=false) {
   const keeper=preserveOne||null;if(keeper&&(!keeper.botOwned||!keeper.indispo||keeper.id===item.id||!keeper.coverageComplete))throw new Error("Conservation du creneau exact non confirmee.");const allDates=[...dates,...(keeper?keeper.fullDates:[])].sort();const date=allDates[0],endDate=allDates.at(-1);
   const before=await readEvents(page,date,endDate);
   if(keeper&&!before.some(e=>e.id===keeper.id&&e.botOwned&&e.indispo&&e.coverageComplete&&e.text===keeper.text&&sameSlot(e,{dates:keeper.fullDates,startTime:keeper.startTime,endTime:keeper.endTime})))throw new Error("Creneau exact a conserver absent ou modifie : suppression interdite.");
-  if (!before.some(e=>e.id===item.id && e.botOwned && e.indispo && e.coverageComplete && sameSlot(e,{dates,startTime:item.startTime,endTime:item.endTime}))) throw new Error('Événement à supprimer modifié ou absent.');
+  if (!before.some(e=>e.id===item.id && e.botOwned && e.indispo && e.coverageComplete && e.text===item.text && sameSlot(e,{dates,startTime:item.startTime,endTime:item.endTime}))) throw new Error('Événement à supprimer modifié ou absent.');
   const verification=await page.evaluate(async ({item,marker,expectedOrigin,expectedPath})=>{ if(location.pathname.replace(/\/$/,"")!==expectedPath)throw new Error("Agenda change avant suppression.");
     const start=item.dates[0], end=item.dates[item.dates.length-1];
     const eventsBase=String(window.config_agenda?.events_url || location.origin+location.pathname.replace(/\/agenda\/?$/,'')+'/events').replace(/\/$/,'');
@@ -136,7 +140,8 @@ async function verifyBotDeletion(page,item,preserveOne=false) {
     const formStart=val('date_debut')||val('date');
     const formEnd=val('date_fin');
     const dateOk=formStart===fr(start) && (formEnd===fr(end)||(!formEnd&&start===end)); const startTime=String(val('heure_debut')||'').slice(0,5),endTime=String(val('heure_fin')||'').slice(0,5);const timesOk=startTime===item.startTime&&endTime===item.endTime;
-    const mismatch=val('id_event')!==item.indispoId || !(String(val('titre')||'').trim()===marker||String(val('titre')||'').trim().startsWith(marker+" ")) || !dateOk || !timesOk || (rec!=='' && rec!=='0' && rec.toLowerCase()!=='false');
+    const title=String(val('titre')||'').trim(),expectedTitle=String(item.text||'').trim().replace(/^\u274c(?:\ufe0f)?\s+/,'');
+    const mismatch=val('id_event')!==item.indispoId || title!==expectedTitle || !(title===marker||title.startsWith(marker+" ")) || !dateOk || !timesOk || (rec!=='' && rec!=='0' && rec.toLowerCase()!=='false');
     if(mismatch)throw new Error("Suppression bloquee : formulaire id/marqueur/date/horaires/recurrence non confirme.");
     const url=new URL(`${eventsBase}/${item.indispoId}`,location.href);
     if(url.origin!==location.origin)throw new Error('Suppression hors origine interdite.');

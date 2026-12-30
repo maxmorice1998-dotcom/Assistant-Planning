@@ -36,7 +36,7 @@ function sameManaged(actual,body){
 }
 async function readVerified(api,calendarId,eventId,body){
  const actual=(await api.events.get({calendarId,eventId})).data;
- if(!sameManaged(actual,body))throw new Error("Google : ecriture non confirmee; ne pas supprimer les autres blocs.");
+ if(actual?.id!==eventId||!actual?.etag||!sameManaged(actual,body))throw new Error("Google : ecriture non confirmee; ne pas supprimer les autres blocs.");
  return actual;
 }
 async function upsert(api,calendarId,body,existing){
@@ -65,8 +65,8 @@ async function upsert(api,calendarId,body,existing){
    let actual;
    try{actual=(await api.events.get({calendarId,eventId})).data;}
    catch(readError){if(httpCode(readError)===410)continue;throw readError;}
-   if(actual?.status==="cancelled")continue;
-   if(!sameManaged(actual,body))throw new Error("Google : identifiant deja utilise, evenement conserve.");
+   if(actual?.status==="cancelled"){if(actual.id!==eventId)throw new Error("Google : annulation non confirmee, evenement conserve.");continue;}
+   if(actual?.id!==eventId||!actual?.etag||!sameManaged(actual,body))throw new Error("Google : identifiant deja utilise, evenement conserve.");
    return {operation:"unchanged",event:actual};
   }
   return {operation:"added",event:await readVerified(api,calendarId,eventId,body)};
@@ -75,7 +75,12 @@ async function upsert(api,calendarId,body,existing){
 }
 async function remove(api,calendarId,existing,agattId){
  assertOwned(existing,agattId);
- assertParentMutation();try{await api.events.delete({calendarId,eventId:existing.id},stamp(existing));return {operation:"removed"};}
- catch(error){const status=httpCode(error);if(status===412)throw new Error("Google : evenement modifie pendant la synchronisation, conserve.");if(status===404||status===410)return {operation:"already-absent"};throw error;}
+ let result="removed";
+ assertParentMutation();try{await api.events.delete({calendarId,eventId:existing.id},stamp(existing));}
+ catch(error){const status=httpCode(error);if(status===412)throw new Error("Google : evenement modifie pendant la synchronisation, conserve.");if(status===404||status===410)result="already-absent";else throw error;}
+ // Verify the exact remote ID, never attempt DELETE again if the outcome is uncertain.
+ try{const actual=(await api.events.get({calendarId,eventId:existing.id})).data;if(actual?.id===existing.id&&actual.status==="cancelled")return {operation:result};}
+ catch(error){if([404,410].includes(httpCode(error)))return {operation:result};throw error;}
+ throw new Error("Google : suppression non confirmee; aucune nouvelle tentative automatique.");
 }
 module.exports={identity,assertOwned,stableEventId,sameManaged,readVerified,upsert,remove};

@@ -9,7 +9,7 @@ const page={url:()=>rt.config().dendreoUrl,waitForFunction:async()=>{},evaluate:
  if(args.reason){
   call("create "+args.start);if(process.env.FAKE_DENDREO_FAULT==="create")throw new Error("offline");
   if(process.env.FAKE_DENDREO_FAULT==="conflict")throw new Error("HTTP 403 creneau existant");
-  const rows=read();rows.push({id:"100000000777",start:args.start+"T"+args.startTime+":00",end:args.end+"T"+args.endTime+":00",title:args.reason,isIndispo:true});write(rows);if(process.env.FAKE_DENDREO_FAULT==="crash-after-create"){fs.writeFileSync(rt.dataPath("accepted-before-crash"),String(process.pid));process.kill(process.pid,"SIGKILL");}return;
+  const rows=read();if(process.env.FAKE_DENDREO_FAULT==="neighbor-moved")for(const item of rows){if(item.id==="neighbor"){item.start=args.start+"T11:00:00";item.end=args.start+"T12:00:00";}}rows.push({id:"100000000777",start:args.start+"T"+args.startTime+":00",end:args.end+"T"+args.endTime+":00",title:args.reason,isIndispo:true});write(rows);if(process.env.FAKE_DENDREO_FAULT==="crash-after-create"){fs.writeFileSync(rt.dataPath("accepted-before-crash"),String(process.pid));process.kill(process.pid,"SIGKILL");}return;
  }
  if(args.item){call("verify "+args.item.id);return rt.config().dendreoUrl.replace("/agenda","/events/")+args.item.indispoId;}
  if(args.url){const id="100000000"+args.url.split("/").at(-1);call("delete "+id);write(read().filter(e=>e.id!==id));if(process.env.FAKE_DENDREO_FAULT==="crash-after-delete"){fs.writeFileSync(rt.dataPath("accepted-delete-before-crash"),String(process.pid));process.kill(process.pid,"SIGKILL");}return;}

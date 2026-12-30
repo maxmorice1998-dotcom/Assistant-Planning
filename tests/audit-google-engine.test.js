@@ -33,3 +33,5 @@ test("abrupt Google process termination after accepted DELETE: cancellation is n
  const accepted=JSON.parse(fs.readFileSync(a.data));assert.ok(!accepted.some(x=>x.id==="cancelled"));assert.deepEqual(accepted.filter(x=>["personal","uncertain","other-agent"].includes(x.id)),a.original.filter(x=>["personal","uncertain","other-agent"].includes(x.id)));
  const calls=fs.readFileSync(a.log,"utf8");assert.equal(calls.match(/^delete /gm)?.length,1);const next=a.execute();assert.equal(next.status,0,next.stderr+next.stdout);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),accepted);assert.equal(fs.readFileSync(a.log,"utf8"),calls);
 });
+
+test("an acknowledged but unconfirmed Google DELETE is never logged as a successful removal",()=>{const a=setup(),result=a.execute("delete-unconfirmed");assert.notEqual(result.status,0);assert.match(result.stderr,/suppression non confirmee/i);assert.doesNotMatch(result.stdout,/Supprim\u00e9 :/);assert.ok(JSON.parse(fs.readFileSync(a.data)).some(e=>e.id==="cancelled"));const calls=fs.readFileSync(a.log,"utf8");assert.equal(calls.match(/^delete /gm)?.length,1);assert.match(calls,/get cancelled/);});

@@ -1,3 +1,11 @@
+# Assistant Planning 1.0.96
+
+- Une suppression Google n’est comptabilisée qu’après confirmation de l’absence de l’identifiant exact, sans nouvelle tentative destructrice automatique en cas d’incertitude.
+- Une écriture Google doit être relue avec le bon identifiant et sa version ; chaque doublon supprimé exige une nouvelle confirmation du bloc conservé.
+- Un bloc Dendreo modifié ou renommé entre sa lecture et sa suppression est conservé. Le formulaire doit confirmer exactement son titre, son identifiant et ses horaires.
+- Les dates ou horaires Dendreo incohérents et les identifiants ambigus interrompent le traitement au lieu de créer un résultat trompeur.
+- Une création Dendreo n’est confirmée que si les horaires et le contenu des événements voisins n’ont pas changé.
+
 # Assistant Planning 1.0.95
 
 - Le compte Google réellement authentifié est comparé au compte enregistré avant de confirmer l’agenda ou de synchroniser.

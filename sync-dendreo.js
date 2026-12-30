@@ -134,7 +134,7 @@ async function createUnavailability(page, slot, config) {
   const after=await state.readEvents(page,startDate,last);
   const bots=after.filter(e=>e.botOwned&&e.indispo&&state.coverageStart(e)===startDate);
   if(bots.length!==1 || !state.sameSlot(bots[0],slot) || !bots[0].text.includes(reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
-  for(const e of before)if(!after.some(a=>a.id===e.id && a.text===e.text))throw new Error('evenement preexistant modifie pendant creation.');
+  for(const e of before)if(!after.some(a=>a.id===e.id&&a.text===e.text&&a.indispo===e.indispo&&a.botOwned===e.botOwned&&state.sameSlot(a,{dates:e.fullDates,startTime:e.startTime,endTime:e.endTime})))throw new Error('evenement preexistant modifie pendant creation.');
   console.log('VERIFIE CREATE DATE='+startDate+' couverture='+JSON.stringify(span)+' id='+bots[0].id+' bot=1 (serveur)');
 }
 async function syncBlock(page, guard, config, repos, conflits) {

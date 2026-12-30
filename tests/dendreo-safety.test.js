@@ -55,3 +55,17 @@ test("an exact Dendreo keeper must still exist, not merely another event",async(
  }
  rt.config=cfg;
 });
+test("Dendreo refuses deletion when the bot block was renamed after planning, even with same ID and hours",async()=>{
+ const rt=require("../runtime-config"),cfg=rt.config;rt.config=()=>({dendreoUrl:"https://formation.pompiers-14.org/formateurs/42/agenda"});
+ const [target]=state.normalizeEvents([event],"2027-01-01","2027-02-28");let reads=0;
+ const page={url:()=>rt.config().dendreoUrl,waitForFunction:async()=>{},evaluate:async()=>{if(++reads===1)return [{...event,title:"[SDIS-BOT] Ne pas supprimer"}];return "https://formation.pompiers-14.org/formateurs/42/events/123";}};
+ try{await assert.rejects(state.verifyBotDeletion(page,target),/modifi|absent/);assert.equal(reads,1);}finally{rt.config=cfg;}
+});
+test("malformed Dendreo times cannot silently become midnight or validate a reversed timed event",()=>{
+ for(const row of [{...event,start:"2027-01-30T25:00:00"},{...event,start:"2027-01-30Tbad"},{...event,end:"2027-02-02T08:99:00"},{...event,start:"2027-01-30T08:00:00",end:"2027-01-30T07:00:00"}])assert.throws(()=>state.normalizeEvents([row],"2027-01-01","2027-02-28"),/horaire|date|chronolog/i);
+});
+test("an ambiguous reused Dendreo ID is rejected even when its first occurrence is outside the requested window",()=>{
+ assert.throws(()=>state.normalizeEvents([{...event,start:"2026-12-01T08:00:00",end:"2026-12-01T12:00:00"},event],"2027-01-01","2027-02-28"),/Identifiant Dendreo ambigu/);
+});
+
+test("edit form must retain the exact title of the verified bot event, excluding the calendar's cross prefix",async()=>{const rt=require("../runtime-config"),cfg=rt.config;rt.config=()=>({dendreoUrl:"https://formation.pompiers-14.org/formateurs/42/agenda"});const row={...event,title:"\u274c [SDIS-BOT] Garde"};const [target]=state.normalizeEvents([row],"2027-01-01","2027-02-28");const backup={};for(const k of ["location","window","fetch","DOMParser"]){backup[k]=global[k];}try{global.location=new URL(rt.config().dendreoUrl);global.window={config_agenda:{events_url:rt.config().dendreoUrl.replace("/agenda","/events")}};global.fetch=async()=>({ok:true,text:async()=>"fixture form"});let title="[SDIS-BOT] Garde";global.DOMParser=class{parseFromString(){const fields={id_event:"123",titre:title,date_debut:"30/01/2027",date_fin:"02/02/2027",heure_debut:"08:00",heure_fin:"08:00",recurrent:"0"};return {querySelector:s=>({value:fields[/name="([^"]+)"/.exec(s)[1]]})};}};const page={url:()=>rt.config().dendreoUrl,waitForFunction:async()=>{},evaluate:async(fn,args)=>args.from?[row]:fn(args)};assert.match((await state.verifyBotDeletion(page,target)).url,/events\/123$/);title="[SDIS-BOT] Renamed";await assert.rejects(state.verifyBotDeletion(page,target),/formulaire/);}finally{for(const k of Object.keys(backup)){if(backup[k]===undefined)delete global[k];else global[k]=backup[k];}rt.config=cfg;}});
