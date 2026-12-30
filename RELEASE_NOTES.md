@@ -1,3 +1,11 @@
+# Assistant Planning 1.0.93
+
+- En cas d’indisponibilité Dendreo, le compte rendu inclut le calendrier Google vérifié des occupations synchronisées, ou à défaut le planning AGATT vérifié.
+- Les jours non vérifiés et les TMJ ignorées sont identifiés, sans présenter une absence d’occupation comme une disponibilité.
+- Lorsque les deux agendas échouent, le courriel indique une synchronisation interrompue et les actions à entreprendre.
+- Aucune lecture AGATT non vérifiée ne permet de présenter un calendrier comme actualisé.
+- Inclut les protections de progression et de restauration de la 1.0.92.
+
 # Assistant Planning 1.0.92
 
 - Une tentative concurrente ou refusée avant le démarrage ne remplace plus le journal de progression d'une autre opération.
