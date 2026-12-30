@@ -1,7 +1,9 @@
-# Assistant Planning 1.0.99
+# Assistant Planning 1.0.100
 
-- Correction de la reconnaissance des gardes gérées par Assistant Planning : les décorations ajoutées par l'agenda Dendreo ne doivent pas empêcher la mise à jour du statut mensuel AGATT. Le formulaire de modification et le créneau exact sont contrôlés, l'identifiant est conservé et aucune suppression/recréation n'est utilisée.
-- Correction du retour au tableau de bord : l'option volontaire de statut mensuel reste sélectionnée. Les composants du tableau de bord ne réapparaissent plus pendant la transition vers le calendrier ni lors de son redimensionnement.
-- Calendrier plus lisible : intitulés compacts, statut mensuel confirmé dans le détail, texte complet au clic, zone de détail adaptative sans défilement superflu. Le courriel reprend les statuts confirmés et masque les décorations techniques des gardes gérées.
-- Progression : suppression des libellés répétés et des lignes de compteurs vides, sans changement du moteur de synchronisation.
-- Tests : 385 tests JavaScript réussis, contrôles Windows sur quatre échelles, reproduction du défaut de visibilité sur le binaire 1.0.98 et vérification de sa correction. Les modifications de titre Dendreo sont testées sur des données fictives, à confirmer en utilisation réelle après autorisation de déploiement.
+Cette version regroupe les corrections préparées depuis la 1.0.98.
+
+- Statut mensuel AGATT : reconnaissance du titre réel ajouté par Dendreo, lecture volontaire limitée au statut ; comparaison du formulaire, du même identifiant et des créneaux avant/après. Aucune suppression et recréation pour modifier un titre.
+- Indisponibilités Dendreo : un créneau existant avec des horaires ou une couverture incorrects est désormais signalé et conservé. Le contrôle final exige les mêmes dates et horaires, pas simplement la présence d'un bloc. Le calendrier montre le créneau AGATT non confirmé et le créneau Dendreo conservé, y compris le repos optionnel après garde de nuit.
+- Interface : passage au calendrier sans réapparition du tableau de bord, retour stable et sélection des jours à vérifier ; titres compacts, statut mensuel dans le détail, zone de détail adaptative sans défilement superflu. Réduction des libellés de progression répétés.
+- Mise à jour : estimation visuelle de la progression basée sur le nombre de fichiers et les octets traités, tout en conservant les compteurs exacts et l'intégralité des protections. Cette amélioration s'applique aux mises à jour lancées depuis cette version ; elle ne prétend pas raccourcir la durée d'installation.
+- Validation isolée : 390 tests JavaScript réussis, contrôle natif à quatre échelles, tests de régression horaires et calendrier, tests différentiels et restauration après panne. Les écritures de titres réels restent à confirmer après déploiement autorisé.

@@ -13,6 +13,15 @@ $deltaLibraryMode=[bool]$Library
 . (Join-Path $PSScriptRoot 'recover-update.ps1') -Library
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
+# Display estimate only: file processing incurs a fixed cost as well as a byte-copy cost.
+# The displayed counters are exact and the transaction's checks are not changed.
+function Get-DeltaInstallationProgress([long]$Files,[long]$FileCount,[long]$Bytes,[long]$TotalBytes){
+ if($FileCount -le 0){return 1}
+ $fileShare=[Math]::Max(0.0,[Math]::Min(1.0,$Files/[double]$FileCount))
+ $byteShare=if($TotalBytes -gt 0){[Math]::Max(0.0,[Math]::Min(1.0,$Bytes/[double]$TotalBytes))}else{$fileShare}
+ if($Files -ge $FileCount -and ($TotalBytes -le 0 -or $Bytes -ge $TotalBytes)){return 75}
+ return [Math]::Min(74,1+[int][Math]::Floor(74*(0.8*$fileShare+0.2*$byteShare)))
+}
 function Assert-DeltaPath([string]$Path) {
  if(!$Path -or $Path.Length -gt 240 -or $Path.Contains('\') -or $Path.StartsWith('/') -or $Path -match '[:*?"<>|]|[^\x20-\x7e]|//|/$'){throw 'DELTA_PATH'}
  foreach($part in $Path.Split('/')){

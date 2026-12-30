@@ -232,9 +232,9 @@ async function readDendreo(page) {
   end.setMonth(end.getMonth()+monthsAhead);
   return dendreoState.readEvents(page,isoDate(),isoDate(end));
 }
-async function guards() {
+async function guardData() {
   const data=await require('./sync-dendreo').getGuardDates({...cfg,dryRun:DRY_RUN});
-  return data.guards.map(g=>g.date);
+  return data;
 }
 
 function normalizeEvent(x) {
@@ -502,20 +502,23 @@ async function afterMode() {
   const externalCount = countChanges(externalChanges);
   const botCount = countChanges(botChanges);
 
-  const guardSet = new Set(await guards());
-  const missing = [];
-  const duplicates = [];
+  const data = await guardData(), repos = runtime.config().reposCompensatoire===true;
+  const guardSet = new Set(data.guards.map(g=>g.date));
+  const engine=require("./sync-dendreo");
+  const slots = [...data.guards,...data.nights].map(g=>engine.expectedSlot(g,repos)).filter(Boolean);
+  const missing = [], duplicates = [], incorrect = [];
   const conflictDates = new Set(Array.isArray(shared?.dendreoConflicts) ? shared.dendreoConflicts.filter(d => /^\d{4}-\d{2}-\d{2}$/.test(String(d||''))).map(String) : []);
-  for(const date of guardSet) {
-    const day = dendreoState.dayState(currentAfter,date);
+  for(const slot of slots) {
+    const date=slot.date, day=dendreoState.dayState(currentAfter,date);
     if(conflictDates.has(date)) {
-      // Le serveur Dendreo a refusé la création (créneau existant) : ce n'est pas une absence à corriger.
-      dendreoState.logDay(date,day,'CONFLIT (créneau existant, aucune indisponibilité créée)');
+      dendreoState.logDay(date,day,'CONFLIT (bloc Dendreo non confirmé, données conservées)');
       continue;
     }
-    if(!day.bots.length) missing.push(date);
-    if(day.bots.length>1) duplicates.push(date);
-    dendreoState.logDay(date,day,day.bots.length>1?'DELETE DUPLICATE':day.bots.length?'NOTHING':'CREATE');
+    const rooted=day.bots.filter(e=>dendreoState.coverageStart(e)===date);
+    if(!rooted.length) missing.push(date);
+    else if(!rooted.some(e=>dendreoState.sameSlot(e,slot))) incorrect.push(date);
+    if(rooted.length>1) duplicates.push(date);
+    dendreoState.logDay(date,day,rooted.length>1?'DOUBLON':!rooted.length?'MANQUANT':rooted.some(e=>dendreoState.sameSlot(e,slot))?'VERIFIE':'CRENEAU INCORRECT');
   }
 
   const conflicts = [];
@@ -563,7 +566,9 @@ async function afterMode() {
     x => !newKeys.has(conflictKey(x))
   );
 
-  if (missing.length || duplicates.length) {
+  if (missing.length || duplicates.length || incorrect.length) {
+    for(const [kind,days] of [["MANQUANT",missing],["DOUBLON",duplicates],["HORAIRES",incorrect]])for(const date of days)console.log("DENDREO CRENEAU NON CONFIRME DATE="+date+" TYPE="+kind);
+    if(incorrect.length)console.error('Horaires Dendreo non conformes : '+incorrect.join(', ')+'. Blocs conservés ; aucune suppression automatique.');
     await sendMail('Dendreo : indisponibilités à corriger',
       `Manquantes : ${missing.join(', ') || 'aucune'}\nDoublons : ${duplicates.join(', ') || 'aucun'}`);
     if(!DRY_RUN) process.exitCode=1;
@@ -659,7 +664,7 @@ async function afterMode() {
   } catch {}
 
   console.log(
-    `Dendreo : changements avant=${externalCount}, changements bot=${botCount}, evenements presents=${currentAfter.length}, indisponibilites [SDIS-BOT]=${currentAfter.filter(e=>e.botOwned && e.indispo).length}, manquantes=${missing.length}, dates en doublon=${duplicates.length}, conflits=${uniq.length}.`
+    `Dendreo : changements avant=${externalCount}, changements bot=${botCount}, evenements presents=${currentAfter.length}, indisponibilites [SDIS-BOT]=${currentAfter.filter(e=>e.botOwned && e.indispo).length}, manquantes=${missing.length}, dates en doublon=${duplicates.length}, horaires incorrects=${incorrect.length}, conflits=${uniq.length}.`
   );
 }
 

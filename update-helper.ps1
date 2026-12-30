@@ -116,7 +116,7 @@ try{
   try{
    Progress 'Reconstruction et contrôle de la version complète' 1
    $archive=[IO.Compression.ZipFile]::OpenRead($packageFull);try{$deltaPlan=Read-DeltaPlan $archive $DeltaFromVersion $ExpectedVersion}finally{$archive.Dispose()}
-   Build-DeltaStage $Package $install $stage $DeltaFromVersion $ExpectedVersion $ExpectedSha256 $ExpectedSize -DetailedProgressCallback {param($pct,$files,$fileCount,$bytes,$totalBytes) $label=("Reconstruction : {0}/{1} fichiers ({2:0.0}/{3:0.0} Mo)" -f $files,$fileCount,($bytes/1MB),($totalBytes/1MB)); Progress $label ([Math]::Min(75,1+[int][Math]::Floor(74*$pct/100)))}
+   Build-DeltaStage $Package $install $stage $DeltaFromVersion $ExpectedVersion $ExpectedSha256 $ExpectedSize -DetailedProgressCallback {param($pct,$files,$fileCount,$bytes,$totalBytes) $label=("Reconstruction : {0}/{1} fichiers ({2:0.0}/{3:0.0} Mo)" -f $files,$fileCount,($bytes/1MB),($totalBytes/1MB)); Progress $label (Get-DeltaInstallationProgress $files $fileCount $bytes $totalBytes)}
    Progress 'Version reconstruite et vérifiée' 75
   }catch{
    # This branch is strictly before health, journal creation or replacement.

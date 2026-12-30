@@ -156,7 +156,7 @@ async function syncBlock(page, guard, config, repos, conflits) {
     const same=status.displayParts(rooted[0].text).title===desired;
     decision=slot.planningStatus&&!same&&status.verifiedManagedTitle(rooted[0].text,base)?"UPDATE STATUS":"NOTHING";
   }
-  else decision='REPLACE (plage horaire incorrecte)';
+  else decision='REPLACE';
   state.logDay(root,state.dayState(events,root),decision);
   if(config.dryRun)return; if(decision==='CREATE bloque (chevauchement autre garde)'){console.log('CONFLIT DENDREO DATE='+root+' autre garde conservee');conflits.push(root);return;}
   if(decision==='REPLACE'){
@@ -168,7 +168,7 @@ async function syncBlock(page, guard, config, repos, conflits) {
     catch(error){if(error.code!=="STATUS_PRECHECK")throw error;console.log("STATUT DENDREO NON VERIFIE DATE="+root+" : titre conserve, aucune modification.");}
     return;
   }
-  if(decision==='CREATE'||decision==='REPLACE'){
+  if(decision==='CREATE'){
     const created=await createUnavailability(page,slot,config);
     if(created&&created.conflict){
       console.log('CONFLIT DENDREO couverture='+JSON.stringify(span)+' DATE='+root+' creneau-existant compte rendu');

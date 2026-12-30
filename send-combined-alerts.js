@@ -93,7 +93,7 @@ function compose(payload){
  html.push('<h2 aria-label="GARDES AGATT" style="font-size:17px;margin:15px 0 7px;color:#172b48">Gardes AGATT</h2><div style="padding:12px 14px;background:#f4f7fa;border-radius:10px;font-size:14px;line-height:1.6">'+(guards.length?guards.map(escapeHtml).join("<br>"):"Aucune modification.")+'</div>');
  const dendreoChanges=changes.filter(x=>x.service==="Dendreo"&&["added","updated","removed"].includes(x.operation));
  if(dendreoChanges.length&&partial){const lines=dendreoChanges.map(x=>dateFr(x.date)+" : "+label(x.operation));text.push("ACTIONS DENDREO CONFIRMÉES\n"+lines.join("\n"));html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">Actions Dendreo confirmées</h2><p style="line-height:1.6">'+lines.map(escapeHtml).join("<br>")+'</p>');}
- const review=changes.filter(x=>x.operation==="review").map(x=>dateFr(x.date)+" : occupation non confirmée, événement conservé.");
+ const review=changes.filter(x=>x.operation==="review").map(x=>dateFr(x.date)+" : "+(x.scope==="dendreo-slot"?String(x.label||"Créneau Dendreo non confirmé")+" ; vérification nécessaire.":"occupation non confirmée, événement conservé."));
  if(review.length){text.push("POINTS À VÉRIFIER\n"+[...new Set(review)].join("\n"));html.push('<div style="margin-top:16px;padding:12px;background:#fff3db;border-radius:10px;color:#764200"><strong>Points à vérifier</strong><p style="margin:6px 0 0;line-height:1.6">'+[...new Set(review)].map(escapeHtml).join("<br>")+'</p></div>');}
  if(partial&&!rows.length&&payload.errorStage){const detail=humanText(payload.errorStage+" : "+String(payload.errorMessage||""));text.push(detail);html.push('<p>'+escapeHtml(detail)+'</p>');}
  let calendarCss="";

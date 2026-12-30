@@ -23,6 +23,13 @@ try{
  try{$form.Controls.Add($agenda);$agenda.Size=[Drawing.Size]::new(700,470);$form.Show();[Windows.Forms.Application]::DoEvents();$agenda.GetType().GetMethod('SelectDay',$flags).Invoke($agenda,[object[]]@([DateTime]'2027-01-12'));$detail=$agenda.GetType().GetField('detail',$flags).GetValue($agenda)
  Assert ($detail.Text.Contains('AGATT : prévisionnel non validé') -and $detail.Text.Contains('Garde SDIS - Prévisionnelle') -and !$detail.Text.Contains('FORMATEUR Fictif')) 'detail not clean or verified status missing'
  Assert ($detail.ScrollBars -eq [Windows.Forms.ScrollBars]::None) 'three short lines require scrolling'
+ # An unverified Dendreo date is selected directly, with clear reason and both blocks.
+ $reviewConfig=$json.DeserializeObject((@{ok=$true;from='2027-01-01';to='2027-01-28';source='dendreo';unverifiedDates=@('2027-01-12');conflictDates=@();events=@(@{dates=@('2027-01-12');text='Garde 24 h AGATT · Dendreo non confirmé';indispo=$false;sourceOnly=$true;startTime='08:00';endTime='08:00'},@{dates=@('2027-01-12');text='[SDIS-BOT] Garde SDIS';indispo=$true;botOwned=$true;startTime='08:00';endTime='12:00'})}|ConvertTo-Json -Depth 8 -Compress))
+ $review=[Activator]::CreateInstance($agendaType,[object[]]@($reviewConfig,[single]1.0,[single]1.0));try{
+ Assert ($agendaType.GetField('selectedDay',$flags).GetValue($review) -eq [DateTime]'2027-01-12') 'review date not selected'
+ $reviewText=$agendaType.GetField('detail',$flags).GetValue($review).Text
+ Assert ($reviewText.Contains('Créneau Dendreo à vérifier') -and $reviewText.Contains('Source AGATT') -and $reviewText.Contains('08:00 – 12:00')) 'review does not distinguish preserved wrong slot and source'
+ }finally{$review.Dispose()}
  'PASS native calendar display, no unnecessary scrollbar, and retained opt-in after dashboard navigation'
  }finally{$agenda.Dispose()}
 }finally{$form.Close();$form.Dispose()}

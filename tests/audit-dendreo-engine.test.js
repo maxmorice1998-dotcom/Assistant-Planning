@@ -51,3 +51,22 @@ test("real Dendreo engine applies monthly status, updates same event when valida
  a.source.monthlyStatuses={"2027-01":"previsionnelValide"};a.source.capturedAt=new Date().toISOString();fs.writeFileSync(a.cache,JSON.stringify(a.source));run=a.execute();assert.equal(run.status,0,run.stderr+run.stdout);rows=JSON.parse(fs.readFileSync(a.data));const second=rows.find(x=>x.id===first.id);assert.deepEqual(second,{...first,title:"[SDIS-BOT] Garde SDIS - Planning validé"});assert.deepEqual(rows.filter(x=>a.original.some(y=>y.id===x.id)),a.original);assert.match(run.stdout,/VERIFIE UPDATE DATE=2027-01-02/);
  let calls=fs.readFileSync(a.log,"utf8");assert.equal(calls.match(/^update /gm).length,1);a.source.monthlyStatuses={};fs.writeFileSync(a.cache,JSON.stringify(a.source));run=a.execute();assert.equal(run.status,0,run.stderr+run.stdout);assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),rows);assert.equal(fs.readFileSync(a.log,"utf8"),calls);
 });
+
+test("incorrect existing Dendreo hours are explicitly flagged without destructive replacement",()=>{
+ const a=setup();const wrong={id:"100000000888",start:"2027-01-02T08:00:00",end:"2027-01-02T12:00:00",title:"[SDIS-BOT] Garde SDIS",isIndispo:true};
+ const all=[...a.original,wrong];fs.writeFileSync(a.data,JSON.stringify(all));const result=a.execute();
+ assert.equal(result.status,0,result.stderr+result.stdout);
+ assert.match(result.stdout,/CONFLIT DENDREO DATE=2027-01-02/);
+ assert.deepEqual(JSON.parse(fs.readFileSync(a.cache)).dendreoConflicts,["2027-01-02"]);
+ assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),all);
+ assert.ok(!fs.existsSync(a.log),"no create/delete/update on uncertain replacement");
+});
+test("independent Dendreo after-check refuses a changed time even if a managed block still exists",()=>{
+ const a=setup(),wrong={id:"100000000888",start:"2027-01-02T08:00:00",end:"2027-01-02T12:00:00",title:"[SDIS-BOT] Garde SDIS",isIndispo:true};
+ const all=[...a.original,wrong];fs.writeFileSync(a.data,JSON.stringify(all));const result=a.execute("check-dendreo-alerts.js");
+ assert.notEqual(result.status,0,result.stderr+result.stdout);
+ assert.match(result.stderr+result.stdout,/Horaires Dendreo non conformes.*2027-01-02/);
+ assert.deepEqual(JSON.parse(fs.readFileSync(a.data)),all);assert.ok(!fs.existsSync(a.log));
+ const correct={...wrong,start:"2027-01-02T00:00:00",end:"2027-01-03T00:00:00"};fs.writeFileSync(a.data,JSON.stringify([...a.original,correct]));
+ const recovered=a.execute("check-dendreo-alerts.js");assert.equal(recovered.status,0,recovered.stderr+recovered.stdout);
+});

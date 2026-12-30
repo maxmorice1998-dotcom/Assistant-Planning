@@ -166,19 +166,24 @@ function sourceCalendar(snapshot,today=new Date()){
 /* Overlay only: never claim an AGATT guard was written to Dendreo if the server refused it. */
 function withConflictGuards(calendar,snapshot,services,changes,today=new Date()){
  if(!calendar||!Array.isArray(calendar.events)||!["ok","partial"].includes(services?.agatt?.status))return calendar;
- const conflictDates=new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&c.operation==="conflict").map(c=>validDay(c.date)).filter(Boolean));
+ const conflictDates=new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&(c.operation==="conflict"||(c.operation==="review"&&c.scope==="dendreo-slot"))).map(c=>validDay(c.date)).filter(Boolean));
  if(!conflictDates.size||!Array.isArray(snapshot?.planning?.entries)||!Array.isArray(snapshot.observedDates))return calendar;
  const observed=new Set(snapshot.observedDates.map(validDay)),uncertain=new Set((snapshot.uncertainDates||[]).map(validDay));
  const seen=new Set(),overlay=[];
  for(const e of snapshot.planning.entries){
-  const day=validDay(e?.date),code=normalizeCode(e?.code);
-  if(!day||day<calendar.from||day>calendar.to||!conflictDates.has(day)||!observed.has(day)||uncertain.has(day)||entryType(code)!=="GARDE")continue;
-  // A verified, already present bot availability is displayed as an actual Dendreo event.
-  if(calendar.events.some(x=>x?.botOwned===true&&x.indispo===true&&Array.isArray(x.dates)&&x.dates.includes(day)))continue;
-  const start=dayClock(e.shift?.start),end=dayClock(e.shift?.end),key=[day,code,start,end].join("|");
+  const sourceDay=validDay(e?.date),code=normalizeCode(e?.code);
+  if(!sourceDay||!observed.has(sourceDay)||uncertain.has(sourceDay)||entryType(code)!=="GARDE")continue;
+  const slot=dendreoSlot({...e,date:sourceDay},snapshot.planning.reposCompensatoire===true);
+  if(!slot)continue;
+  const day=slot.date;
+  if(day<calendar.from||day>calendar.to||!conflictDates.has(day))continue;
+  // Only an exact, same-root and same-hours managed slot confirms the expected occupation.
+  if(calendar.events.some(x=>x?.botOwned===true&&x.indispo===true&&Array.isArray(x.fullDates)&&x.fullDates.length===slot.dates.length&&x.fullDates.every((d,i)=>d===slot.dates[i])&&x.startTime===slot.startTime&&x.endTime===slot.endTime))continue;
+  const rest=code==="N"&&slot.kind==="REPOS COMPENSATOIRE";
+  const start=rest?slot.startTime:dayClock(e.shift?.start),end=rest?slot.endTime:dayClock(e.shift?.end),key=[day,code,start,end].join("|");
   if(seen.has(key))continue;seen.add(key);
-  const title=code==="G"?"Garde 24 h AGATT":code==="J"?"Garde de jour AGATT":"Garde de nuit AGATT";
-  overlay.push({dates:[day],text:title+" \u00b7 Dendreo non confirm\u00e9",startTime:start,endTime:end,indispo:false,sourceOnly:true});
+  const title=rest?"Repos après garde de nuit AGATT":code==="G"?"Garde 24 h AGATT":code==="J"?"Garde de jour AGATT":"Garde de nuit AGATT";
+  overlay.push({dates:[day],text:title+" · Dendreo non confirmé",startTime:start,endTime:end,indispo:false,sourceOnly:true});
  }
  return overlay.length?{...calendar,events:[...overlay,...calendar.events],agattConflictOverlay:true}:calendar;
 }
@@ -191,7 +196,7 @@ function selectCalendarView({dendreo,google,source,services,changes,today=new Da
  if(!["ok","partial"].includes(services?.agatt?.status))return null;
  const range=calendarRange(today),valid=c=>c?.ok===true&&c.from===range.from&&c.to===range.to&&Array.isArray(c.events);
  const conflictDates=[...new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&c.operation==="conflict").map(c=>validDay(c.date)).filter(Boolean))].sort();
- if(["ok","partial"].includes(services.dendreo?.status)&&valid(dendreo))return {...withConflictGuards(dendreo,source,services,changes,today),source:"dendreo",conflictDates,monthlyStatuses:monthStatuses(source)};
+ if(["ok","partial"].includes(services.dendreo?.status)&&valid(dendreo))return {...withConflictGuards(dendreo,source,services,changes,today),source:"dendreo",conflictDates,unverifiedDates:[...new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&c.operation==="review"&&c.scope==="dendreo-slot").map(c=>validDay(c.date)).filter(Boolean))].sort(),monthlyStatuses:monthStatuses(source)};
  if(services.google?.status==="ok"&&valid(google))return {...google,source:"google",conflictDates,monthlyStatuses:monthStatuses(source)};
  const fallback=sourceCalendar(source,today);return fallback?{...fallback,conflictDates,monthlyStatuses:monthStatuses(source)}:null;
 }

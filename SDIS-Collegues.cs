@@ -829,7 +829,7 @@ void RefreshStatusInBackground(bool preserveVerified=false){int epoch=actionEpoc
   bool result=report!=null;Panel heading=new Panel{Dock=DockStyle.Top,BackColor=UiSurface,Name="resultHeading"};
   var backButton=new PillButton{Text="Retour"};StyleButton(backButton);backButton.AccessibleName="Retour au tableau de bord";backButton.Click+=(o,e)=>BackToDashboard();heading.Controls.Add(backButton);
   string source=Field(calendar,"source");string sourceTitle=source=="google"?"Google Agenda · occupations synchronisées":source=="agatt"?(report!=null&&(Field(Child(Child(report,"services"),"google"),"status")=="ok"||Field(Child(Child(report,"services"),"dendreo"),"status")=="ok")?"AGATT · vue source (agenda de destination non affiché)":"AGATT · planning source non synchronisé"):"Dendreo · agenda vérifié";
-  if(Flag(calendar,"agattConflictOverlay"))sourceTitle+=" + garde AGATT non confirm\u00e9e";var notice=result?BuildSyncNotice(report):null;string titleText=result?notice.Item1:"Dendreo · 28 prochains jours";
+  if(Flag(calendar,"agattConflictOverlay"))sourceTitle+=" + occupation AGATT non confirm\u00e9e";var notice=result?BuildSyncNotice(report):null;string titleText=result?notice.Item1:"Dendreo · 28 prochains jours";
   var title=TextLabel(titleText,15,FontStyle.Bold);title.Name="resultTitle";title.ForeColor=PremiumTheme.Text(result?(Flag(report,"ok")?PremiumTheme.Success:Field(report,"status")=="partial"?PremiumTheme.Warning:PremiumTheme.Error):UiInk);FlowText(title);heading.Controls.Add(title);
   var details=new PillButton{Text="Détails",Subtle=true};StyleButton(details);details.Name="resultDetails";details.Visible=result;details.Click+=(a,b)=>{if(result)ShowNotice(notice.Item1,notice.Item2,title.ForeColor,null,FormatSyncResult(report));};heading.Controls.Add(details);
   var mode=TextLabel(result?ResultMode(report):"",11,FontStyle.Bold);mode.Name="resultMode";FlowText(mode);heading.Controls.Add(mode);
@@ -1255,7 +1255,7 @@ internal sealed class Planning28Agenda:UserControl {
    if(e.KeyCode==Keys.Left)n--;else if(e.KeyCode==Keys.Right)n++;else if(e.KeyCode==Keys.Up)n-=7;else if(e.KeyCode==Keys.Down)n+=7;else if(e.KeyCode==Keys.Home)n=0;else if(e.KeyCode==Keys.End)n=27;else return;
    e.Handled=true;e.SuppressKeyPress=true;SelectDay(first.AddDays(Math.Max(0,Math.Min(27,n))));
   };
-  LayoutPlanning();DateTime firstConflict=DateTime.MaxValue;foreach(DateTime day in conflictDays)if(day>=first&&day<first.AddDays(28)&&day<firstConflict)firstConflict=day;if(firstConflict!=DateTime.MaxValue)SelectDay(firstConflict);
+  LayoutPlanning();DateTime firstConflict=DateTime.MaxValue;foreach(DateTime day in conflictDays)if(day>=first&&day<first.AddDays(28)&&day<firstConflict)firstConflict=day;if(firstConflict==DateTime.MaxValue)foreach(DateTime day in unverifiedDays)if(day>=first&&day<first.AddDays(28)&&day<firstConflict)firstConflict=day;if(firstConflict!=DateTime.MaxValue)SelectDay(firstConflict);
  }
  static string Value(Dictionary<string,object> data,string key){return data.ContainsKey(key)?Convert.ToString(data[key]):"";}
  static IEnumerable Items(object value){return value as IEnumerable??new object[0];}
@@ -1265,7 +1265,8 @@ internal sealed class Planning28Agenda:UserControl {
   if(monthlyStatuses==null)return "";string code=Value(monthlyStatuses,day.ToString("yyyy-MM",System.Globalization.CultureInfo.InvariantCulture));
   switch(code){case "previsionnelNonValide":return "AGATT : prévisionnel non validé";case "previsionnelValide":return "AGATT : prévisionnel validé";case "moisEnCours":return "AGATT : mois en cours";case "realiseNonValide":return "AGATT : réalisé non validé";case "realiseValide":return "AGATT : réalisé validé";default:return "";}
  }
- string ConflictText(DateTime day){return HasConflict(day)?"CONFLIT : date signalée par le bilan de synchronisation."+Environment.NewLine:"";}
+ string ReviewText(DateTime day){return unverifiedDays.Contains(day)?(source=="dendreo"?"Créneau Dendreo à vérifier.":"Date non vérifiée."):"";}
+ string ConflictText(DateTime day){return HasConflict(day)?"CONFLIT : date signalée par le bilan de synchronisation."+Environment.NewLine:String.IsNullOrEmpty(ReviewText(day))?"":ReviewText(day)+Environment.NewLine;}
  void LayoutPlanning(){
   foreach(var entry in entries)entry.Bounds=Rectangle.Empty;
   for(int index=0;index<28;index++){
@@ -1307,10 +1308,10 @@ internal sealed class Planning28Agenda:UserControl {
      Rectangle text=new Rectangle(entry.Bounds.X+P(5),entry.Bounds.Y+P(2),Math.Max(1,entry.Bounds.Width-P(9)),Math.Max(1,entry.Bounds.Height-P(4)));
      string hours=entry.Hours.Replace(" – ","–");if(TextRenderer.MeasureText(hours,hoursFont).Width>text.Width&&!String.IsNullOrWhiteSpace(entry.Start))hours=entry.Start;
      string visual=CompactCalendarTitle(entry.Title,entry.Managed);
-     if(text.Height<P(31)){if(entry.SourceOnly){bool showHiddenInCard=events.Count>1&&!events.Exists(x=>x!=entry&&!x.Bounds.IsEmpty)&&entry.Bounds.Bottom>=cell.Bottom-P(16);string compact="Garde AGATT"+(showHiddenInCard?" +"+(events.Count-1):"");visual=TextRenderer.MeasureText(compact,eventFont).Width<=text.Width?compact:showHiddenInCard?"Garde +"+(events.Count-1):"Garde";}TextRenderer.DrawText(g,visual,eventFont,text,PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter);}
+     if(text.Height<P(31)){if(entry.SourceOnly){bool showHiddenInCard=events.Count>1&&!events.Exists(x=>x!=entry&&!x.Bounds.IsEmpty)&&entry.Bounds.Bottom>=cell.Bottom-P(16);string occupation=entry.Title.StartsWith("Repos",StringComparison.Ordinal)?"Repos":"Garde";string compact=occupation+" AGATT"+(showHiddenInCard?" +"+(events.Count-1):"");visual=TextRenderer.MeasureText(compact,eventFont).Width<=text.Width?compact:showHiddenInCard?occupation+" +"+(events.Count-1):occupation;}TextRenderer.DrawText(g,visual,eventFont,text,PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|TextFormatFlags.VerticalCenter);}
      else{TextRenderer.DrawText(g,hours,hoursFont,new Rectangle(text.X,text.Y,text.Width,P(15)),PremiumTheme.Text(PremiumTheme.Ink),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);Rectangle titleRect=new Rectangle(text.X,text.Y+P(15),text.Width,Math.Max(1,text.Height-P(15)));int line=TextRenderer.MeasureText("Ag",eventFont,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPadding).Height;TextFormatFlags titleFlags=TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix|(titleRect.Height<line*2?TextFormatFlags.SingleLine:TextFormatFlags.WordBreak);TextRenderer.DrawText(g,visual,eventFont,titleRect,PremiumTheme.Text(PremiumTheme.Ink),titleFlags);}
     }
-    if(!conflict&&unverifiedDays.Contains(date))TextRenderer.DrawText(g,"À vérifier",badgeFont,new Rectangle(cell.X+P(3),cell.Y+P(27),Math.Max(1,cell.Width-P(6)),P(17)),PremiumTheme.Text(PremiumTheme.Warning),TextFormatFlags.NoPrefix);if(events.Count==0&&cell.Height>=P(54))TextRenderer.DrawText(g,unverifiedDays.Contains(date)?"Non vérifié":ignoredDays.Contains(date)?"TMJ ignorée":source=="google"||source=="agatt"?"Aucun suivi":"Libre",eventFont,new Rectangle(cell.X+P(5),cell.Y+P(34),Math.Max(1,cell.Width-P(10)),P(20)),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
+    if(!conflict&&unverifiedDays.Contains(date))TextRenderer.DrawText(g,"À vérifier",badgeFont,new Rectangle(cell.X+P(3),cell.Y+P(27),Math.Max(1,cell.Width-P(6)),P(17)),PremiumTheme.Text(PremiumTheme.Warning),TextFormatFlags.NoPrefix);if(events.Count==0&&cell.Height>=P(54)&&!unverifiedDays.Contains(date))TextRenderer.DrawText(g,ignoredDays.Contains(date)?"TMJ ignorée":source=="google"||source=="agatt"?"Aucun suivi":"Libre",eventFont,new Rectangle(cell.X+P(5),cell.Y+P(34),Math.Max(1,cell.Width-P(10)),P(20)),Color.FromArgb(82,82,89),TextFormatFlags.NoPrefix);
     if(conflict)using(Pen pen=new Pen(Color.FromArgb(234,134,0),2))g.DrawRectangle(pen,cell);
     if(visible<events.Count&&cell.Height>=P(45)&&!(visible==1&&events[0].SourceOnly&&events[0].Bounds.Bottom>=cell.Bottom-P(16)))TextRenderer.DrawText(g,OverflowLabel(events.Count-visible,cell.Width>=P(115)),eventFont,new Rectangle(cell.X+P(4),Math.Max(cell.Y+P(27),cell.Bottom-P(20)),Math.Max(1,cell.Width-P(8)),P(18)),PremiumTheme.Text(PremiumTheme.AccentDeep),TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
    }
@@ -1326,7 +1327,7 @@ internal sealed class Planning28Agenda:UserControl {
   selected=null;selectedDay=day;
   var text=new StringBuilder(selectedDay.ToString("dddd dd MMMM yyyy",french)+(HasConflict(selectedDay)?"  \u00b7  CONFLIT":""));
   var events=ForDay(selectedDay);var stateText=MonthStatusText(selectedDay);if(stateText.Length>0)text.Append(Environment.NewLine+stateText);
-  if(unverifiedDays.Contains(selectedDay))text.Append(Environment.NewLine+"Date non vérifiée.");if(ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+"TMJ ignorée.");if(events.Count==0&&!unverifiedDays.Contains(selectedDay)&&!ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+(source=="google"||source=="agatt"?"Aucune occupation suivie.":"Aucun événement prévu."));
+  if(unverifiedDays.Contains(selectedDay))text.Append(Environment.NewLine+ReviewText(selectedDay));if(ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+"TMJ ignorée.");if(events.Count==0&&!unverifiedDays.Contains(selectedDay)&&!ignoredDays.Contains(selectedDay))text.Append(Environment.NewLine+(source=="google"||source=="agatt"?"Aucune occupation suivie.":"Aucun événement prévu."));
   foreach(var entry in events)text.Append(entry.SourceOnly?Environment.NewLine+"Source AGATT : "+entry.Hours+" \u00b7 "+entry.Title:Environment.NewLine+entry.Hours+" \u00b7 "+(entry.Unavailable?"Indisponibilit\u00e9 : ":"\u00c9v\u00e9nement : ")+entry.Title);
   detail.Text=text.ToString();canvas.AccessibleDescription=text.ToString();canvas.Invalidate();
  }
