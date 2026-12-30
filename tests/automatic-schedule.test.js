@@ -54,7 +54,7 @@ test("two closely spaced real-entry-point triggers with mocked services do not r
  const second=background(dir);assert.equal(second.status,0,second.stderr);assert.equal(fs.readFileSync(file,"utf8"),before);assert.equal(fs.readFileSync(mail,"utf8"),firstMail);assert.match(fs.readFileSync(path.join(dir,"assistant-planning.log"),"utf8"),/doublon evite/);assert.equal(fs.existsSync(path.join(dir,"sync.lock")),false);
 }));
 test("debounce is limited to five minutes after a successful actual run of same mode",()=>{
- const now=Date.now(),report={time:new Date(now-60000).toISOString(),ok:true,dryRun:false,syncMode:"google-dendreo"};
+ const now=Date.now(),report={time:new Date(now-60000).toISOString(),ok:true,dryRun:false,syncMode:"google-dendreo",profileKey:d.synchronizationKey({autoSyncMode:"both"})};
  assert.equal(d.automaticSkipReason({autoSyncMode:"both"},report,now),"recent");
  assert.equal(d.automaticSkipReason({autoSyncMode:"both"},report,now+300000),"");
  assert.equal(d.automaticSkipReason({autoSyncMode:"both"}, {...report,ok:false},now),"");
@@ -62,3 +62,11 @@ test("debounce is limited to five minutes after a successful actual run of same 
  assert.equal(d.automaticSkipReason({autoSyncMode:"both",syncMode:"google-only"},report,now),"");
  assert.equal(d.automaticSkipReason({autoSyncMode:"manual"},null,now),"manual");assert.equal(d.automaticSkipReason({autoSyncMode:"daily"},report,now),"");assert.equal(d.automaticSkipReason({autoSyncMode:"startup"},report,now),"");
 });
+test("same-mode recent sync does not suppress automatic trigger after changing rest policy",()=>isolated(dir=>{
+ fs.writeFileSync(path.join(dir,configName),JSON.stringify({autoSyncMode:"both",syncMode:"google-dendreo",profileConfigured:true,reposCompensatoire:false}));
+ assert.equal(background(dir).status,0);const file=path.join(dir,"last-real-sync.json"),first=JSON.parse(fs.readFileSync(file,"utf8"));
+ const config=JSON.parse(fs.readFileSync(path.join(dir,configName),"utf8"));config.reposCompensatoire=true;fs.writeFileSync(path.join(dir,configName),JSON.stringify(config));
+ assert.equal(background(dir).status,0);const next=JSON.parse(fs.readFileSync(file,"utf8"));assert.notEqual(first.runId,next.runId);
+}));
+
+test("dedupe never reuses a previous result for a different verified profile or calendar",()=>{const cfg={autoSyncMode:"both",syncMode:"google-dendreo",agentId:"p1",googleEmail:"a@example.test",dendreoUrl:"https://formation.pompiers-14.org/formateurs/42/agenda"},context={calendarId:"fixture-1",monthsAhead:6};const now=Date.now(),key=d.synchronizationKey(cfg,context),r={time:new Date(now-60000).toISOString(),ok:true,dryRun:false,syncMode:cfg.syncMode,profileKey:key};assert.equal(d.automaticSkipReason(cfg,r,now,key),"recent");for(const changed of [{agentId:"p2"},{googleEmail:"b@example.test"},{dendreoUrl:"https://formation.pompiers-14.org/formateurs/43/agenda"},{reposCompensatoire:true}])assert.equal(d.automaticSkipReason({...cfg,...changed},r,now,d.synchronizationKey({...cfg,...changed},context)),"");for(const changed of [{calendarId:"fixture-2"},{monthsAhead:12}])assert.equal(d.automaticSkipReason(cfg,r,now,d.synchronizationKey(cfg,{...context,...changed})),"");assert.equal(d.automaticSkipReason(cfg,{...r,profileKey:undefined},now,key),"");});

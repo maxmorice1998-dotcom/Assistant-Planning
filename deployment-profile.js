@@ -9,11 +9,17 @@ function automaticSchedule(cfg={}) {
  if(typeof autoSyncTime!=="string"||! /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(autoSyncTime))throw new Error("Choisir une heure entre 00:00 et 23:59.");
  return {autoSyncMode,autoSyncTime};
 }
-function automaticSkipReason(cfg,previous,now=Date.now()){
+function synchronizationKey(cfg={},context={}){
+ const p=profile(cfg),google=usesGoogle(cfg),dendreo=usesDendreo(cfg);
+ if(!p.compatible)return "";
+ const key=[p.syncMode,p.agattUrl,String(cfg.agentId||""),google?String(cfg.googleEmail||"").trim().toLowerCase():"",google?String(context.calendarId||""):"",dendreo?p.dendreoBaseUrl:"",dendreo?String(cfg.dendreoUrl||""):"",dendreo&&cfg.reposCompensatoire===true,context.monthsAhead??6,dendreo?String(context.marker||""):"",dendreo?String(context.label||""):""];
+ return require("crypto").createHash("sha256").update(JSON.stringify(key)).digest("hex");
+}
+function automaticSkipReason(cfg,previous,now=Date.now(),key=synchronizationKey(cfg)){
  const {autoSyncMode}=automaticSchedule(cfg);
  if(autoSyncMode==="manual")return "manual"; if(autoSyncMode!=="both")return "";
  const stamp=Date.parse(previous?.time||"");
- if(previous?.ok===true&&previous.dryRun===false&&previous.syncMode===mode(cfg)&&Number.isFinite(stamp)&&now>=stamp&&now-stamp<5*60*1000)return "recent";
+ if(previous?.ok===true&&previous.dryRun===false&&previous.syncMode===mode(cfg)&&typeof key==="string"&&/^[a-f0-9]{64}$/.test(key)&&previous.profileKey===key&&Number.isFinite(stamp)&&now>=stamp&&now-stamp<5*60*1000)return "recent";
  return "";
 }
 function mode(cfg={}) {if(cfg.syncMode===undefined||cfg.syncMode===null||cfg.syncMode==="")return "google-dendreo";if(!["google-only","dendreo-only","google-dendreo"].includes(cfg.syncMode))throw new Error("Mode de synchronisation non valide.");return cfg.syncMode;}
@@ -52,4 +58,4 @@ function matchesDendreoAgenda(url,expected) {
  const a=new URL(url),b=new URL(expected);
  return a.origin===b.origin&&a.pathname.replace(/\/$/,"")===b.pathname.replace(/\/$/,"");
 }
-module.exports={automaticSchedule,automaticSkipReason,matchesDendreoAgenda,isDendreoUrl,DEFAULT_AGATT,DEFAULT_DENDREO,mode,usesDendreo,usesGoogle,sendsMail,validEndpoint,profile,fromSettings,assertReady};
+module.exports={automaticSchedule,automaticSkipReason,synchronizationKey,matchesDendreoAgenda,isDendreoUrl,DEFAULT_AGATT,DEFAULT_DENDREO,mode,usesDendreo,usesGoogle,sendsMail,validEndpoint,profile,fromSettings,assertReady};
