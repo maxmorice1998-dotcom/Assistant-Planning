@@ -13,7 +13,8 @@ function calendarMail(calendar,conflictDates=new Set()){
  const kind=calendar.source==="google"?"Google Agenda":calendar.source==="agatt"?"AGATT":"Dendreo",scoped=kind!=="Dendreo";
  const heading=`${kind} - 28 prochains jours : du ${dateFr(calendar.from)} au ${dateFr(calendar.to)}`;
  const note=kind==="Google Agenda"?"Uniquement les occupations synchronisées par Assistant Planning. Les rendez-vous personnels ne sont pas affichés ; une journée vide ne prouve pas une disponibilité.":kind==="AGATT"?"Planning source AGATT, sans confirmation des agendas destinataires. Les journées vides ne prouvent pas une disponibilité.":"Indisponibilités en rouge, événements prévus en bleu.";
- const unverified=new Set(calendar.unverifiedDates||[]),ignored=new Set(calendar.ignoredDates||[]);
+ const overlayNote=calendar.events.some(e=>e.sourceOnly===true)?" Cr\u00e9neaux AGATT non confirm\u00e9s en orange.":"";
+const unverified=new Set(calendar.unverifiedDates||[]),ignored=new Set(calendar.ignoredDates||[]);
  for(let index=0;index<28;index++){
   const day=new Date(first);day.setUTCDate(first.getUTCDate()+index);
   const iso=day.toISOString().slice(0,10);
@@ -24,21 +25,21 @@ function calendarMail(calendar,conflictDates=new Set()){
    const hours=e.startTime==="00:00"&&e.endTime==="00:00"?"Toute la journée":`${e.startTime||""} – ${e.endTime||""}`;
    const span=e.dates.length>1?`\nSur plusieurs jours : du ${dateFr(e.dates[0])} au ${dateFr(e.dates[e.dates.length-1])}`:"";
    const title=String((e.botOwned===true&&e.indispo===true?require("./agatt-month-status").displayParts(e.text).title:e.text)||"Événement sans intitulé").replace(/\[SDIS-BOT\]|📅|❌/g,"").trim();
-   const short=e.sourceOnly?"Garde AGATT":e.indispo?(/^Garde\b/i.test(title)?"Garde":"Indispo"):(title.match(/\b(?:PSC|MAC SST|SST|GQS|EPI|SSIAP)\b/i)?.[0]||"Évén.");
+   const short=e.sourceOnly?(/^Repos\b/i.test(title)?"Repos AGATT":"Garde AGATT"):e.indispo?(/^Garde\b/i.test(title)?"Garde":"Indispo"):(title.match(/\b(?:PSC|MAC SST|SST|GQS|EPI|SSIAP)\b/i)?.[0]||"Évén.");
    return {sourceOnly:e.sourceOnly===true,unavailable:e.indispo,short,hours,text:`${hours}\n${title||"Événement sans intitulé"}${span}`};
   });
   text.push(`${caption}${conflict?" — CONFLIT":""}\n${descriptions.length?(uncertainty?uncertainty+"\n":"")+descriptions.map(e=>e.text).join("\n\n"):empty}`);
   if(descriptions.length)details.push(`<div style="margin-top:16px"><strong>${escapeHtml(caption)}${conflict?" — CONFLIT":""}</strong>${descriptions.map(e=>`<div style="margin-top:4px;padding:10px 12px;border-radius:8px;background:${e.sourceOnly?"#ffebc7":e.unavailable?"#fce8e6":"#d2e3fc"}">${escapeHtml(e.text).replace(/\n/g,"<br>")}</div>`).join("")}</div>`);
   const badges=descriptions.map(e=>{
    const color=e.sourceOnly?"#bc6c00":e.unavailable?"#d93025":"#1a73e8";
-   const short=escapeHtml(e.short);
+   const short=escapeHtml(e.sourceOnly?e.short.replace(/ AGATT$/,""):e.short);
    return `<div class="event" style="margin-top:6px;padding:6px;background:${e.sourceOnly?"#ffebc7":e.unavailable?"#fce8e6":"#d2e3fc"};border-left:3px solid ${color}"><div class="event-full"><strong>${escapeHtml(e.short)}</strong><br>${escapeHtml(e.hours)}</div><div class="event-short" style="display:none;max-height:0;overflow:hidden;mso-hide:all">${short}</div></div>`;
   }).join("");
   days.push(`<td width="14%" valign="top" class="day" style="padding:6px;border:1px solid ${conflict?"#ea8600":"#dadce0"}"><strong class="date" style="font-size:12px">${escapeHtml(caption)}</strong>${conflict?'<div class="conflict" style="color:#a44700;font-weight:bold">CONFLIT</div>':""}${badges&&uncertainty?'<div style="font-size:10px;color:#92400e">'+escapeHtml(uncertainty)+'</div>':""}${badges||'<div class="free" style="margin-top:6px;color:#666">'+escapeHtml(empty)+'</div>'}</td>`);
  }
  const rows=[];for(let index=0;index<28;index+=7)rows.push("<tr>"+days.slice(index,index+7).join("")+"</tr>");
  const css='@media only screen and (max-width:600px){.day{padding:3px!important}.date{font-size:11px!important;line-height:1.2!important}.event{padding:3px 1px!important;border-left-width:2px!important}.event-full{display:none!important}.event-short{display:block!important;max-height:none!important;font-size:11px!important;line-height:15px!important;overflow:hidden!important;text-overflow:ellipsis;white-space:nowrap}.conflict{font-size:9px!important;overflow:hidden}.free{font-size:10px!important}.heading{font-size:18px!important}}';
- return {subject:"Assistant Planning - calendrier "+kind,body:`Synchronisation terminée.\n\n${heading}\n${note}\n\n${text.join("\n\n")}`,html:`<!doctype html><html lang="fr"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body style="margin:0;padding:8px;font-family:Arial,sans-serif;color:#202124"><div style="max-width:980px;margin:auto"><p>Synchronisation terminée.</p><h2 class="heading">${escapeHtml(heading)}</h2><p>${escapeHtml(note)} Détails sous le calendrier.</p><table cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;font-size:12px;border-collapse:collapse;overflow-wrap:anywhere">${rows.join("")}</table><h3>Détails du calendrier</h3>${details.join("")||"Aucun événement prévu."}</div></body></html>`};
+ return {subject:"Assistant Planning - calendrier "+kind,body:`Synchronisation terminée.\n\n${heading}\n${note}${overlayNote}\n\n${text.join("\n\n")}`,html:`<!doctype html><html lang="fr"><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body style="margin:0;padding:8px;font-family:Arial,sans-serif;color:#202124"><div style="max-width:980px;margin:auto"><p>Synchronisation terminée.</p><h2 class="heading">${escapeHtml(heading)}</h2><p>${escapeHtml(note+overlayNote)} Détails sous le calendrier.</p><table cellpadding="0" cellspacing="0" width="100%" style="table-layout:fixed;font-size:12px;border-collapse:collapse;overflow-wrap:anywhere">${rows.join("")}</table><h3>Détails du calendrier</h3>${details.join("")||"Aucun événement prévu."}</div></body></html>`};
 }
 function humanText(value){
  const pairs=[[/\bverifiee\b/gi,"vérifiée"],[/\bverifiees\b/gi,"vérifiées"],[/\bverifie\b/gi,"vérifié"],[/\bverifiez\b/gi,"Vérifiez"],[/\bjournee\(s\)/gi,"journée(s)"],[/\bignoree\(s\)/gi,"ignorée(s)"],[/\bevenements\b/gi,"événements"],[/\bconserves\b/gi,"conservés"],[/\bconservees\b/gi,"conservées"],[/\breporte\b/gi,"reporté"],[/\boccu[p]ations signalees\b/gi,"occupations signalées"],[/\bnon confirmes\b/gi,"non confirmés"],[/\bnon confirmees\b/gi,"non confirmées"],[/\bnon connecte\b/gi,"non connecté"],[/\ba preparer\b/gi,"à préparer"],[/\bnon authentifie\b/gi,"non authentifié"],[/\breessayez\b/gi,"réessayez"],[/\bapres\b/gi,"après"],[/\bdetail\b/gi,"détail"],[/\breseau\b/gi,"réseau"],[/\bdelai\b/gi,"délai"],[/\bexecute\b/gi,"exécuté"]];
@@ -89,8 +90,14 @@ function compose(payload){
  if(services.dendreo?.status==="ok"||services.dendreo?.status==="partial")if(Number.isSafeInteger(summary.alreadyUpToDate))summaryItems.push(["Indisponibilités Dendreo inchangées",summary.alreadyUpToDate]);
  if(summaryItems.length){text.push("BILAN\n"+summaryItems.map(([k,v])=>k+" : "+v).join("\n"));html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">Bilan de la synchronisation</h2><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;background:#eef3f8;border-radius:10px">'+summaryItems.map(([k,v])=>'<tr><th align="left" style="padding:7px 12px;color:#42546a;font-size:13px;font-weight:normal;border-bottom:1px solid #dde5ed">'+escapeHtml(k)+'</th><td align="right" style="padding:7px 12px;font-size:16px;font-weight:bold;color:#172b48;border-bottom:1px solid #dde5ed">'+v+'</td></tr>').join("")+'</table>');}
  const guards=changes.filter(x=>x.service==="Google Agenda"&&["added","updated","removed"].includes(x.operation)).map(x=>{const code=String(x.label||"").toUpperCase(),noun=code==="S"?"stage":code.startsWith("SHR")?"présence":"garde";return dateFr(x.date)+" : "+noun+" "+(noun==="stage"?label(x.operation).replace(/e$/,""):label(x.operation))+".";});
- text.push("GARDES AGATT\n"+(guards.join("\n")||"Aucune modification."));
- html.push('<h2 aria-label="GARDES AGATT" style="font-size:17px;margin:15px 0 7px;color:#172b48">Gardes AGATT</h2><div style="padding:12px 14px;background:#f4f7fa;border-radius:10px;font-size:14px;line-height:1.6">'+(guards.length?guards.map(escapeHtml).join("<br>"):"Aucune modification.")+'</div>');
+ const googleStatus=services.google?.status;
+ if(googleStatus!=="disabled"){
+  const heading=googleStatus?"OCCUPATIONS AGATT DANS GOOGLE AGENDA":"GARDES AGATT";
+  const confirmed=googleStatus==="ok"||(!googleStatus&&payload.ok!==false);
+  const lines=guards.length?guards.join("\n"):(confirmed?"Aucune modification.":"Aucune action Google Agenda confirm\u00e9e.");
+  text.push(heading+"\n"+lines);
+  html.push('<h2 aria-label="'+escapeHtml(heading)+'" style="font-size:17px;margin:15px 0 7px;color:#172b48">'+escapeHtml(googleStatus?"Occupations AGATT dans Google Agenda":"Gardes AGATT")+'</h2><div style="padding:12px 14px;background:#f4f7fa;border-radius:10px;font-size:14px;line-height:1.6">'+escapeHtml(lines).replace(/\n/g,"<br>")+'</div>');
+ }
  const dendreoChanges=changes.filter(x=>x.service==="Dendreo"&&["added","updated","removed"].includes(x.operation));
  if(dendreoChanges.length&&partial){const lines=dendreoChanges.map(x=>dateFr(x.date)+" : "+label(x.operation));text.push("ACTIONS DENDREO CONFIRMÉES\n"+lines.join("\n"));html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">Actions Dendreo confirmées</h2><p style="line-height:1.6">'+lines.map(escapeHtml).join("<br>")+'</p>');}
  const review=changes.filter(x=>x.operation==="review").map(x=>dateFr(x.date)+" : "+(x.scope==="dendreo-slot"?String(x.label||"Créneau Dendreo non confirmé")+" ; vérification nécessaire.":"occupation non confirmée, événement conservé."));
