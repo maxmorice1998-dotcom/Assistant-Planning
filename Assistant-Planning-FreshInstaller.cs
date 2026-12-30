@@ -82,7 +82,8 @@ internal static class FreshInstaller
             case "RECOVERY_REQUIRED":return "Une vérification manuelle est nécessaire. Ne supprimez aucun fichier, verrou ou sauvegarde. Contactez le distributeur avec le code affiché, sans identifiants.";
             case "DATA_UNVERIFIED":return "Les réglages locaux n'ont pas pu être vérifiés. Ils sont conservés.";
             case "DISK_SPACE":return "Espace disque insuffisant.";
-            case "PATH_INVALID":case "REPARSE_POINT":case "PACKAGE_PATH":case "PACKAGE_PATH_TOO_LONG":return "Chemin d'installation non compatible ou non vérifié.";
+            case "PACKAGE_PATH_TOO_LONG":return "Le chemin du dossier Windows est trop long. Aucun remplacement n'a été effectué. Contactez le distributeur sans déplacer ni supprimer vos fichiers.";
+            case "PATH_INVALID":case "REPARSE_POINT":case "PACKAGE_PATH":return "Chemin d'installation non compatible ou non vérifié.";
             case "PACKAGE_PRIVATE_PATH":case "PACKAGE_INTEGRITY":case "PACKAGE_INCOMPLETE":case "VERSION_MISMATCH":case "MANIFEST_INVALID":return "Le paquet ne peut pas être validé. Aucun remplacement n'est autorisé.";
             case "HEALTH_FAILED":case "HEALTH_TIMEOUT":return "Le logiciel n'a pas passé le contrôle de démarrage. L'installation est annulée.";
             case "INTEGRATION_FAILED":case "TASK_UNVERIFIED":case "REGISTRY_UNVERIFIED":return "Une étape Windows n'a pas pu être validée. Les réglages sont conservés.";

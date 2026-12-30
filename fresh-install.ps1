@@ -141,6 +141,11 @@ function Expand-Checked{
   }
  }finally{$zip.Dispose()}
 }
+function StreamHash([string]$p){
+ $h=[Security.Cryptography.SHA256]::Create()
+ $s=[IO.FileStream]::new($p,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read,1MB,[IO.FileOptions]::SequentialScan)
+ try{[BitConverter]::ToString($h.ComputeHash($s)).Replace('-','')}finally{$s.Dispose();$h.Dispose()}
+}
 function Verify-Inventory([string]$dir){
  $required=@('SDIS-Collegues.exe','SDIS-Collegues-Bridge.exe','AssistantPlanning-UpdateLauncher.exe','app-version.json','ui-backend.js','update-client.js','update-config.json','update-helper.ps1','recover-update.ps1','configure-background-task.ps1','register-uninstall.ps1','uninstall-assistant.ps1','uninstall-inventory.json','runtime\node\node.exe')
  foreach($n in $required){if(!(Test-Path -LiteralPath (Join-Path $dir $n) -PathType Leaf)){throw 'PACKAGE_INCOMPLETE'}}
@@ -156,7 +161,7 @@ function Verify-Inventory([string]$dir){
  foreach($file in @(TreeFiles $dir)){
   $n=$file.FullName.Substring((Full $dir).Length+1).Replace('\','/')
   if($n -ceq 'uninstall-inventory.json'){continue}
-  $r=$map[$n];if(!$r -or $n -cne [string]$r.path -or $file.Length -ne [long]$r.size -or (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash -ne [string]$r.sha256){throw 'PACKAGE_INTEGRITY'}
+  $r=$map[$n];if(!$r -or $n -cne [string]$r.path -or $file.Length -ne [long]$r.size -or (StreamHash $file.FullName) -ne [string]$r.sha256){throw 'PACKAGE_INTEGRITY'}
   $map.Remove($n)
  }
  if($map.Count){throw 'PACKAGE_INTEGRITY'}

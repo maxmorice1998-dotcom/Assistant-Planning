@@ -30,10 +30,10 @@ function MakeZip($fixture,[string]$kind='valid'){
  if($kind -ne 'no-inventory'){J (Join-Path $p 'uninstall-inventory.json') @{schema=1;version='1.0.73';files=$inventory}}
  $archive=[IO.Compression.ZipFile]::Open($fixture.zip,[IO.Compression.ZipArchiveMode]::Create)
  try{foreach($file in Get-ChildItem -LiteralPath $p -File -Recurse){$relative=$file.FullName.Substring($p.Length+1).Replace('\','/');[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file.FullName,$relative,[IO.Compression.CompressionLevel]::Optimal)|Out-Null}}finally{$archive.Dispose()}
- if($kind -in @('traversal','duplicate','path-collision','reparse')){
+ if($kind -in @('traversal','duplicate','path-collision','reparse','too-long')){
   $zip=[IO.Compression.ZipFile]::Open($fixture.zip,[IO.Compression.ZipArchiveMode]::Update)
   try {
-   $name=switch($kind){'traversal'{'../outside.txt'};'duplicate'{'SDIS-COLLEGUES.EXE'};'path-collision'{'ui-backend.js/child.js'};'reparse'{'runtime/link'}}
+   $name=switch($kind){'traversal'{'../outside.txt'};'duplicate'{'SDIS-COLLEGUES.EXE'};'path-collision'{'ui-backend.js/child.js'};'reparse'{'runtime/link'};'too-long'{('x'*160)+'/file.js'}}
    $entry=$zip.CreateEntry($name)
    if($kind -eq 'reparse'){$entry.ExternalAttributes=[int]0x400}
    $stream=$entry.Open();try{$stream.WriteByte(1)}finally{$stream.Dispose()}
@@ -97,8 +97,8 @@ foreach($which in @('shortcuts','task','registry')){
  $s=Get-Content $f.win -Raw|ConvertFrom-Json;Assert (!$s.task -and !$s.registry -and !$s.links) 'partial Windows objects not compensated'
  "PASS partial $which failure removes only owned new program and integrations"
 }
-foreach($kind in @('private','traversal','duplicate','path-collision','reparse','wrong-inventory','no-inventory')){
- $f=NewFixture;MakeZip $f $kind;KeepData $f;$before=DataHashes $f;$r=Run $f;Assert (!$r.ok) "unsafe $kind accepted";NoApp $f;AssertData $f $before;"PASS malformed package $kind refused"
+foreach($kind in @('private','traversal','duplicate','path-collision','reparse','wrong-inventory','no-inventory','too-long')){
+ $f=NewFixture;MakeZip $f $kind;KeepData $f;$before=DataHashes $f;$r=Run $f;Assert (!$r.ok) "unsafe $kind accepted";if($kind -eq 'too-long'){Assert ($r.code -eq 'PACKAGE_PATH_TOO_LONG') "wrong long-path code: $($r.code)"};NoApp $f;AssertData $f $before;"PASS malformed package $kind refused"
 }
 $f=NewFixture;MakeZip $f;KeepData $f;$before=DataHashes $f;$r=Run $f ('0'*64);Assert (!$r.ok -and $r.code -eq 'PACKAGE_INTEGRITY') 'unpinned package accepted';NoApp $f;AssertData $f $before;'PASS wrong SHA rejected'
 $f=NewFixture;MakeZip $f;KeepData $f;$before=DataHashes $f;$r=Run $f '' '1.0.72';Assert (!$r.ok -and $r.code -eq 'VERSION_MISMATCH') 'wrong version accepted';NoApp $f;AssertData $f $before;'PASS wrong target version rejected'
@@ -125,6 +125,10 @@ foreach($url in @('http://github.com/','https://foreign.example/path','https://r
 }
 Assert ($trusted.Invoke($null,@([Uri]::new('https://release-assets.githubusercontent.com/path?synthetic=allowed'),$false))) 'expected CDN redirect declined'
 'PASS exact pinned URL, allowed CDN, rejected foreign/HTTP/userinfo/port'
+$failure=$type.GetMethod('Failure',[Reflection.BindingFlags]'Static,NonPublic')
+$message=[string]$failure.Invoke($null,@('PACKAGE_PATH_TOO_LONG'))
+Assert ($message -match 'trop long' -and $message -match 'Aucun remplacement' -and $message -match 'sans d.placer ni supprimer') 'long-path user message not explicit'
+'PASS specific long-path user guidance, no unsafe manual workaround'
 
 Add-Type -AssemblyName System.Drawing
 foreach($mode in @('','-blocked','-loading','-success')){
