@@ -121,7 +121,7 @@ async function preflightAgatt(measure=direct){
 async function preflightGoogle(measure=direct){
  if(!rt.oauthConfigured()||!rt.hasSecret("google-token"))throw new Error("Google : connexion a preparer.");
  const status=await measure("Verification OAuth et calendrier",()=>require("./google-oauth-v2").status());
- if(!status.connected)throw new Error(status.temporary?"Google : service temporairement inaccessible.":"Google : reconnexion necessaire.");
+ if(!status.connected)throw new Error(status.reason==="account_mismatch"?"Google : compte different. Reconnexion necessaire.":status.reason==="account_unverified"?"Google : compte non confirme. Reconnexion necessaire.":status.temporary?"Google : service temporairement inaccessible.":"Google : reconnexion necessaire.");
 }
 async function preflightDendreo(measure=direct){
  const manager=require("./browser-manager");

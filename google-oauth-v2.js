@@ -72,13 +72,13 @@ async function listCalendars(api){
  do{
   const r=await api.calendarList.list({minAccessRole:"writer",showDeleted:false,showHidden:true,maxResults:250,pageToken});
   if(!r?.data||r.data.items!=null&&!Array.isArray(r.data.items))throw new Error("Liste des calendriers Google invalide.");
-  out.push(...(r.data.items||[]).filter(x=>x&&(!x.accessRole||["writer","owner"].includes(x.accessRole))));
+  out.push(...(r.data.items||[]).filter(x=>x&&typeof x==="object"));
   pageToken=r.data.nextPageToken;
   if(pageToken){if(typeof pageToken!=="string"||seen.has(pageToken)||seen.size>=100)throw new Error("Pagination des calendriers Google invalide.");seen.add(pageToken);}
  }while(pageToken);
  return out;
 }
-async function accountEmail(auth){const r=await google.oauth2({version:"v2",auth}).userinfo.get();const email=String(r.data&&r.data.email||"").trim();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error("Adresse Google indisponible. Reconnecter Google.");return email;}
+async function accountEmail(auth){const r=await google.oauth2({version:"v2",auth}).userinfo.get();const email=String(r.data&&r.data.email||"").trim();if(r.data?.verified_email===false||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))throw new Error("Adresse Google indisponible. Reconnecter Google.");return email;}
 async function grantedScopes(auth,credentials){
  const value=credentials||auth.credentials||{};
  const direct=String(value.scope||"").trim();
@@ -101,8 +101,10 @@ async function ensureCalendar(auth,cfg,allowCreate,preferSaved=true){
  const api=google.calendar({version:"v3",auth}),saved=rt.readJson("google-calendar.json",{});
  // The old ID may belong to another account, or have been deleted. Resolve only
  // from the current account's fresh list of writable calendars.
- const matches=[...new Map((await listCalendars(api)).filter(x=>typeof x.id==="string"&&x.id.trim()&&String(x.description||"").includes(cfg.calendarMarker)).map(x=>[x.id,x])).values()];
+ const marked=(await listCalendars(api)).filter(x=>typeof x.id==="string"&&x.id.trim()&&String(x.description||"").includes(cfg.calendarMarker));
+ const writable=x=>["writer","owner"].includes(x.accessRole),matches=[...new Map(marked.filter(writable).map(x=>[x.id,x])).values()];
  const selected=preferSaved?matches.find(x=>x.id===saved.calendarId):null;
+ if(!selected&&marked.some(x=>!["reader","freeBusyReader","writer","owner"].includes(x.accessRole)))throw new Error("Droits d’accès au calendrier Google non confirmés. Reconnectez Google avant de relancer.");
  if(!selected&&matches.length>1)throw new Error("Plusieurs calendriers SDIS-BOT : choisissez le bon calendrier avant de synchroniser.");
  const existing=selected||matches[0];
  if(existing){rt.writeJson("google-calendar.json",{calendarId:existing.id,summary:existing.summary});return {calendarId:existing.id,created:false,pendingCreate:false};}
@@ -159,7 +161,10 @@ async function status(){
  if(!isConfigured())return {configured:false,connected:false,reconnect:true,temporary:false};
  if(!rt.hasSecret("google-token"))return {configured:true,connected:false,reconnect:true,temporary:false};
  try{
-  const {auth}=await authorizedClient(),api=google.calendar({version:"v3",auth});
+  const {auth}=await authorizedClient();
+  const expected=String(rt.config().googleEmail||rt.alert?.()?.smtpUser||"").trim().toLowerCase(),actual=(await accountEmail(auth)).toLowerCase();
+  if(!expected||expected!==actual)return {configured:true,connected:false,reconnect:true,temporary:false,reason:expected?"account_mismatch":"account_unverified",message:"Compte Google différent ou non confirmé. Reconnectez votre compte."};
+  const api=google.calendar({version:"v3",auth});
   await api.calendarList.list({maxResults:1,showDeleted:false});
   const calendarId=await rt.resolveCalendarId(api);
   let gmailScope=null;if(deployment.sendsMail(rt.config()))gmailScope=await hasGmailSendScope(auth);

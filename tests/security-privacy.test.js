@@ -118,13 +118,13 @@ test("OAuth diagnostic retains only allowed metadata, not arbitrary remote text"
 });
 test("own Gmail recap never uses an unverified local recipient",async()=>{
  const mail={subject:"Fixture",body:"Synthetic"};
- let calls=0,profileData={};
- const rt={prepare(){},config:()=>({syncMode:"google-dendreo",googleEmail:"foreign@example.test"})};
+ let calls=0,profileData={},expectedEmail="foreign@example.test";
+ const rt={prepare(){},config:()=>({syncMode:"google-dendreo",googleEmail:expectedEmail})};
  const googleapis={google:{oauth2:()=>({userinfo:{get:async()=>({data:profileData})}}),gmail:()=>({users:{messages:{send:async()=>{calls++}}}})}};
  const sender=load("send-combined-alerts.js",{"./operation-lock":require("../operation-lock"),"./runtime-config":rt,"./deployment-profile":require("../deployment-profile"),"./google-oauth-v2":{authorizedClient:async()=>({auth:{}}),requireGmailSendScope:async()=>{}},googleapis});
  for(const profile of [{},{email:"a@b.test,c@d.test"},{email:"fixture@example.test",verified_email:false}]){
   profileData=profile;assert.equal(await sender.send(mail),false);assert.equal(calls,0);
  }
  assert.throws(()=>sender.rawMail(mail,"test@example.test\r\nBcc: other@example.test"),/non verifie/);
- profileData={email:"fixture+planning@example.test",verified_email:true};assert.equal(await sender.send(mail),true);assert.equal(calls,1);
+ profileData={email:"fixture+planning@example.test",verified_email:true};await assert.rejects(sender.send(mail),/compte Google/i);assert.equal(calls,0);expectedEmail=profileData.email;assert.equal(await sender.send(mail),true);assert.equal(calls,1);
 });

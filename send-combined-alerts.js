@@ -120,6 +120,8 @@ async function send(mail,beforeSend=()=>{}){if(!require("./deployment-profile").
  const profile=await google.oauth2({version:"v2",auth}).userinfo.get();
  const email=String(profile.data&&profile.data.email||"").trim();
  if(profile.data?.verified_email===false||!validMailbox(email))return false;
+ const expected=String(runtime.config().googleEmail||runtime.alert?.()?.smtpUser||"").trim().toLowerCase();
+ if(!validMailbox(expected)||expected!==email.toLowerCase())throw new Error("Compte Google différent ou non confirmé. Aucun compte rendu envoyé.");
  require("./operation-lock").assertParentMutation();beforeSend();
  require("./operation-lock").assertParentMutation();await google.gmail({version:"v1",auth}).users.messages.send({userId:"me",requestBody:{raw:rawMail(mail,email)}});
  return true;

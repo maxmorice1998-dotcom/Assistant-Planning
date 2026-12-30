@@ -5,8 +5,8 @@ const root=path.resolve(__dirname,"../.."),rt=require(path.join(root,"runtime-co
 if(!process.env.SDIS_COLLEAGUES_TEST_DIR||!path.resolve(process.env.SDIS_COLLEAGUES_TEST_DIR).startsWith(root+path.sep))throw new Error("Fixture requires isolated test data under project.");
 const originalLoad=Module._load,childProcess=require("child_process"),spawn=childProcess.spawn;
 rt.initialize();const original=rt.config();
-const fixtureMode=process.env.SDIS_FIXTURE_PROFILE||original.syncMode||"google-dendreo";
-rt.writeJson("colleague-config.json",{...original,agentId:original.agentId||"p1",syncMode:fixtureMode,profileConfigured:true});
+const fixtureMode=process.env.SDIS_FIXTURE_PROFILE||original.syncMode||"google-dendreo",fixtureEmail=original.googleEmail||"integration@example.test";
+rt.writeJson("colleague-config.json",{...original,agentId:original.agentId||"p1",googleEmail:fixtureEmail,syncMode:fixtureMode,profileConfigured:true});
 const faults=JSON.parse(process.env.SDIS_AUDIT_FAULTS||"{}"),writes=process.env.SDIS_AUDIT_WRITES==="1";
 const call=(name)=>fs.appendFileSync(rt.dataPath("audit-calls.jsonl"),JSON.stringify(name)+"\n");
 const fault=name=>{if(faults[name])throw new Error(String(faults[name]));};
@@ -14,7 +14,7 @@ const date=new Date().toISOString().slice(0,10),raw=date.replace(/-/g,""),end="2
 rt.oauthConfigured=()=>fixtureMode!=="dendreo-only"&&!faults["google.token"];
 rt.hasSecret=name=>!(name==="google-token"&&(fixtureMode==="dendreo-only"||faults["google.token"]));
 rt.verifyBrowser=kind=>{if(fixtureMode==="google-only"&&kind==="dendreo")throw new Error("Unwanted Dendreo browser");};
-const google={oauth2:()=>({userinfo:{get:async()=>{if(faults["mail.parentLockLost"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}return {data:{email:"integration@example.test"}};}}}),gmail:()=>({users:{messages:{send:async({requestBody})=>{
+const google={oauth2:()=>({userinfo:{get:async()=>{if(faults["mail.parentLockLost"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}return {data:{email:(faults["mail.wrongAccount"]||faults["google.wrongAccount"])?"wrong@example.test":fixtureEmail}};}}}),gmail:()=>({users:{messages:{send:async({requestBody})=>{
  call("mail.send");fault("mail.send");const raw=Buffer.from(requestBody.raw,"base64url").toString("utf8");
  fs.appendFileSync(rt.dataPath("captured-mails.jsonl"),JSON.stringify({error:raw.includes(Buffer.from("Assistant Planning - synchronisation incompl\u00e8te").toString("base64")),raw})+"\n");
  if(faults["mail.parentLostAfterSend"]){const lock=rt.dataPath("sync.lock"),m=JSON.parse(fs.readFileSync(lock,"utf8"));m.nonce="fixture-other-owner";fs.writeFileSync(lock,JSON.stringify(m));}
@@ -22,7 +22,7 @@ const google={oauth2:()=>({userinfo:{get:async()=>{if(faults["mail.parentLockLos
 }}}})};
 const oauth={authorizedClient:async()=>{if(fixtureMode!=="google-dendreo")throw new Error("Unwanted Gmail authorization");call("mail.auth");fault("mail.auth");return {auth:{}};},
  requireGmailSendScope:async()=>fault("mail.scope"),
- status:async()=>{if(fixtureMode==="dendreo-only")throw new Error("Unwanted Google status");call("google.preflight");fault("google.preflight");return {connected:true};}};
+ status:async()=>{if(fixtureMode==="dendreo-only")throw new Error("Unwanted Google status");call("google.preflight");fault("google.preflight");return faults["google.wrongAccount"]?{connected:false,reconnect:true,reason:"account_mismatch"}:{connected:true};}};
 const statusCalls={};
 const browser={
  status:async kind=>{
