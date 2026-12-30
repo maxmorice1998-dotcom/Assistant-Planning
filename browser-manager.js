@@ -333,7 +333,15 @@ async function captureManualAgatt(settingsGuard){
   const {page,created}=await agatt.ensureAgattPage(browser);
   const finish=await require("./agatt-session").watchManual(browser);
   if(created)void agatt.goToRoster(page).catch(()=>{}); // Keep the manual login watcher active if navigation is slow.
-  return async success=>{try{await finish(success);}finally{await browser.disconnect();}};
+  let redirected=false;
+  const complete=async success=>{try{await finish(success);}finally{await browser.disconnect();}};
+  complete.advance=async()=>{
+   if(redirected)return false;
+   if(settingsGuard){const locks=require("./operation-lock");locks.ensureAvailable(rt.dataPath("update.lock"),"update");locks.assertOwned(rt.dataPath("sync.lock"),settingsGuard,"settings");}
+   for(const candidate of await browser.pages())if(await require("./agatt-session").followAuthenticatedRoster(candidate)){redirected=true;return true;}
+   return false;
+  };
+  return complete;
  }catch(error){await browser.disconnect();throw error;}
 }
 async function reconnectDendreo(reason){

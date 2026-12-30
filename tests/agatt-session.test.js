@@ -1,10 +1,10 @@
 "use strict";
 const test=require("node:test"),assert=require("node:assert/strict"),vm=require("node:vm"),fs=require("node:fs"),path=require("node:path");
 function setup(){
- const secrets=new Map(),module={exports:{}};
- const rt={config:()=>({agentId:'p1'}),hasSecret:name=>secrets.has(name),secret:name=>secrets.get(name),saveSecret:(name,value)=>secrets.set(name,value),parseJson:JSON.parse};
+ const secrets=new Map(),state=new Map(),module={exports:{}};
+ const rt={config:()=>({agentId:'p1'}),hasSecret:name=>secrets.has(name),secret:name=>secrets.get(name),saveSecret:(name,value)=>secrets.set(name,value),parseJson:JSON.parse,readJson:(name,fallback)=>state.get(name)||fallback,writeJson:(name,value)=>state.set(name,value)};
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","agatt-session.js"),"utf8"),{module,require:name=>{if(name==="./planning-safety")return require("../planning-safety");if(name==="./agatt-page")return require("../agatt-page");if(name==="./agatt-view")return require("../agatt-view");assert.equal(name,"./runtime-config");return rt;},URL,setTimeout});
- return {session:module.exports,secrets};
+ return {session:module.exports,secrets,state};
 }
 test("save session cookies and credentials only after confirmed login",async()=>{
  const {session,secrets}=setup();
@@ -73,4 +73,31 @@ test("planningLoaded refuses a different view or another agent",async()=>{
  assert.equal(await session.planningLoaded(page),false);
  page.evaluate=async()=>({url:"https://agatt-prod.sdis14.fr/register/index.php?a=other",login:false,ids:["p1"]});
  assert.equal(await session.planningLoaded(page),false);
+});
+
+test("a failed AGATT password attempt cannot be repeated until a verified roster resets it",async()=>{
+ const {session,secrets,state}=setup();let submits=0;
+ secrets.set("agatt-login",JSON.stringify({username:"test",password:"test"}));
+ const page={url:()=>"https://auth.sdis14.fr/login",evaluate:async()=>{submits++;return true;}};
+ assert.equal(await session.signIn(page),true);
+ assert.equal(await session.signIn(page),false);
+ assert.equal(submits,1);
+ assert.equal(state.get("agatt-reconnexion-attempt.json").pending,true);
+ await session.save({cookies:async()=>[{domain:"auth.sdis14.fr",name:"session",value:"test"}]});
+ assert.equal(state.get("agatt-reconnexion-attempt.json").pending,false);
+ assert.equal(await session.signIn(page),true);
+ assert.equal(submits,2);
+});
+test("authenticated AGATT home with matching agent redirects to gardeExercice exactly once",async()=>{
+ const {session}=setup();let current="https://agatt-prod.sdis14.fr/register/index.php",n=0;
+ const page={url:()=>current,evaluate:async()=>({url:current,login:false,ids:["p1"]}),goto:async target=>{n++;current=target;}};
+ assert.equal(await session.followAuthenticatedRoster(page),true);
+ assert.equal(await session.followAuthenticatedRoster(page),false);assert.equal(n,1);
+});
+test("AGATT home redirect refuses other agent, login and ambiguous identity",async()=>{
+ const {session}=setup();let n=0;const url="https://agatt-prod.sdis14.fr/register/index.php";
+ for(const details of [{login:true,ids:["p1"]},{login:false,ids:["p2"]},{login:false,ids:["p1","p2"]},{login:false,ids:[]}]){
+  assert.equal(await session.followAuthenticatedRoster({url:()=>url,evaluate:async()=>({url,...details}),goto:async()=>n++}),false);
+ }
+ assert.equal(n,0);
 });

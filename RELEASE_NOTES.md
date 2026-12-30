@@ -1,3 +1,3 @@
-# Assistant Planning 1.0.101
+# Assistant Planning 1.0.103
 
-Retrait de la mention personnelle dans les écrans et le récapitulatif de synchronisation. Aucune modification du fonctionnement.
+Reconnexion AGATT silencieuse en cas de session expirée, avec une seule tentative de mot de passe avant intervention. Retour automatique au planning garde/exercice après identification. Aucun changement de règles de synchronisation.

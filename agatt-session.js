@@ -5,6 +5,7 @@ const hosts=new Set(TRUSTED_AGATT_HOSTS);
 let pending;
 let savedSession="";
 let manualCapture=false;
+const attemptFile="agatt-reconnexion-attempt.json";
 function trusted(value){try{const u=new URL(value);return u.protocol==="https:"&&!u.port&&!u.username&&!u.password&&hosts.has(u.hostname);}catch{return false;}}
 function allowedCookie(cookie){const domain=String(cookie.domain||"").replace(/^\./,"");return hosts.has(domain)||domain==="sdis14.fr";}
 async function observe(pages){
@@ -77,6 +78,8 @@ async function save(browser){
  const serialized=JSON.stringify(cookies);
  if(cookies.length&&serialized!==savedSession){rt.saveSecret("agatt-session",serialized);savedSession=serialized;}
  if(pending){rt.saveSecret("agatt-login",JSON.stringify(pending));pending=undefined;}
+ // Only a verified roster (or successful explicit login) clears the recovery guard.
+ try{if(rt.readJson(attemptFile,{}).pending===true)rt.writeJson(attemptFile,{pending:false});}catch{/* A damaged guard must not hide a verified roster. */}
 }
 async function restore(browser){
  if(!rt.hasSecret("agatt-session"))return false;
@@ -90,7 +93,11 @@ async function signIn(page){
  const current=page.url();
  if(!trusted(current)||!rt.hasSecret("agatt-login"))return false;
  const expectedOrigin=new URL(current).origin;
+ // Prevent repeated submissions after an invalid password, challenge, or interrupted attempt.
+ if(rt.readJson(attemptFile,{}).pending===true)return false;
  const credentials=rt.parseJson(rt.secret("agatt-login"));
+ if(typeof credentials?.username!=="string"||!credentials.username||typeof credentials?.password!=="string"||!credentials.password)return false;
+ rt.writeJson(attemptFile,{pending:true});
  return page.evaluate(({username,password,trustedHosts,expectedOrigin})=>{
   if(location.protocol!=="https:"||location.port||location.origin!==expectedOrigin||!trustedHosts.includes(location.hostname))return false;
   if(document.querySelector('input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"],iframe[src*="recaptcha"],iframe[src*="hcaptcha"],.g-recaptcha,.h-captcha'))return false;
@@ -108,20 +115,33 @@ async function signIn(page){
   form.requestSubmit();return true;
  },{...credentials,trustedHosts:TRUSTED_AGATT_HOSTS,expectedOrigin});
 }
+async function followAuthenticatedRoster(page){
+ // The login portal can redirect to the default AGATT home instead of gardeExercice.
+ // Only navigate a trusted, authenticated personal roster, never a login or another agent.
+ const url=page.url();
+ if(!trusted(url)||new URL(url).hostname!==AGATT_HOST||new URL(url).pathname!=="/register/index.php"||require("./agatt-view").expectedView(url))return false;
+ let details;
+ try{details=await page.evaluate(()=>({url:location.href,login:!!document.querySelector('input[type="password"],input[autocomplete="one-time-code"],input[name="otp"],input[name="totp"]'),ids:[...new Set([...document.querySelectorAll("div.c[id]")].map(e=>(e.id.match(/^(p\d+)_\d{8}$/)||[])[1]).filter(Boolean))]}));}catch{return false;}
+ const expected=rt.config().agentId;
+ if(!details||details.url!==url||details.login||!Array.isArray(details.ids)||details.ids.length!==1||(expected&&details.ids[0]!==expected))return false;
+ await require("./agatt-page").goToRoster(page);
+ return true;
+}
 async function reconnect(browser){
  const {page}=await require("./agatt-page").ensureAgattPage(browser);
 
  if(!page)return;
  try{await restore(browser);}catch{/* A damaged saved session must not prevent password recovery. */}
  if(!await require("./agatt-page").goToRoster(page))return false;
- const deadline=Date.now()+15000;let submitted=false;
+ const deadline=Date.now()+15000;let submitted=false,redirected=false;
  // A transiently empty roster is not an authentication failure. Only a real login
  // form can permit one password attempt; an ambiguous agent must never trigger it.
  do{
   if(await planningLoaded(page))return true;
+  if(submitted&&!redirected&&await followAuthenticatedRoster(page)){redirected=true;continue;}
   if(!submitted&&trusted(page.url())){
    let login=false;try{login=await page.evaluate(()=>!!document.querySelector('input[type="password"]'));}catch{}
-   if(login){submitted=true;await signIn(page);}
+   if(login){submitted=true;if(!await signIn(page))return false;}
   }
   if(Date.now()>=deadline)break;
   await new Promise(resolve=>setTimeout(resolve,Math.min(250,Math.max(0,deadline-Date.now()))));
@@ -136,4 +156,4 @@ async function planningLoaded(page){
   return !!details&&!details.login&&trusted(details.url)&&require("./agatt-view").expectedView(details.url)&&Array.isArray(details.ids)&&details.ids.length===1&&(!expected||details.ids[0]===expected);
  }catch{return false;}
 }
-module.exports={observe,watchManual,save,restore,signIn,reconnect,planningLoaded,trusted,allowedCookie};
+module.exports={observe,watchManual,save,restore,signIn,reconnect,planningLoaded,followAuthenticatedRoster,trusted,allowedCookie};

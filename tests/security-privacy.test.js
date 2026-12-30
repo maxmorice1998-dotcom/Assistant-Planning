@@ -44,7 +44,7 @@ test("AGATT refuses noncanonical page URLs without reading saved credentials",as
 });
 test("AGATT auto login refuses changed page or cross-origin form and challenges",async()=>{
  let writes=0,submits=0;
- const rt={hasSecret:()=>true,secret:()=>JSON.stringify({username:"fixture",password:"opaque"}),parseJson:JSON.parse};
+ const rt={hasSecret:()=>true,secret:()=>JSON.stringify({username:"fixture",password:"opaque"}),parseJson:JSON.parse,readJson:()=>({}),writeJson(){}};
  const session=load("agatt-session.js",{"./runtime-config":rt,"./planning-safety":require("../planning-safety")});
  async function invoke(action,origin="https://auth.sdis14.fr",challenge=false){
   const page={url:()=>"https://auth.sdis14.fr/login",evaluate:async(fn,arg)=>{

@@ -26,6 +26,7 @@ async function waitForBrowserConnection(kind, timeoutMs=240000,windowBounds=null
    await manager.closeDedicated(kind);
    return {ok:true,message:kind==="agatt"?"AGATT connecté":"Dendreo connecté",status:last};
   }
+  if(last.reason==="planning_unavailable"&&finishCapture?.advance){checkOwner();await finishCapture.advance();}
   await new Promise(resolve=>setTimeout(resolve,250));
  }
  return {ok:false,message:kind.toUpperCase()+" : délai dépassé. Terminez la connexion dans le navigateur puis réessayez.",status:last||{connected:false,reconnect:true}};
@@ -111,10 +112,10 @@ async function verifySavedBrowser(kind,cfg,manager){
  let current=await manager.status(kind),opened=false;
  if(current.connected===true)return current;
  if(current.available!==false)return kind==="agatt"&&current.temporary?manager.status(kind,{waitMs:15000}):current;
- if(!fs.existsSync(rt.profile(kind))&&!(kind==="agatt"&&rt.hasSecret("agatt-session")))return {connected:false,reconnect:true,temporary:false,reason:"saved_session_missing"};
+ if(!fs.existsSync(rt.profile(kind))&&!(kind==="agatt"&&(rt.hasSecret("agatt-session")||rt.hasSecret("agatt-login"))))return {connected:false,reconnect:true,temporary:false,reason:"saved_session_missing"};
  try{
-  // Existing cookies are verified in a dedicated invisible browser. Never submit stored credentials
-  // or open a visible login/MFA flow as part of the status check.
+  // Verify the existing session in our own invisible browser. If a genuine AGATT
+  // login form remains, allow one guarded password recovery, never a visible MFA flow.
   const result=await manager.open(kind,{background:true});
   opened=result==="Session persistante ouverte en arriere-plan.";
   if(kind==="agatt"){
@@ -126,6 +127,11 @@ async function verifySavedBrowser(kind,cfg,manager){
     // Retry once by navigating the official planning address in our own dedicated browser.
     // Never navigate or close an existing user window, submit credentials, or reuse a cached green state.
     await refreshOwnedAgattPlanning();
+    current=await manager.status(kind,{waitMs:15000});
+   }
+   if(opened&&current.reason==="auth_page"&&current.reconnect===true&&rt.hasSecret("agatt-login")){
+    // The browser is owned by this status operation; do not touch an existing user window.
+    await manager.reconnectAgatt();
     current=await manager.status(kind,{waitMs:15000});
    }
   }else{

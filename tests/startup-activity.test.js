@@ -53,3 +53,20 @@ test("a damaged newest result falls back to the last consistent real result, not
 test("history keeps the most recent 30 results even when legacy records are unsorted",()=>{
  const f=setup();const history=Array.from({length:35},(_,i)=>({...report(new Date(Date.parse(old)+i*1000).toISOString(),false,"success"),dryRun:undefined}));f.put("sync-history.json",history);const a=f.run("activity");assert.equal(a.history.length,30);assert.equal(a.history[0].time,history[34].time);assert.equal(a.history[29].time,history[5].time);assert.equal(a.lastRun.time,history[34].time);
 });
+
+test("expired AGATT session recovers once with saved password at actual UI status entry point",()=>{
+ const f=setup(),a=f.run("status",{AP_STARTUP_STATE:"agatt-expired-password",AP_STARTUP_PASSWORD:"1",AP_STARTUP_COOKIE:"1"});
+ assert.equal(a.agattStatus.connected,true);assert.equal(f.calls().filter(c=>c==="password.agatt").length,1);
+ assert.ok(f.calls().includes("cookie.restore"));assert.ok(f.calls().includes("close.agatt"));
+});
+test("failed AGATT password stays disconnected without repeat or false green",()=>{
+ const f=setup(),a=f.run("status",{AP_STARTUP_STATE:"agatt-password-rejected",AP_STARTUP_PASSWORD:"1"});
+ assert.equal(a.agattStatus.connected,false);assert.equal(a.agattStatus.reconnect,true);
+ assert.equal(f.calls().filter(c=>c==="password.agatt").length,1);
+});
+test("an existing login window and an absent saved password never trigger automatic submission",()=>{
+ for(const env of [{AP_STARTUP_EXISTING:"agatt",AP_STARTUP_PASSWORD:"1"},{}]){
+  const f=setup(),a=f.run("status",{AP_STARTUP_STATE:"agatt-expired-password",...env});
+  assert.equal(a.agattStatus.connected,false);assert.ok(!f.calls().includes("password.agatt"));
+ }
+});

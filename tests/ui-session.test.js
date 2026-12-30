@@ -26,3 +26,15 @@ test("AGATT already verified: opening connection neither opens nor closes a brow
  vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","ui-backend.js"),"utf8"),{module,require:n=>n==="./deployment-profile"?require("../deployment-profile"):modules[n],process:{on(){}} ,setTimeout});
  const r=await module.exports.handle({action:"open-agatt"});assert.equal(r.ok,true);assert.equal(r.status.connected,true);assert.deepEqual(calls,["status","inspect"]);
 });
+
+test("manual AGATT login follows authenticated home before confirming the connection",async()=>{
+ const calls=[];let redirected=false;
+ const finish=async success=>calls.push("finish."+success);
+ finish.advance=async()=>{calls.push("roster");redirected=true;return true;};
+ const manager={status:async()=>redirected?{connected:true,available:true,reason:"planning_loaded"}:{connected:false,available:true,temporary:true,reason:"planning_unavailable"},open:async()=>calls.push("open"),captureManualAgatt:async()=>finish,inspect:async()=>calls.push("inspect"),closeDedicated:async()=>calls.push("close")};
+ const modules={"./runtime-config":{initialize(){},config:()=>({agentId:"p1"}),dataPath:name=>name},"./diagnostic-report":{},"./operation-lock":{create:()=>({fd:0}),ensureAvailable(){},assertOwned(){},release(){}},fs:{closeSync(){}},"./browser-manager":manager};
+ const module={exports:{}};
+ vm.runInNewContext(fs.readFileSync(path.join(__dirname,"..","ui-backend.js"),"utf8"),{module,require:n=>n==="./deployment-profile"?require("../deployment-profile"):modules[n],process:{on(){}} ,setTimeout});
+ const r=await module.exports.handle({action:"open-agatt"});assert.equal(r.ok,true);
+ assert.deepEqual(calls,["open","roster","inspect","finish.true","close"]);
+});
