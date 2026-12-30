@@ -1,3 +1,10 @@
+# Assistant Planning 1.0.97
+
+- Une connexion Google en cours d’enregistrement est signalée par un marqueur local durable. Si l’opération est interrompue, aucun jeton partiellement associé à un compte n’est utilisé jusqu’à une nouvelle connexion réussie.
+- La sélection du calendrier n’altère plus les réglages locaux avant que l’identité et les autorisations du nouveau compte soient confirmées.
+- Un agenda indisponible ou une configuration Google invalide est distingué d’une vraie panne réseau ; le message indique quand une reconnexion est nécessaire.
+- Inclut les protections de confirmation des écritures et suppressions de la version 1.0.96.
+
 # Assistant Planning 1.0.96
 
 - Une suppression Google n’est comptabilisée qu’après confirmation de l’absence de l’identifiant exact, sans nouvelle tentative destructrice automatique en cas d’incertitude.

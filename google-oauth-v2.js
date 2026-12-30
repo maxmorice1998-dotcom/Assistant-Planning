@@ -66,7 +66,7 @@ function waitCode(server,state,exchange){
  return {promise,cancel};
 }
 function authFailure(error){const status=error&&error.response&&error.response.status;const body=JSON.stringify(error&&error.response&&error.response.data||"");const text=String(error&&error.message||"");return status===401||status===403||/invalid_grant|unauthorized_client|access_denied|revoked|invalid_token|Reconnecter Google/i.test(text+body);}
-function networkFailure(error){const status=error&&error.response&&error.response.status;return !status||/ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|network/i.test(String(error&&error.message||""));}
+function networkFailure(error){const status=Number(error?.response?.status||0);return status===408||status===429||status>=500&&status<600||/ENOTFOUND|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|socket hang up|network|temporairement inaccessible|fetch failed/i.test(String(error?.code||"")+" "+String(error?.message||""));}
 async function listCalendars(api){
  const out=[],seen=new Set();let pageToken;
  do{
@@ -93,11 +93,11 @@ async function grantedScopes(auth,credentials){
 async function hasGmailSendScope(auth,credentials){try{const scopes=await grantedScopes(auth,credentials);return scopes?scopes.has(GMAIL_SEND_SCOPE):null;}catch{return null;}}
 async function requireGmailSendScope(auth,credentials){let scopes=null;try{scopes=await grantedScopes(auth,credentials);}catch{}if(scopes&& !scopes.has(GMAIL_SEND_SCOPE)){const error=new Error("Autorisation Gmail manquante — reconnectez votre compte Google une fois.");error.code="GMAIL_SCOPE_REQUIRED";throw error;}return scopes;}
 async function needsConsent(auth){
- if(!rt.hasSecret("google-token"))return true; if(!deployment.sendsMail(rt.config()))return false;
+ if(rt.googleConnectionPending()||!rt.hasSecret("google-token"))return true; if(!deployment.sendsMail(rt.config()))return false;
  try{const saved=rt.token();auth.setCredentials(saved);const granted=await hasGmailSendScope(auth,saved);return granted!==true;}catch{return true;}
 }
 function saveAccountEmail(email){const cfg=rt.config();rt.writeJson("colleague-config.json",{...cfg,googleEmail:email});const alert=rt.alert();rt.writeJson("alert.json",{...alert,smtpUser:email,to:email});}
-async function ensureCalendar(auth,cfg,allowCreate,preferSaved=true){
+async function ensureCalendar(auth,cfg,allowCreate,preferSaved=true,persist=true){
  const api=google.calendar({version:"v3",auth}),saved=rt.readJson("google-calendar.json",{});
  // The old ID may belong to another account, or have been deleted. Resolve only
  // from the current account's fresh list of writable calendars.
@@ -107,11 +107,11 @@ async function ensureCalendar(auth,cfg,allowCreate,preferSaved=true){
  if(!selected&&marked.some(x=>!["reader","freeBusyReader","writer","owner"].includes(x.accessRole)))throw new Error("Droits d’accès au calendrier Google non confirmés. Reconnectez Google avant de relancer.");
  if(!selected&&matches.length>1)throw new Error("Plusieurs calendriers SDIS-BOT : choisissez le bon calendrier avant de synchroniser.");
  const existing=selected||matches[0];
- if(existing){rt.writeJson("google-calendar.json",{calendarId:existing.id,summary:existing.summary});return {calendarId:existing.id,created:false,pendingCreate:false};}
+ if(existing){const result={calendarId:existing.id,created:false,pendingCreate:false};if(persist)rt.writeJson("google-calendar.json",{calendarId:existing.id,summary:existing.summary});else result.summary=String(existing.summary||cfg.calendarSummary);return result;}
  if(!allowCreate)return {calendarId:"",created:false,pendingCreate:true};
  const created=await api.calendars.insert({requestBody:{summary:cfg.calendarSummary,description:cfg.calendarMarker+" Calendrier gere par SDIS-BOT",timeZone:"Europe/Paris"}});
  if(typeof created?.data?.id!=="string"||!created.data.id.trim())throw new Error("Creation du calendrier Google non confirmee.");
- rt.writeJson("google-calendar.json",{calendarId:created.data.id,summary:created.data.summary});return {calendarId:created.data.id,created:true,pendingCreate:false};
+ const result={calendarId:created.data.id,created:true,pendingCreate:false};if(persist)rt.writeJson("google-calendar.json",{calendarId:created.data.id,summary:created.data.summary});else result.summary=String(created.data.summary||cfg.calendarSummary);return result;
 }
 function tokenExchangeDiagnostic(error,meta){const data=error&&error.response&&error.response.data||{};const allowed=/^(invalid_client|invalid_grant|redirect_uri_mismatch|unauthorized_client|access_denied|invalid_request|invalid_scope)$/i;const oauthError=String(data.error||"");const status=Number(error&&error.response&&error.response.status);const diagnostic={stage:"token_exchange",httpStatus:Number.isInteger(status)&&status>=100&&status<=599?status:null,oauthError:allowed.test(oauthError)?oauthError:"",errorDescription:data.error_description?"[omitted]":"",codePresent:Boolean(meta&&meta.code),codeVerifierPresent:Boolean(meta&&meta.codeVerifier),codeVerifierLength:meta&&meta.codeVerifier?String(meta.codeVerifier).length:0,clientIdPresent:Boolean(meta&&meta.clientId),clientAuthentication:"ClientSecretPost"};try{rt.writeJson("google-oauth-diagnostic.json",diagnostic);}catch{}return diagnostic;}
 async function connectGoogle(options={}){
@@ -138,8 +138,11 @@ async function connectGoogle(options={}){
    const granted=deployment.sendsMail(rt.config())?await requireGmailSendScope(auth,tokens):await grantedScopes(auth,tokens).catch(()=>null);
    if(granted instanceof Set)tokens.scope=[...granted].join(" ");
    const email=await accountEmail(auth);
-   const previousEmail=String(rt.config().googleEmail||"").trim().toLowerCase(); const calendar=await ensureCalendar(auth,cfg,true,previousEmail===email.toLowerCase());
-   rt.saveSecret("google-token",JSON.stringify(tokens),{replace:true});saveAccountEmail(email);
+   const previousEmail=String(rt.config().googleEmail||"").trim().toLowerCase(); const calendar=await ensureCalendar(auth,cfg,true,!rt.googleConnectionPending()&&previousEmail===email.toLowerCase(),false);
+   // Calendar discovery may fail before local changes. Once persistence begins, a durable marker prevents use of a partially switched account after a crash.
+   rt.writeJson("google-connection-state.json",{schema:1,pending:true,time:new Date().toISOString()});
+   rt.saveSecret("google-token",JSON.stringify(tokens),{replace:true});rt.writeJson("google-calendar.json",{calendarId:calendar.calendarId,summary:calendar.summary});saveAccountEmail(email);
+   rt.writeJson("google-connection-state.json",{schema:1,pending:false,time:new Date().toISOString()});
    oauthLog("tokens valides et enregistres",(Date.now()-startedAt)+" ms");
    return {...calendar,email};
   });
@@ -156,9 +159,10 @@ async function connectGoogle(options={}){
   return result;
  }finally{if(waiting){waiting.promise.catch(()=>{});waiting.cancel(new Error("Connexion Google interrompue."));}server.close();}
 }
-async function authorizedClient(){const cfg=config();if(!rt.hasSecret("google-token"))throw new Error("Reconnecter Google.");const secret=cfg.clientSecret,auth=new google.auth.OAuth2({clientId:cfg.clientId,clientSecret:secret,redirectUri:"http://127.0.0.1",clientAuthentication:"ClientSecretPost"});try{auth.setCredentials(rt.token());rt.bindGoogleAuth(auth);await auth.getAccessToken();}catch(error){if(authFailure(error))throw new Error("Reconnecter Google.");throw new Error("Google temporairement inaccessible.");}return {auth,cfg};}
+async function authorizedClient(){const cfg=config();if(!rt.hasSecret("google-token"))throw new Error("Reconnecter Google.");const secret=cfg.clientSecret,auth=new google.auth.OAuth2({clientId:cfg.clientId,clientSecret:secret,redirectUri:"http://127.0.0.1",clientAuthentication:"ClientSecretPost"});try{auth.setCredentials(rt.token());}catch{throw new Error("Reconnecter Google.");}rt.bindGoogleAuth(auth);try{await auth.getAccessToken();}catch(error){if(authFailure(error))throw new Error("Reconnecter Google.");if(networkFailure(error))throw new Error("Google temporairement inaccessible.");throw new Error("Reconnecter Google.");}return {auth,cfg};}
 async function status(){
  if(!isConfigured())return {configured:false,connected:false,reconnect:true,temporary:false};
+ if(rt.googleConnectionPending())return {configured:true,connected:false,reconnect:true,temporary:false,reason:"connection_interrupted",message:"Connexion Google interrompue. Reconnectez votre compte."};
  if(!rt.hasSecret("google-token"))return {configured:true,connected:false,reconnect:true,temporary:false};
  try{
   const {auth}=await authorizedClient();

@@ -95,7 +95,11 @@ function credentials(){
  if(!clientSecret)throw new Error("Installation Google incomplète. Contactez votre distributeur.");
  return {installed:{client_id:String(cfg.clientId),client_secret:clientSecret,redirect_uris:["http://127.0.0.1"]}};
 }
+function googleConnectionPending(){
+ try{const state=readJson("google-connection-state.json",undefined);return state!==undefined&&!(state&&state.schema===1&&state.pending===false);}catch{return true;}
+}
 function token(){
+ if(googleConnectionPending())throw new Error("Reconnecter Google : connexion precedente interrompue.");
  const saved=parseJson(secret("google-token"));
  if(saved._oauthClientId!==readProgramJson("google-oauth-config.json",{}).clientId)throw new Error("Reconnecter Google.");
  delete saved._oauthClientId;return saved;
@@ -179,4 +183,4 @@ function prepare(){
 
 }
 module.exports={root,dataDir,ports,dataPath,parseJson,mergeOAuthTokens,readJson,readProgramJson,writeJson,initialize,config,profile,saveSecret,secret,
- hasSecret,oauthConfigured,credentials,token,calendarId,resolveCalendarId,alert,smtpPassword,bindGoogleAuth,browserExe,verifyBrowser,prepare};
+ hasSecret,oauthConfigured,credentials,googleConnectionPending,token,calendarId,resolveCalendarId,alert,smtpPassword,bindGoogleAuth,browserExe,verifyBrowser,prepare};
