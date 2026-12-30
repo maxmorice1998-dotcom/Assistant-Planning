@@ -201,7 +201,7 @@ async function dispatch(req,guard=null){
    }
   }
   try{operation.ensureAvailable(updateLock,"update");
-  const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
+  const old=rt.config(),cfg=deployment.fromSettings(req,old),oldSchedule=deployment.automaticSchedule(old),nextSchedule=deployment.automaticSchedule(cfg);const changed=oldSchedule.autoSyncMode!==nextSchedule.autoSyncMode||oldSchedule.autoSyncTime!==nextSchedule.autoSyncTime; if(changed)applyAutomaticSchedule(cfg); try{rt.writeJson("colleague-config.json",cfg);if(req.supportReports===false)try{require("./support-report").clearQueue();}catch{}}catch(e){if(changed){try{applyAutomaticSchedule(old);}catch{throw new Error("Enregistrement et restauration de la planification impossibles. Verifiez les parametres Windows.");}}throw e;} return {ok:true,profile:deployment.profile(cfg),message:deployment.profile(cfg).compatible?"Parametres enregistres.":"Adresse enregistree pour validation; aucune connexion ne sera tentee."};}finally{try{require("fs").closeSync(guard.fd);}catch{}operation.release(lock,guard);}
  }
  case "activity":return activityData(stored,profile);
  case "status":{
@@ -216,7 +216,7 @@ async function dispatch(req,guard=null){
    agatt:agattStatus.connected===true,dendreo:dendreoStatus.connected===true,google:deployment.usesGoogle(checkedProfile)&&googleStatus.connected===true,
    browserReady,googleAvailable:googleStatus.configured,updateStatus,dryRun:true};
  }
- case "startup":{
+ case "startup":{try{require("./support-report").reportUpdateStatus();}catch{}
   try{
    const updater=require("./update-client");
    if(updater.updateInProgress())return {ok:true,updated:true,existingUpdate:true,warning:false,message:"Mise à jour déjà en cours. Assistant Planning se ferme pendant la mise à jour. Vous pourrez le rouvrir ensuite."};

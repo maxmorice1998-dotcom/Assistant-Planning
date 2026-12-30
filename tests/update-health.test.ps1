@@ -4,7 +4,7 @@ if(!(Test-Path "$root\DEV_ONLY")){throw 'Isolated health test only'}
 $case=Join-Path $root ('.health-tests-'+[guid]::NewGuid().ToString('N'));[IO.Directory]::CreateDirectory("$case\runtime\node")|Out-Null
 Copy-Item "$root\runtime\node\node.exe" "$case\runtime\node\node.exe"
 Copy-Item "$root\SDIS-Collegues.exe","$root\app-version.json" $case
-foreach($file in @('deployment-profile.js','planning-model.js','operation-lock.js','runtime-config.js','diagnostic-report.js','planning-safety.js','ui-backend.js')){Copy-Item "$root\$file" $case}
+foreach($file in @('deployment-profile.js','support-report.js','planning-model.js','operation-lock.js','runtime-config.js','diagnostic-report.js','planning-safety.js','ui-backend.js')){Copy-Item "$root\$file" $case}
 $env:NODE_PATH='C:\Users\forma\AppData\Local\Assistant-Planning-1.0.65-release-candidate\source\node_modules'
 function Probe($programRoot,$version){
  $token=[guid]::NewGuid().ToString('N');$psi=[Diagnostics.ProcessStartInfo]::new("$programRoot\SDIS-Collegues.exe","--update-health $version $token");$psi.WorkingDirectory=$programRoot;$psi.UseShellExecute=$false;$psi.CreateNoWindow=$true;$psi.WindowStyle=[Diagnostics.ProcessWindowStyle]::Hidden;$psi.RedirectStandardOutput=$true;$psi.RedirectStandardError=$true

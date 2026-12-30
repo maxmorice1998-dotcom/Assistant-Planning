@@ -23,7 +23,7 @@ $rootAllowed=@(
  'agatt-page.js','agatt-session.js','agatt-view.js','background-sync.js','browser-client.js','browser-manager.js',
  'calendar-operations.js','check-agatt-alerts.js','check-dendreo-alerts.js','cleanup-dendreo-stale.js','colleague-runner.js',
  'configure-background-task.ps1','configure-dendreo.js','Configurer-Dendreo.ps1','dendreo-reconnect.js','dendreo-state.js',
- 'deployment-profile.js','diagnostic-config.json','diagnostic-report.js','diagnostic-worker.js','ensure-dendreo-browser.js',
+ 'deployment-profile.js','diagnostic-config.json','diagnostic-report.js','diagnostic-worker.js','support-report.js','ensure-dendreo-browser.js',
  'google-oauth-config.json','google-oauth-v2.js','operation-lock.js','planning-model.js','planning-safety.js','agatt-month-status.js',
  'register-uninstall.ps1','runtime-config.js','sdis-utils.js','send-combined-alerts.js','sync-error-mail.js','sync-dendreo.js','sync.js',
  'update-client.js','update-config.json','update-helper.ps1','update-progress-window.ps1','verify-browser.ps1','delta-stage.ps1','update-full-download.js',

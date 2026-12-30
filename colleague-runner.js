@@ -18,7 +18,7 @@ let diagnosticHandling=false;
 let automaticRun=false;
 const automaticBrowsers=new Set();
 function reportUnhandled(error,phase="node"){
- if(automaticRun)return; // Le mail de synchronisation existant signale déjà cet échec.
+ if(activeMode==="SYNCHRONISATION REELLE")try{require("./support-report").reportCrash(rt.readJson("colleague-config.json",{}).syncMode,appVersion);}catch{} if(automaticRun)return; // Le mail de synchronisation existant signale déjà cet échec.
  if(diagnosticHandling)return;diagnosticHandling=true;try{diagnostic.reportError({module:"node",phase,action:activeMode,error,errorName:error&&error.name,type:error&&error.name});}catch{}finally{diagnosticHandling=false;}
 }
 process.on("uncaughtException",error=>{reportUnhandled(error,"uncaughtException");process.exitCode=1;});
@@ -340,7 +340,7 @@ async function run(options={}){
   if(runId)try{fs.appendFileSync(rt.dataPath("assistant-planning.log"),"[TIMING] "+JSON.stringify({durationMs:elapsed(runMono),reportWriteMs:persistMs,lockAndCleanupMs:elapsed(releaseStart),phases:timings.map(t=>({phase:t.phase,service:t.service,name:t.name,durationMs:t.durationMs,retryWaitMs:t.retryWaitMs}))})+"\n","utf8");}catch{}
   executionCachePath="";mailResultPath="";progressPath="";progressMode="test";automaticRun=false;
  }
- return finalReport||reportData();
+ const outcomeReport=finalReport||reportData();if(!dryRun)try{require("./support-report").reportSync(outcomeReport);}catch{}return outcomeReport;
 }
 module.exports={run,calendarFromSnapshot,summarize,extractStepMetrics,extractConfirmedChanges,acquireSimulationLock,releaseSimulationLock};
 if(require.main===module){const dryRun=!process.argv.includes("--real");run({dryRun}).then(r=>{process.stdout.write(JSON.stringify(r));if(!r.ok)process.exitCode=1;}).catch(error=>{console.error(dryRun?"Simulation impossible. Vérifiez les connexions dans l'application.":"Synchronisation impossible : "+safeMessage(error&&error.message));process.exitCode=1;});}

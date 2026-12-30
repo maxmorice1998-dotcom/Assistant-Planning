@@ -57,16 +57,16 @@ foreach($scale in @(1.0,1.25,1.5,2.0)){
     $google.Checked=$true;[Windows.Forms.Application]::DoEvents()
     $advanced.Checked=$true;[Windows.Forms.Application]::DoEvents()
     Assert ($save.Visible -and $save.Enabled -and $dialog.AcceptButton -eq $save -and $cancel.Visible -and $cancel.Text -eq 'Annuler') 'Settings save action lost when entering Advanced'
-    Assert ($credit.Count -eq 0) 'Unexpected developer credit in Advanced'
+    Assert ($credit.Count -eq 0) 'Unexpected developer credit in Advanced';$support=@($controls|Where-Object Name -eq 'supportReports')[0];$contact=@($controls|Where-Object Name -eq 'supportContact')[0];Assert ($support.Visible -and !$support.Checked -and !$contact.Enabled) 'Support must be off by default';$support.Checked=$true;[Windows.Forms.Application]::DoEvents();Assert ($contact.Enabled) 'Optional contact field did not enable';$contact.Text='fixture@example.test'
     $services.Checked=$true;[Windows.Forms.Application]::DoEvents()
-    Assert ($google.Checked -and !$bothRadio.Checked) 'Draft changed during tab navigation'
+    Assert ($google.Checked -and !$bothRadio.Checked) 'Draft changed during tab navigation';$advanced.Checked=$true;[Windows.Forms.Application]::DoEvents();Assert ($support.Checked -and $contact.Text -eq 'fixture@example.test') 'Consent draft not preserved';$support.Checked=$false;[Windows.Forms.Application]::DoEvents();Assert (!$contact.Enabled) 'Contact available without consent'
     $script:done=$true
    }catch{$script:errorMessage=$_.Exception.Message}finally{$dialog.DialogResult=[Windows.Forms.DialogResult]::Cancel;$dialog.Close()}
   })
   $timer.Start()
   try{$type.GetField('settingsButton',$flags).GetValue($form).PerformClick()}finally{$timer.Stop();$timer.Dispose()}
   Assert ($script:done -and !$script:errorMessage) ("Advanced draft test failed: "+$script:errorMessage)
-  Assert ($type.GetField('syncMode',$flags).GetValue($form) -eq 'google-dendreo') 'Cancel modified configured mode'
+  Assert ($type.GetField('syncMode',$flags).GetValue($form) -eq 'google-dendreo') 'Cancel modified configured mode';Assert (!$type.GetField('supportReports',$flags).GetValue($form)) 'Cancel enabled support reporting'
   "PASS historical scope, disabled and blocked service counts, French dates and accents, conflict grouping, advanced save and cancel: DPI $scale"
  }finally{$form.Close();$form.Dispose()}
 }
