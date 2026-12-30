@@ -500,7 +500,7 @@ internal sealed class MainForm:Form {
   }catch{}
   DateTimeOffset parsed;
   string formatted=DateTimeOffset.TryParse(stamp,out parsed)?parsed.ToLocalTime().ToString("dd/MM/yyyy HH:mm"):"inconnue";
-  return "Version "+version+" · "+formatted+"\nDéveloppé par Morice Maxime";
+  return "Version "+version+" · "+formatted;
  }
  void AddService(string name,Label badge,string caption,string action,string mark,Color accent,int y){
   Panel card=new RoundedPanel{BackColor=UiSurface,AccessibleName=name};Controls.Add(card);
@@ -971,7 +971,7 @@ void RefreshStatusInBackground(bool preserveVerified=false){int epoch=actionEpoc
    var defaults=new PillButton{Text="Liens par défaut"};StyleButton(defaults);defaults.AccessibleDescription="Rétablir les adresses SDIS14 et UDSP14";
    var cancel=new PillButton{Text="Annuler",DialogResult=DialogResult.Cancel};StyleButton(cancel);
    var save=new PillButton{Text="Enregistrer",DialogResult=DialogResult.OK};StyleButton(save,true);
-   var developerCredit=TextLabel("D\u00e9velopp\u00e9 par Morice Maxime",10,FontStyle.Regular,true);developerCredit.Name="developerCredit";developerCredit.Visible=false;footer.Controls.AddRange(new Control[]{defaults,cancel,save,developerCredit});
+   footer.Controls.AddRange(new Control[]{defaults,cancel,save});
    footer.Resize+=(a,b)=>{int width=L(footer.ClientSize.Width);B(defaults,17,13,142,38);B(cancel,width-244,13,100,38);B(save,width-134,13,117,38);};
    var tabs=new Panel{Dock=DockStyle.Fill,BackColor=UiCanvas};
    var nav=new RoundedPanel{Dock=DockStyle.Top,Height=D(50),BackColor=UiCanvas,AccessibleName="Sections des param\u00e8tres",AccessibleRole=AccessibleRole.Grouping};
@@ -992,7 +992,7 @@ void RefreshStatusInBackground(bool preserveVerified=false){int epoch=actionEpoc
    uninstallCard.Controls.AddRange(new Control[]{uninstallTitle,uninstallInfo,uninstallNote,uninstallButton});advancedScroll.Controls.AddRange(new Control[]{advancedTitle,uninstallCard});
    Action advancedLayout=()=>{int w=Math.Max(300,L(advancedScroll.ClientSize.Width)-56);B(advancedTitle,20,12,w,28);bool showCredentials=syncMode!="google-only";credentialsCard.Visible=showCredentials;int uninstallTop=showCredentials?132:46;if(showCredentials){B(credentialsCard,20,46,w,76);B(credentialsTitle,16,10,w-160,26);B(credentialsDescription,16,38,w-160,26);B(credentialsButton,w-122,19,106,38);}int y=12;B(uninstallTitle,16,y,w-32,29);y+=36;int h=TextHeight(uninstallInfo,w-32,33);B(uninstallInfo,16,y,w-32,h);y+=h+10;h=TextHeight(uninstallNote,w-32,29);B(uninstallNote,16,y,w-32,h);y+=h+10;B(uninstallButton,16,y,150,37);y+=50;B(uninstallCard,20,uninstallTop,w,y);advancedScroll.AutoScrollMinSize=new Size(0,D(uninstallTop+y+18));};
    advancedScroll.Resize+=(a,b)=>advancedLayout();
-   advancedFooter=()=>{developerCredit.Visible=selectedIndex==2;int width=L(footer.ClientSize.Width);B(developerCredit,17,13,Math.Max(1,width-278),38);defaults.Visible=selectedIndex==0;save.Visible=true;cancel.Text="Annuler";cancel.AccessibleName=cancel.Text;dialog.AcceptButton=save;B(cancel,width-244,13,100,38);};footer.Resize+=(a,b)=>advancedFooter();
+   advancedFooter=()=>{int width=L(footer.ClientSize.Width);defaults.Visible=selectedIndex==0;save.Visible=true;cancel.Text="Annuler";cancel.AccessibleName=cancel.Text;dialog.AcceptButton=save;B(cancel,width-244,13,100,38);};footer.Resize+=(a,b)=>advancedFooter();
    uninstallButton.Click+=(a,b)=>{if(previewPath!=null)return;if(ShowUninstallDialog()){dialog.Close();Application.Exit();}};
    var servicesScroll=new Panel{Dock=DockStyle.Fill,AutoScroll=true,BackColor=UiCanvas};servicesPage.Controls.Add(servicesScroll);
    var serviceHeading=TextLabel("Destinations de synchronisation",15,FontStyle.Bold);servicesScroll.Controls.Add(serviceHeading);

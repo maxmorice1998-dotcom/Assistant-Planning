@@ -46,7 +46,7 @@ test("partial synchronization displays a verified calendar without claiming succ
  assert.match(mail.subject,/incomplète/);assert.match(mail.html,/Synchronisation partielle/);assert.match(mail.html,/14 journées TMJ ignorées/);
  assert.equal((mail.html.match(/<td width="14%"/g)||[]).length,28);assert.equal((mail.body.match(/Dates concernées : 03\/10\/2026\./g)||[]).length,1);assert.equal((mail.html.match(/Dates concernées : 03\/10\/2026\./g)||[]).length,1);
  assert.match(mail.body,/Gardes analysées : 20/);assert.doesNotMatch(mail.body,/Synchronisation terminée/);
- assert.match(mail.html,/Développé par Morice Maxime/);assert.match(mail.html,/Conflit de planning/);
+ assert.doesNotMatch(mail.html,/Développé par Morice Maxime/);assert.doesNotMatch(mail.body,/Développé par Morice Maxime/);assert.match(mail.html,/Conflit de planning/);
 });
 test("source failure renders a clear professional HTML with no fake or stale calendar",()=>{
  const mail=compose({ok:false,calendar,services:{agatt:{status:"error",message:"planning non connecte",action:"Reconnectez AGATT."},google:{status:"blocked"},dendreo:{status:"blocked"}}});

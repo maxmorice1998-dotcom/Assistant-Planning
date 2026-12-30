@@ -53,11 +53,11 @@ foreach($scale in @(1.0,1.25,1.5,2.0)){
     $bothRadio=@($controls|Where-Object Text -eq 'Google Agenda et Dendreo')[0]
     $advanced=@($controls|Where-Object AccessibleName -eq 'Section Avancé')[0]
     $services=@($controls|Where-Object AccessibleName -eq 'Section Services')[0]
-    $save=@($controls|Where-Object Text -eq 'Enregistrer')[0];$cancel=@($controls|Where-Object Text -eq 'Annuler')[0];$credit=@($controls|Where-Object Name -eq 'developerCredit')[0]
+    $save=@($controls|Where-Object Text -eq 'Enregistrer')[0];$cancel=@($controls|Where-Object Text -eq 'Annuler')[0];$credit=@($controls|Where-Object Name -eq 'developerCredit')
     $google.Checked=$true;[Windows.Forms.Application]::DoEvents()
     $advanced.Checked=$true;[Windows.Forms.Application]::DoEvents()
     Assert ($save.Visible -and $save.Enabled -and $dialog.AcceptButton -eq $save -and $cancel.Visible -and $cancel.Text -eq 'Annuler') 'Settings save action lost when entering Advanced'
-    Assert ($credit.Visible -and -not $credit.Bounds.IntersectsWith($cancel.Bounds)) 'Advanced credit overlaps action'
+    Assert ($credit.Count -eq 0) 'Unexpected developer credit in Advanced'
     $services.Checked=$true;[Windows.Forms.Application]::DoEvents()
     Assert ($google.Checked -and !$bothRadio.Checked) 'Draft changed during tab navigation'
     $script:done=$true
