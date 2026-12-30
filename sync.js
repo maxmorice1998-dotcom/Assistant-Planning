@@ -551,7 +551,12 @@ async function main(){
     }
     const activeItems=[...new Map(items.map(item=>[item.id,item])).values()];
     if(activeCells.length&&!activeItems.length)throw new Error("AGATT : aucune occupation active n a pu etre confirmee; aucune modification des agendas.");
+    const statusEnabled=deployment.usesDendreo(profile)&&runtime.config().monthlyPlanningStatus===true;
+    const months=[...new Set(activeItems.filter(item=>["G","J","N"].includes(item.text)).map(item=>safety.isoDate(getRawDateFromAgattId(item.id))?.slice(0,7)).filter(Boolean))];
+    const monthlyStatuses=await require("./agatt-month-status").readMonthStatuses({browser,page,months,enabled:statusEnabled});
+    if(statusEnabled)for(const month of months)console.log("AGATT STATUT MENSUEL "+month+" : "+(require("./agatt-month-status").label(monthlyStatuses[month])||"NON VERIFIE"));
     const planning = planningModel.buildPlanning(activeItems.map(item => ({
+      planningStatus:monthlyStatuses[safety.isoDate(getRawDateFromAgattId(item.id))?.slice(0,7)]||null,
       ...item,
       date: getRawDateFromAgattId(item.id),
       code: item.text,
@@ -564,7 +569,7 @@ async function main(){
     const observedIds = new Set([...multiObservedIds].filter(id=>!uncertainIds.has(id)&&!tmjOnlyIds.has(id))); for(const item of items)if(!uncertainIds.has(item.id.split("_").slice(0,2).join("_")))observedIds.add(item.id);
     if ((!observedIds.size && !tmjOnlyIds.size) || items.some(item => !observedIds.has(item.id))) throw new Error("Perimetre AGATT invalide.");
     writeExecutionSnapshot({
-      agentId:AGENT_ID,observedIds:[...observedIds].filter(id=>dateInActiveWindow(getRawDateFromAgattId(id),window)),planning: {
+      monthlyPlanningStatus:statusEnabled,monthlyStatuses,agentId:AGENT_ID,observedIds:[...observedIds].filter(id=>dateInActiveWindow(getRawDateFromAgattId(id),window)),planning: {
         entries: planning.entries,
         guards: planning.guards,
         dendreo: planning.dendreo,

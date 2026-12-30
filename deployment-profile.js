@@ -12,7 +12,7 @@ function automaticSchedule(cfg={}) {
 function synchronizationKey(cfg={},context={}){
  const p=profile(cfg),google=usesGoogle(cfg),dendreo=usesDendreo(cfg);
  if(!p.compatible)return "";
- const key=[p.syncMode,p.agattUrl,String(cfg.agentId||""),google?String(cfg.googleEmail||"").trim().toLowerCase():"",google?String(context.calendarId||""):"",dendreo?p.dendreoBaseUrl:"",dendreo?String(cfg.dendreoUrl||""):"",dendreo&&cfg.reposCompensatoire===true,context.monthsAhead??6,dendreo?String(context.marker||""):"",dendreo?String(context.label||""):""];
+ const key=[p.syncMode,p.agattUrl,String(cfg.agentId||""),google?String(cfg.googleEmail||"").trim().toLowerCase():"",google?String(context.calendarId||""):"",dendreo?p.dendreoBaseUrl:"",dendreo?String(cfg.dendreoUrl||""):"",dendreo&&cfg.reposCompensatoire===true,context.monthsAhead??6,dendreo&&cfg.monthlyPlanningStatus===true,dendreo?String(context.marker||""):"",dendreo?String(context.label||""):""];
  return require("crypto").createHash("sha256").update(JSON.stringify(key)).digest("hex");
 }
 function automaticSkipReason(cfg,previous,now=Date.now(),key=synchronizationKey(cfg)){
@@ -41,13 +41,13 @@ function profile(cfg={}) {
  const agattUrl=validEndpoint(cfg.agattUrl||DEFAULT_AGATT,"agatt"),dendreoUrl=validEndpoint(cfg.dendreoBaseUrl||DEFAULT_DENDREO,"dendreo");
  // Other endpoints must undergo adapter validation before they can be activated.
  const compatible=agattUrl===DEFAULT_AGATT&&(!usesDendreo(cfg)||dendreoUrl===DEFAULT_DENDREO);
- return {syncMode:mode(cfg),agattUrl,dendreoBaseUrl:dendreoUrl,compatible,...automaticSchedule(cfg)};
+ return {syncMode:mode(cfg),agattUrl,dendreoBaseUrl:dendreoUrl,compatible,monthlyPlanningStatus:cfg.monthlyPlanningStatus===true,...automaticSchedule(cfg)};
 }
 function fromSettings(req={},old={}) {
  if(!["google-only","dendreo-only","google-dendreo"].includes(req.syncMode))throw new Error("Choisir un mode de synchronisation.");
  const p=profile({...old,syncMode:req.syncMode,agattUrl:(req.agattUrl===undefined?old.agattUrl:req.agattUrl)||DEFAULT_AGATT,dendreoBaseUrl:(req.dendreoBaseUrl===undefined?old.dendreoBaseUrl:req.dendreoBaseUrl)||DEFAULT_DENDREO});
  // New URL is saved as a pending deployment profile, never receives the credentials or data from SDIS14.
- return {...old,...automaticSchedule({...old,...(Object.hasOwn(req,"autoSyncMode")?{autoSyncMode:req.autoSyncMode}:{}),...(Object.hasOwn(req,"autoSyncTime")?{autoSyncTime:req.autoSyncTime}:{})}),syncMode:p.syncMode,agattUrl:p.agattUrl,dendreoBaseUrl:p.dendreoBaseUrl,profileConfigured:true};
+ return {...old,...automaticSchedule({...old,...(Object.hasOwn(req,"autoSyncMode")?{autoSyncMode:req.autoSyncMode}:{}),...(Object.hasOwn(req,"autoSyncTime")?{autoSyncTime:req.autoSyncTime}:{})}),syncMode:p.syncMode,agattUrl:p.agattUrl,dendreoBaseUrl:p.dendreoBaseUrl,profileConfigured:true,monthlyPlanningStatus:(p.agattUrl===(old.agattUrl||DEFAULT_AGATT))&&(p.dendreoBaseUrl===(old.dendreoBaseUrl||DEFAULT_DENDREO))&&(Object.hasOwn(req,"monthlyPlanningStatus")?req.monthlyPlanningStatus===true:old.monthlyPlanningStatus===true)};
 }
 function assertReady(cfg) {const p=profile(cfg); if(!p.compatible)throw new Error("Autre organisme : compatibilite a valider. Aucun identifiant transmis, aucune synchronisation.");return p;}
 function isDendreoUrl(value,agendaOnly=false){

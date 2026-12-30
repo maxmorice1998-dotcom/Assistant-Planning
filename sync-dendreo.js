@@ -52,7 +52,7 @@ async function getGuardDates(config) {
  const repos=user.reposCompensatoire===true;
  if(shared.planning.reposCompensatoire!==repos)throw new Error("Parametres de repos modifies pendant la lecture. Relancez la synchronisation.");
  const expected=planningModel.expectedDendreoSlots(shared.planning.guards,repos);
- const guards=expected.map(({guard})=>({googleId:null,agattId:guard.id,date:guard.date,shift:guard.shift.kind,startTime:guard.shift.start,endTime:guard.shift.end,summary:"Garde SDIS"}));
+ const guards=expected.map(({guard})=>({googleId:null,agattId:guard.id,date:guard.date,shift:guard.shift.kind,startTime:guard.shift.start,endTime:guard.shift.end,summary:"Garde SDIS",planningStatus:user.monthlyPlanningStatus===true&&shared.monthlyPlanningStatus===true&&require("./agatt-month-status").label(shared.monthlyStatuses?.[guard.date.slice(0,7)])?shared.monthlyStatuses[guard.date.slice(0,7)]:null}));
  console.log("Source planning AGATT unique : "+guards.length+" garde(s), repos compensatoire="+(repos?"oui":"non"));
  return state.normalizeGuards(guards);
 }
@@ -83,7 +83,7 @@ function expectedCoverage(guard, repos) {
 }
 function expectedSlot(guard, repos) {
   const slot=planningModel.dendreoSlot(guard,repos);
-  return slot ? {...slot,startDate:slot.dates[0],endDate:slot.dates.length>1?slot.dates[slot.dates.length-1]:state.nextDate(slot.dates[0])} : null;
+  return slot ? {...slot,startDate:slot.dates[0],endDate:slot.dates.length>1?slot.dates[slot.dates.length-1]:state.nextDate(slot.dates[0]),planningStatus:guard.planningStatus||null} : null;
 }
 // Le nouveau serveur Vue de Dendreo refuse une indisponibilité posée sur un
 // créneau déjà existant (HTTP 403 « … ne peut être saisie sur un créneau
@@ -102,7 +102,7 @@ async function createUnavailability(page, slot, config) {
   const before=await state.readEvents(page,startDate,last);
   if (before.some(e=>e.botOwned&&e.indispo)) throw new Error('CREATE annule : indisponibilite deja presente.');
   // Même payload que la modale Vue de Dendreo (transformFormDataToApi), via POST /events.
-  const reason=state.MARKER+' '+config.label;
+  const reason=require('./agatt-month-status').title(state.MARKER+' '+config.label,slot.planningStatus);
   const end=slot.endDate;
   // Invalider avant l'envoi, y compris si la réponse ou la vérification échoue.
   state.assertWriteLock();require("./operation-lock").assertParentMutation();
@@ -133,7 +133,7 @@ async function createUnavailability(page, slot, config) {
   }
   const after=await state.readEvents(page,startDate,last);
   const bots=after.filter(e=>e.botOwned&&e.indispo&&state.coverageStart(e)===startDate);
-  if(bots.length!==1 || !state.sameSlot(bots[0],slot) || !bots[0].text.includes(reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
+  if(bots.length!==1 || !state.sameSlot(bots[0],slot) || ! (String(bots[0].text||"").trim().replace(/^\u274c(?:\ufe0f)?\s+/,"")===reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
   for(const e of before)if(!after.some(a=>a.id===e.id&&a.text===e.text&&a.indispo===e.indispo&&a.botOwned===e.botOwned&&state.sameSlot(a,{dates:e.fullDates,startTime:e.startTime,endTime:e.endTime})))throw new Error('evenement preexistant modifie pendant creation.');
   console.log('VERIFIE CREATE DATE='+startDate+' couverture='+JSON.stringify(span)+' id='+bots[0].id+' bot=1 (serveur)');
 }
@@ -151,13 +151,22 @@ async function syncBlock(page, guard, config, repos, conflits) {
   if(!bots.length) decision='CREATE';
   else if(!rooted.length && hasOtherRoot) decision='CREATE bloque (chevauchement autre garde)';
   else if(rooted.length>1) decision='DELETE DUPLICATE';
-  else if(state.sameSlot(rooted[0],slot)) decision='NOTHING';
+    else if(state.sameSlot(rooted[0],slot)) {
+    const status=require("./agatt-month-status"),base=state.MARKER+" "+config.label,desired=status.title(base,slot.planningStatus);
+    const same=String(rooted[0].text||"").trim().replace(/^\u274c(?:\ufe0f)?\s+/,"")===desired;
+    decision=slot.planningStatus&&!same&&status.verifiedManagedTitle(rooted[0].text,base)?"UPDATE STATUS":"NOTHING";
+  }
   else decision='REPLACE (plage horaire incorrecte)';
   state.logDay(root,state.dayState(events,root),decision);
   if(config.dryRun)return; if(decision==='CREATE bloque (chevauchement autre garde)'){console.log('CONFLIT DENDREO DATE='+root+' autre garde conservee');conflits.push(root);return;}
   if(decision==='REPLACE'){
     console.log('CONFLIT DENDREO DATE='+root+' bloc existant conserve : remplacement non atomique.');
     conflits.push(root); return;
+  }
+  if(decision==="UPDATE STATUS"){
+    try{await state.updateBotStatus(page,rooted[0],slot,state.MARKER+" "+config.label);}
+    catch(error){if(error.code!=="STATUS_PRECHECK")throw error;console.log("STATUT DENDREO NON VERIFIE DATE="+root+" : titre conserve, aucune modification.");}
+    return;
   }
   if(decision==='CREATE'||decision==='REPLACE'){
     const created=await createUnavailability(page,slot,config);

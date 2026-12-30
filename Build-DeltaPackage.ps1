@@ -1,4 +1,4 @@
-﻿# Offline only. Requires exact version and SHA-pinned full release ZIPs.
+# Offline only. Requires exact version and SHA-pinned full release ZIPs.
 [CmdletBinding()]
 param(
  [Parameter(Mandatory=$true)][string]$BaseZip,
@@ -24,7 +24,7 @@ $rootAllowed=@(
  'calendar-operations.js','check-agatt-alerts.js','check-dendreo-alerts.js','cleanup-dendreo-stale.js','colleague-runner.js',
  'configure-background-task.ps1','configure-dendreo.js','Configurer-Dendreo.ps1','dendreo-reconnect.js','dendreo-state.js',
  'deployment-profile.js','diagnostic-config.json','diagnostic-report.js','diagnostic-worker.js','ensure-dendreo-browser.js',
- 'google-oauth-config.json','google-oauth-v2.js','operation-lock.js','planning-model.js','planning-safety.js',
+ 'google-oauth-config.json','google-oauth-v2.js','operation-lock.js','planning-model.js','planning-safety.js','agatt-month-status.js',
  'register-uninstall.ps1','runtime-config.js','sdis-utils.js','send-combined-alerts.js','sync-error-mail.js','sync-dendreo.js','sync.js',
  'update-client.js','update-config.json','update-helper.ps1','update-progress-window.ps1','verify-browser.ps1','delta-stage.ps1','update-full-download.js',
  'uninstall-assistant.ps1','recover-update.ps1','ui-backend.js','package.json','package-lock.json','uninstall-inventory.json',

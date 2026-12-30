@@ -32,11 +32,14 @@ foreach($scale in @(1.0,1.25,1.5,2.0)){
     $radios=@($controls|Where-Object {$_ -is [Windows.Forms.RadioButton] -and $_.Text -in @('Google Agenda uniquement','Dendreo uniquement','Google Agenda et Dendreo')})
     Assert ($radios.Count -eq 3) 'Three destination choices missing'
     $de=@($controls|Where-Object AccessibleName -eq 'Adresse Dendreo')[0]
-    Assert ($null -ne $de) 'Dendreo address field missing'
+        Assert ($null -ne $de) 'Dendreo address field missing'
+    $status=@($controls|Where-Object AccessibleName -eq 'Indiquer le statut mensuel dans Dendreo')
+    Assert ($status.Count -eq 1 -and $status[0] -is [Windows.Forms.CheckBox] -and !$status[0].Checked -and $status[0].Visible) 'Monthly status checkbox must be visible and opt-in'
     foreach($choice in $radios){
      $choice.Checked=$true;[Windows.Forms.Application]::DoEvents()
      Assert (@($radios|Where-Object Checked).Count -eq 1) 'Must select exactly one mode'
-     Assert ($de.Enabled -eq ($choice.Text -ne 'Google Agenda uniquement')) 'Disabled Dendreo control does not follow selected mode'
+          Assert ($de.Enabled -eq ($choice.Text -ne 'Google Agenda uniquement')) 'Disabled Dendreo control does not follow selected mode'
+     Assert ($status[0].Enabled -eq ($choice.Text -ne 'Google Agenda uniquement')) 'Monthly status control must follow Dendreo selection'
     }
     $script:done=$true
    }catch{$script:errorMessage=$_.Exception.Message}finally{$dialog.DialogResult=[Windows.Forms.DialogResult]::Cancel;$dialog.Close()}
