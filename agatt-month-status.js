@@ -28,8 +28,17 @@ function collectiveUrl(href,month){
 }
 function label(status){return STATUS[status]?.label||"";}
 function title(base,status){const text=label(status);return text?base+" - "+text:base;}
+/* Dendreo's calendar feed adds a cross, its leave type and the trainer's
+ * display name. Only this verified format is a decoration. The edit form
+ * must still confirm the exact undecorated title before any mutation. */
+function displayParts(actual){
+ const raw=String(actual||"").trim(),cross=/^\u274c(?:\ufe0f)?\s+/.test(raw);
+ const text=raw.replace(/^\u274c(?:\ufe0f)?\s+/,"");
+ const m=cross&&text.match(/^(\[SDIS-BOT\](?: [^\r\n]+)?) \(Congé payé\)\r?\n([^\r\n]{1,120})$/);
+ return m?{title:m[1],decoration:text.slice(m[1].length)}:{title:text,decoration:""};
+}
 function verifiedManagedTitle(actual,base){
- const text=String(actual||"").trim().replace(/^\u274c(?:\ufe0f)?\s+/,"");
+ const text=displayParts(actual).title;
  return text===base||Object.keys(STATUS).some(status=>text===title(base,status));
 }
 async function readMonthStatuses({browser,page,months,enabled}){
@@ -51,4 +60,4 @@ async function readMonthStatuses({browser,page,months,enabled}){
  }catch{}finally{if(owned)try{await owned.close();}catch{}}
  return out;
 }
-module.exports={STATUS,parseStatus,monthRange,collectiveUrl,label,title,verifiedManagedTitle,readMonthStatuses};
+module.exports={STATUS,parseStatus,monthRange,collectiveUrl,label,title,displayParts,verifiedManagedTitle,readMonthStatuses};

@@ -115,3 +115,9 @@ test("a fallback calendar cannot show an unverified or disabled destination as a
  const google={...calendar,source:"google",scope:"managed"};
  for(const state of ["error","partial","disabled","pending"]){const mail=compose({ok:false,calendarView:google,services:{agatt:{status:"ok"},google:{status:state},dendreo:{status:"error"}}});assert.doesNotMatch(mail.body,/Google Agenda - 28 prochains jours/);}
 });
+test("confirmed monthly status is displayed separately and managed decorations are hidden",()=>{
+ const data={...calendar,events:[{dates:["2026-10-02"],text:"❌ [SDIS-BOT] Garde SDIS - Prévisionnelle (Congé payé)\nFORMATEUR Fictif",startTime:"00:00",endTime:"00:00",indispo:true,botOwned:true}]};
+ const payload={ok:true,services:{agatt:{status:"ok"},dendreo:{status:"ok"}},calendar:data,monthlyStatuses:{"2026-10":"previsionnelNonValide","wrong":"secret"}};
+ const mail=compose(payload);assert.match(mail.body,/Statut mensuel AGATT/);assert.match(mail.body,/octobre 2026 : Prévisionnel non validé/);assert.match(mail.body,/Garde SDIS - Prévisionnelle/);assert.doesNotMatch(mail.body,/FORMATEUR Fictif|secret/);
+ const blocked=compose({...payload,ok:false,services:{agatt:{status:"error"},dendreo:{status:"blocked"}}});assert.doesNotMatch(blocked.body,/Statut mensuel AGATT/);
+});

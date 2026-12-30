@@ -23,7 +23,7 @@ function calendarMail(calendar,conflictDates=new Set()){
   const descriptions=events.map(e=>{
    const hours=e.startTime==="00:00"&&e.endTime==="00:00"?"Toute la journée":`${e.startTime||""} – ${e.endTime||""}`;
    const span=e.dates.length>1?`\nSur plusieurs jours : du ${dateFr(e.dates[0])} au ${dateFr(e.dates[e.dates.length-1])}`:"";
-   const title=String(e.text||"Événement sans intitulé").replace(/\[SDIS-BOT\]|📅|❌/g,"").trim();
+   const title=String((e.botOwned===true&&e.indispo===true?require("./agatt-month-status").displayParts(e.text).title:e.text)||"Événement sans intitulé").replace(/\[SDIS-BOT\]|📅|❌/g,"").trim();
    const short=e.sourceOnly?"Garde AGATT":e.indispo?(/^Garde\b/i.test(title)?"Garde":"Indispo"):(title.match(/\b(?:PSC|MAC SST|SST|GQS|EPI|SSIAP)\b/i)?.[0]||"Évén.");
    return {sourceOnly:e.sourceOnly===true,unavailable:e.indispo,short,hours,text:`${hours}\n${title||"Événement sans intitulé"}${span}`};
   });
@@ -81,6 +81,8 @@ function compose(payload){
  text.push(name+" : "+state[0]+(message?" — "+message:"")+(action?"\n"+action:""));
  }
  if(rows.length)html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">État des services</h2>'+rows.join(""));
+ const monthly=Object.entries(payload.monthlyStatuses||{}).filter(([m,v])=>require("./agatt-month-status").monthRange(m)&&require("./agatt-month-status").label(v)).sort(([a],[b])=>a.localeCompare(b)).slice(0,7);
+ if(monthly.length&&agattVerified){const names={previsionnelNonValide:"Prévisionnel non validé",previsionnelValide:"Prévisionnel validé",moisEnCours:"Mois en cours",realiseNonValide:"Réalisé non validé",realiseValide:"Réalisé validé"};const rows=monthly.map(([m,v])=>new Intl.DateTimeFormat("fr-FR",{month:"long",year:"numeric",timeZone:"UTC"}).format(new Date(m+"-01T12:00:00Z"))+" : "+names[v]);text.push("Statut mensuel AGATT\n"+rows.join("\n"));html.push('<h2 style="font-size:17px;margin:19px 0 9px;color:#172b48">Statut mensuel AGATT</h2><div style="font-size:13px;line-height:1.55;border:1px solid #dfe5ec;border-radius:10px;padding:10px 12px">'+rows.map(escapeHtml).join("<br>")+"</div>");}
  const summary=payload.summary||{};const summaryItems=[];
  if(services.agatt?.status==="ok"||services.agatt?.status==="partial")if(Number.isSafeInteger(summary.guardsAnalyzed))summaryItems.push(["Gardes analysées",summary.guardsAnalyzed]);
  if(services.google?.status==="ok"||services.google?.status==="partial")if(Number.isSafeInteger(summary.googleUnchanged))summaryItems.push(["Événements Google inchangés",summary.googleUnchanged]);

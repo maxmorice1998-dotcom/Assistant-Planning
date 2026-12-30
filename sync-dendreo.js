@@ -133,7 +133,7 @@ async function createUnavailability(page, slot, config) {
   }
   const after=await state.readEvents(page,startDate,last);
   const bots=after.filter(e=>e.botOwned&&e.indispo&&state.coverageStart(e)===startDate);
-  if(bots.length!==1 || !state.sameSlot(bots[0],slot) || ! (String(bots[0].text||"").trim().replace(/^\u274c(?:\ufe0f)?\s+/,"")===reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
+  if(bots.length!==1 || !state.sameSlot(bots[0],slot) || ! (require("./agatt-month-status").displayParts(bots[0].text).title===reason) || before.some(e=>e.id===bots[0]?.id))throw new Error('CREATE non confirme par relecture serveur : aucune nouvelle indisponibilite unique. Aucun retry automatique.');
   for(const e of before)if(!after.some(a=>a.id===e.id&&a.text===e.text&&a.indispo===e.indispo&&a.botOwned===e.botOwned&&state.sameSlot(a,{dates:e.fullDates,startTime:e.startTime,endTime:e.endTime})))throw new Error('evenement preexistant modifie pendant creation.');
   console.log('VERIFIE CREATE DATE='+startDate+' couverture='+JSON.stringify(span)+' id='+bots[0].id+' bot=1 (serveur)');
 }
@@ -153,7 +153,7 @@ async function syncBlock(page, guard, config, repos, conflits) {
   else if(rooted.length>1) decision='DELETE DUPLICATE';
     else if(state.sameSlot(rooted[0],slot)) {
     const status=require("./agatt-month-status"),base=state.MARKER+" "+config.label,desired=status.title(base,slot.planningStatus);
-    const same=String(rooted[0].text||"").trim().replace(/^\u274c(?:\ufe0f)?\s+/,"")===desired;
+    const same=status.displayParts(rooted[0].text).title===desired;
     decision=slot.planningStatus&&!same&&status.verifiedManagedTitle(rooted[0].text,base)?"UPDATE STATUS":"NOTHING";
   }
   else decision='REPLACE (plage horaire incorrecte)';

@@ -1,6 +1,7 @@
-# Assistant Planning 1.0.98
+# Assistant Planning 1.0.99
 
-- Option volontaire dans Paramètres → Services pour lire le statut mensuel AGATT et l’indiquer dans les indisponibilités Dendreo. Elle est désactivée par défaut. Seul le libellé de statut est extrait du planning collectif, pas les gardes des collègues.
-- Les gardes gérées par Assistant Planning conservent leur identifiant, leurs dates, horaires, type et description lorsque leur statut confirmé change. Aucun remplacement par suppression/recréation. Un statut inconnu ne déclenche pas de changement de titre.
-- Aucun changement des règles de garde, des connexions existantes ni des événements personnels. En l’absence d’option activée, le fonctionnement reste inchangé.
-- Validation : 380 tests automatisés réussis, interface Windows vérifiée à quatre échelles, lecture des statuts réels AGATT confirmée. Changements de titre Dendreo testés sur des données fictives ; contrôle réel après installation prévu.
+- Correction de la reconnaissance des gardes gérées par Assistant Planning : les décorations ajoutées par l'agenda Dendreo ne doivent pas empêcher la mise à jour du statut mensuel AGATT. Le formulaire de modification et le créneau exact sont contrôlés, l'identifiant est conservé et aucune suppression/recréation n'est utilisée.
+- Correction du retour au tableau de bord : l'option volontaire de statut mensuel reste sélectionnée. Les composants du tableau de bord ne réapparaissent plus pendant la transition vers le calendrier ni lors de son redimensionnement.
+- Calendrier plus lisible : intitulés compacts, statut mensuel confirmé dans le détail, texte complet au clic, zone de détail adaptative sans défilement superflu. Le courriel reprend les statuts confirmés et masque les décorations techniques des gardes gérées.
+- Progression : suppression des libellés répétés et des lignes de compteurs vides, sans changement du moteur de synchronisation.
+- Tests : 385 tests JavaScript réussis, contrôles Windows sur quatre échelles, reproduction du défaut de visibilité sur le binaire 1.0.98 et vérification de sa correction. Les modifications de titre Dendreo sont testées sur des données fictives, à confirmer en utilisation réelle après autorisation de déploiement.

@@ -182,12 +182,17 @@ function withConflictGuards(calendar,snapshot,services,changes,today=new Date())
  }
  return overlay.length?{...calendar,events:[...overlay,...calendar.events],agattConflictOverlay:true}:calendar;
 }
+function monthStatuses(source){
+ if(source?.monthlyPlanningStatus!==true||!source.monthlyStatuses||typeof source.monthlyStatuses!=="object")return {};
+ const known=require("./agatt-month-status");
+ return Object.fromEntries(Object.entries(source.monthlyStatuses).filter(([month,value])=>known.monthRange(month)&&known.label(value)).slice(0,7));
+}
 function selectCalendarView({dendreo,google,source,services,changes,today=new Date()}){
  if(!["ok","partial"].includes(services?.agatt?.status))return null;
  const range=calendarRange(today),valid=c=>c?.ok===true&&c.from===range.from&&c.to===range.to&&Array.isArray(c.events);
  const conflictDates=[...new Set((changes||[]).filter(c=>c?.service==="Dendreo"&&c.operation==="conflict").map(c=>validDay(c.date)).filter(Boolean))].sort();
- if(["ok","partial"].includes(services.dendreo?.status)&&valid(dendreo))return {...withConflictGuards(dendreo,source,services,changes,today),source:"dendreo",conflictDates};
- if(services.google?.status==="ok"&&valid(google))return {...google,source:"google",conflictDates};
- const fallback=sourceCalendar(source,today);return fallback?{...fallback,conflictDates}:null;
+ if(["ok","partial"].includes(services.dendreo?.status)&&valid(dendreo))return {...withConflictGuards(dendreo,source,services,changes,today),source:"dendreo",conflictDates,monthlyStatuses:monthStatuses(source)};
+ if(services.google?.status==="ok"&&valid(google))return {...google,source:"google",conflictDates,monthlyStatuses:monthStatuses(source)};
+ const fallback=sourceCalendar(source,today);return fallback?{...fallback,conflictDates,monthlyStatuses:monthStatuses(source)}:null;
 }
-module.exports = { normalizeCode, entryType, dendreoDates, dendreoSlot, expectedDendreoSlots, buildPlanning, printPlanning, calendarRange, modeLabel, onlyDendreoConflict, googleCalendar, sourceCalendar, withConflictGuards, selectCalendarView };
+module.exports = { normalizeCode, entryType, dendreoDates, dendreoSlot, expectedDendreoSlots, buildPlanning, printPlanning, calendarRange, modeLabel, onlyDendreoConflict, googleCalendar, sourceCalendar, withConflictGuards, selectCalendarView, monthStatuses };
